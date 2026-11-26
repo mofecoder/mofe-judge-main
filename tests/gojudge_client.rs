@@ -1,0 +1,138 @@
+//! go-judge クライアントの HTTP の扱い（wiremock）。
+
+use mofe_judge_worker::gojudge::{Client, Error, Request, Status};
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/tests/fixtures/gojudge/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn run_200_with_bearer() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/run"))
+        .and(header("authorization", "Bearer tok"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(fixture("accepted.json"), "application/json"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = Client::new(format!("{}/", server.uri()), Some("tok".into()));
+    let r = c.run(&Request::default()).await.unwrap();
+    assert_eq!(r[0].status, Status::Accepted);
+}
+
+#[tokio::test]
+async fn no_token_no_header() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/version"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(fixture("version.json"), "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    assert_eq!(c.version().await.unwrap().build_version, "v1.14.2");
+    let reqs = server.received_requests().await.unwrap();
+    assert!(reqs[0].headers.get("authorization").is_none());
+}
+
+#[tokio::test]
+async fn run_404_is_file_not_found() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/run"))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_raw(fixture("file_not_found_http404.json"), "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    match c.run(&Request::default()).await {
+        Err(Error::FileNotFound(m)) => assert!(m.contains("SQ4XYJMX")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn non_json_404_is_http() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(404).set_body_string("404 page not found"))
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    match c.get_file("X").await {
+        Err(Error::Http { status, body }) => {
+            assert_eq!(status.as_u16(), 404);
+            assert_eq!(body, "404 page not found");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn run_500_is_http() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("boom"))
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    match c.run(&Request::default()).await {
+        Err(Error::Http { status, body }) => {
+            assert_eq!(status.as_u16(), 500);
+            assert_eq!(body, "boom");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn bad_json_is_decode() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{"))
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    assert!(matches!(
+        c.run(&Request::default()).await,
+        Err(Error::Decode(_))
+    ));
+}
+
+#[tokio::test]
+async fn get_and_delete_file() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/file/ABC"))
+        .and(header("authorization", "Bearer t"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("data"))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/file/ABC"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), Some("t".into()));
+    assert_eq!(c.get_file("ABC").await.unwrap(), b"data");
+    c.delete_file("ABC").await.unwrap();
+}
+
+#[tokio::test]
+async fn connection_refused_is_transport() {
+    let c = Client::new("http://127.0.0.1:1", None);
+    assert!(matches!(c.version().await, Err(Error::Transport(_))));
+}
