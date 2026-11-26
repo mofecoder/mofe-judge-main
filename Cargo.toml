@@ -2,7 +2,7 @@
 name = "mofe-judge-worker"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.94"
 description = "MofeJudge の判定 worker（go-judge を使う）"
 license = "MIT"
 publish = false
@@ -13,7 +13,7 @@ clap = { version = "4", features = ["derive", "env"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls", "macros", "chrono"] }
+sqlx = { version = "0.9", default-features = false, features = ["mysql", "runtime-tokio", "tls-rustls", "macros", "chrono"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 toml = "1"
@@ -24,3 +24,7 @@ ulid = "3"
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
+
+# sqlx（S6）と ulid（S7）は先に入れてあり、まだ使っていない。S7 で外す。
+[lints.cargo]
+unused_dependencies = "allow"

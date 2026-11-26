@@ -29,7 +29,7 @@
 - gojudge-facts.yml は既定ブランチに無いと手動トリガできないため、feature/go-judge への push（experiments/gojudge 以下の変更）でも動くようにした。
 
 ## S2 のメモ
-- crate: `mofe-judge-worker`（edition 2024、rustc 1.93）。主な依存: tokio 1.54、reqwest 0.13（rustls）、sqlx 0.8.6（0.9 は rustc 1.94 が必要）。sqlx は S6 まで未使用。
+- crate: `mofe-judge-worker`（edition 2024、rustc 1.100）。主な依存: tokio 1.54、reqwest 0.13（rustls）、sqlx 0.9.1（Rust 1.100 に更新後に 0.8.6 から上げた。rust-version 1.94）。sqlx は S6、ulid は S7 まで未使用で、Cargo.toml の [lints.cargo] で unused_dependencies を許可している（S7 で外す）。
 - サブコマンド: `languages check <path>`、`languages export-json [<path>]`、`smoke --gojudge <URL> (--lang a,b | --all) [--available-only] [--cpu 0]`。
 - dev-sandbox: イメージ `mofe-judge-dev-sandbox:local`（images/dev-sandbox、criyle/go-judge:v1.14.2 + apt の g++ / python3、ac-library v1.5.1、testlib 0.9.41）。起動は `docker compose -f compose.dev.yaml up -d --build`、5050 番、`-src-prefix=/cache`。linux/amd64・arm64 とも buildx でビルドできた。
 - smoke（Mac）: cpp23 / python の hello、stdin、recursion（10^6 段）、threads（4スレッド、cpuSetLimit "0"）がすべて OK。Python の再帰は setrecursionlimit だけで 10^6 段通った（深さの調整は不要）。
