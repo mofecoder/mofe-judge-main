@@ -1,4 +1,4 @@
-# 開発用のサンドボックス: go-judge 公式イメージに apt の g++ と python3 を足し、
+# 開発用のサンドボックス: go-judge 公式イメージに apt の g++、gfortran、python3 を足し、
 # 本番のサンドボックス（S3〜S5）と同じパス（/opt/gcc、/opt/python、/opt/ac-library、/opt/testlib）に見せる。
 # multi-arch（linux/amd64, linux/arm64）でビルドできること。
 ARG GOJUDGE_VERSION=v1.14.2
@@ -8,10 +8,11 @@ ARG AC_LIBRARY_TAG=v1.5.1
 ARG TESTLIB_TAG=0.9.41
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends g++ python3 ca-certificates curl \
+ && apt-get install -y --no-install-recommends g++ gfortran python3 ca-certificates curl \
  && mkdir -p /opt/gcc/bin /opt/python/bin /opt/ac-library /opt/testlib \
  && ln -s /usr/bin/g++ /opt/gcc/bin/g++ \
  && ln -s /usr/bin/gcc /opt/gcc/bin/gcc \
+ && ln -s /usr/bin/gfortran /opt/gcc/bin/gfortran \
  && ln -s /usr/bin/python3 /opt/python/bin/python3 \
  && curl -fsSL "https://github.com/atcoder/ac-library/archive/refs/tags/${AC_LIBRARY_TAG}.tar.gz" \
     | tar -xz -C /opt/ac-library --strip-components=1 --wildcards '*/atcoder' \

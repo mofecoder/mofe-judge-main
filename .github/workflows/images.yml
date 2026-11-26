@@ -1,0 +1,155 @@
+# S3: 本番イメージ（GCC toolchain、sandbox）を x86_64 でビルドして GHCR に push し、sandbox で smoke を回す。
+# - gcc: images/gcc が変わったとき、または手動（build_gcc）。ビルドが長いので普段は動かさない。
+# - sandbox: 毎回（push・タグ sandbox-*・手動）。タグは <YYMM> と sha-<短い sha>。
+# - smoke: いまビルドした sandbox（sha タグ）を privileged で起動し、worker の smoke を実行する。
+# workflow_dispatch は既定ブランチにこのファイルが無いと使えないので、feature/go-judge への push でも動かす（decisions.md）。
+name: images
+on:
+  workflow_dispatch:
+    inputs:
+      build_gcc:
+        description: GCC toolchain もビルドする
+        type: boolean
+        default: false
+  push:
+    branches: [feature/go-judge]
+    tags: ['sandbox-*']
+    paths:
+      - images/gcc/**
+      - images/sandbox/**
+      - languages.toml
+      - tests/smoke/**
+      - src/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/images.yml
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+  packages: write
+env:
+  REGISTRY: ghcr.io/mofecoder
+  SMOKE_LANGS: c17,cpp20,cpp23,fortran
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      gcc: ${{ steps.filter.outputs.gcc }}
+      gcc_version: ${{ steps.ver.outputs.gcc_version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            gcc:
+              - images/gcc/**
+      - id: ver
+        run: echo "gcc_version=$(sed -n 's/^ARG GCC_VERSION=//p' images/gcc/Dockerfile)" >> "$GITHUB_OUTPUT"
+
+  gcc:
+    needs: changes
+    if: inputs.build_gcc || needs.changes.outputs.gcc == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build start
+        run: date -u +%FT%TZ | tee "$RUNNER_TEMP/start"
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: images/gcc
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/mofe-toolchain-gcc:${{ needs.changes.outputs.gcc_version }}
+          cache-from: type=gha,scope=gcc
+          cache-to: type=gha,scope=gcc,mode=max
+      - name: Summary
+        run: |
+          {
+            echo "### mofe-toolchain-gcc:${{ needs.changes.outputs.gcc_version }}"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+            echo "- build: $(cat "$RUNNER_TEMP/start") 〜 $(date -u +%FT%TZ)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sandbox:
+    needs: [changes, gcc]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        run: |
+          echo "yymm_tag=$REGISTRY/mofe-judge-sandbox:$(date -u +%y%m)" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=$REGISTRY/mofe-judge-sandbox:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: images/sandbox
+          platforms: linux/amd64
+          push: true
+          build-args: GCC_IMAGE=${{ env.REGISTRY }}/mofe-toolchain-gcc:${{ needs.changes.outputs.gcc_version }}
+          tags: |
+            ${{ steps.meta.outputs.yymm_tag }}
+            ${{ steps.meta.outputs.sha_tag }}
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,scope=sandbox,mode=max
+      - name: Summary
+        run: |
+          {
+            echo "### mofe-judge-sandbox"
+            echo "- tags: \`${{ steps.meta.outputs.yymm_tag }}\`, \`${{ steps.meta.outputs.sha_tag }}\`"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  smoke:
+    needs: sandbox
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Start sandbox
+        run: |
+          mkdir -p "$RUNNER_TEMP/cache"
+          docker run -d --name sandbox --privileged --shm-size 1g -p 5050:5050 \
+            -v "$RUNNER_TEMP/cache:/cache:ro" "${{ needs.sandbox.outputs.image }}" -src-prefix=/cache
+          for i in $(seq 30); do curl -fsS localhost:5050/version && exit 0; sleep 1; done
+          docker logs sandbox; exit 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Host info
+        run: uname -m; nproc
+      - name: Smoke
+        run: |
+          set -o pipefail
+          cargo run -- smoke --gojudge http://localhost:5050 --lang "$SMOKE_LANGS" --cpu 1 | tee smoke.txt
+      - name: Sandbox logs
+        if: always()
+        run: docker logs sandbox 2>&1 | tail -50
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-s3
+          path: smoke.txt

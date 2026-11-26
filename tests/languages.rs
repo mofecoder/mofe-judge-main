@@ -58,14 +58,20 @@ fn export_json() {
         v[0],
         json!({
             "key": "cpp23",
-            "name": "C++23 (g++ 12.2.0)",
+            "name": "C++23 (g++ 15.3.0)",
             "mime": "text/x-c++src",
             "active": true,
             "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
             "aliases": ["cpp23_gcc:12.2.0"],
         })
     );
-    assert_eq!(v[1]["key"], "python");
+    let keys: Vec<_> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["cpp23", "cpp20", "c17", "fortran", "python"]);
 }
 
 #[test]

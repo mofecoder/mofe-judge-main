@@ -6,7 +6,7 @@
 | S0   | 完了     | 2026-11-26 | judge 6d8646b / backend 82d6b5f（master から分岐のみ） |
 | S1   | 完了     | 2026-11-26 | judge 53d6d08 |
 | S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
-| S3   | 未着手   |            |                                   |
+| S3   | 作業中   |            |                                   |
 | S4   | 未着手   |            |                                   |
 | S5   | 未着手   |            |                                   |
 | S6   | 未着手   |            |                                   |
@@ -37,5 +37,9 @@
 - テスト 36 件（fixtures 12 件のデシリアライズ、wiremock、リクエストのスナップショット、languages の検証ルール、config）。worker.yml はまだ Actions で動かしていない（push していない）。
 - サブモジュール cafecoder-docker-rs は残してある（S7 で scoring.rs を移植、S11 で外す）。scripts/ と test_db/ も残している。
 
+## S3 のメモ
+- Mac: `languages check` OK（5 言語）、dev-sandbox（gfortran を追加）で smoke c17 / cpp20 / cpp23 / fortran / python がすべて OK。
+- x86_64（images.yml）は push の許可待ち。GCC 15.3.0、GHCR のタグと digest、ビルド時間、Actions の URL はここに書く。
+
 ## 次にやること
-- S3（S5 と並行可）。
+- S3: images.yml を Actions で動かし、gcc / sandbox のビルドと smoke を確かめる（S5 と並行可）。

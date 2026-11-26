@@ -33,3 +33,7 @@
 - 2026-11-26（S2）**Python の配置**: `/opt/python`（`/opt/python/bin/python3`）。C++ は `/opt/gcc`、ライブラリは `/opt/ac-library`、`/opt/testlib`。
 - 2026-11-26（S2）**サンドボックスの mount.yaml**: go-judge 公式の mount.yaml は `/opt` を見せないので、イメージで `/opt/<ツールチェーン>` を読み取り専用の bind として足す（images/dev-sandbox/Dockerfile。S4 の本番イメージも同じ）。
 - 2026-11-26（S2）**env**: 既定は `PATH=/usr/bin:/bin`、`HOME=/w`。languages.toml の `env` で同じ KEY を上書き・追加する（cpp23 は `PATH=/opt/gcc/bin:/usr/bin:/bin`）。
+- 2026-11-27（S3）**GCC のバージョン**: 15.3.0（計画どおり 15 系の最新。16.2.0 も出ているが、上げるかは S4 以降で判断する。`images/gcc/Dockerfile` の `ARG GCC_VERSION` だけ変えればよい）。`--disable-bootstrap` でビルドし（CI の時間を減らすため）、gmp / mpfr / mpc / isl はツリー内で静的リンクして `/opt/gcc` だけで動くようにする。toolchain イメージは `FROM scratch` で `/opt/gcc` だけを持つ。
+- 2026-11-27（S3）**sandbox の base**: `criyle/go-judge:v1.14.2`（Debian 13）を FROM にし、apt の binutils と libc6-dev を足す。mount.yaml は `images/sandbox/mount.yaml` に自前で持ち、使わない言語の項目（fpc、mono、ghc、java、passwd、dotenv）を外した。S4 で言語を足すときは `/opt/<ツールチェーン>` の bind をここに足す。
+- 2026-11-27（S3）**images.yml のトリガ**: 計画では「GCC は手動、sandbox はタグと手動」だが、workflow_dispatch は既定ブランチにファイルが無いと使えないので、feature/go-judge への push でも動かす。GCC は `images/gcc/**` が変わったときだけビルドする。sandbox のタグは `<YYMM>` と `sha-<短い sha>`（smoke は sha のほうを使う）。
+- 2026-11-27（S3）**Fortran の smoke の threads**: Fortran には標準のスレッドが無く OpenMP も使わないので、同じ計算を逐次で行うケースにした。

@@ -4,7 +4,7 @@
 
 [[language]]
 key = "cpp23"
-name = "C++23 (g++ 12.2.0)"
+name = "C++23 (g++ 15.3.0)"
 mime = "text/x-c++src"
 source = "Main.cpp"
 compile = ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-lm", "-std=gnu++23", "-I/opt/ac-library", "-I/opt/testlib", "-DONLINE_JUDGE", "-Wall", "-Wextra", "-o", "Main"]
@@ -13,6 +13,40 @@ run = ["./Main"]
 env = ["PATH=/opt/gcc/bin:/usr/bin:/bin"]
 aliases = ["cpp23_gcc:12.2.0"]
 libraries = '<a href="https://github.com/atcoder/ac-library/releases/tag/v1.5.1" target="_blank">AtCoder Library v1.5.1</a>'
+
+[[language]]
+key = "cpp20"
+name = "C++20 (g++ 15.3.0)"
+mime = "text/x-c++src"
+source = "Main.cpp"
+compile = ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-lm", "-std=gnu++20", "-I/opt/ac-library", "-I/opt/testlib", "-DONLINE_JUDGE", "-Wall", "-Wextra", "-o", "Main"]
+artifacts = ["Main"]
+run = ["./Main"]
+env = ["PATH=/opt/gcc/bin:/usr/bin:/bin"]
+aliases = ["cpp20_gcc:12.2.0"]
+libraries = '<a href="https://github.com/atcoder/ac-library/releases/tag/v1.5.1" target="_blank">AtCoder Library v1.5.1</a>'
+
+[[language]]
+key = "c17"
+name = "C17 (gcc 15.3.0)"
+mime = "text/x-csrc"
+source = "Main.c"
+compile = ["/opt/gcc/bin/gcc", "Main.c", "-O2", "-lm", "-std=gnu17", "-DONLINE_JUDGE", "-Wall", "-Wextra", "-o", "Main"]
+artifacts = ["Main"]
+run = ["./Main"]
+env = ["PATH=/opt/gcc/bin:/usr/bin:/bin"]
+aliases = ["c17_gcc:12.2.0"]
+
+[[language]]
+key = "fortran"
+name = "Fortran (gfortran 15.3.0)"
+mime = "text/x-fortran"
+source = "Main.f90"
+compile = ["/opt/gcc/bin/gfortran", "-O2", "Main.f90", "-o", "Main"]
+artifacts = ["Main"]
+run = ["./Main"]
+env = ["PATH=/opt/gcc/bin:/usr/bin:/bin"]
+aliases = ["fortran:12.2.0"]
 
 [[language]]
 key = "python"

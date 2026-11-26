@@ -1,0 +1,92 @@
+# サンドボックスの中のマウント（go-judge の -mount-conf）。
+# go-judge v1.14.2 公式の mount.yaml を元に、使わない言語の項目を外し、/opt のツールチェーンを読み取り専用で足した。
+# 言語を足すとき（S4）は、/opt/<ツールチェーン> の bind をここに足す。
+mount:
+  # 基本のコマンドとライブラリ
+  - type: bind
+    source: /bin
+    target: /bin
+    readonly: true
+  - type: bind
+    source: /lib
+    target: /lib
+    readonly: true
+  - type: bind
+    source: /lib64
+    target: /lib64
+    readonly: true
+  - type: bind
+    source: /usr
+    target: /usr
+    readonly: true
+  - type: bind
+    source: /etc/ld.so.cache
+    target: /etc/ld.so.cache
+    readonly: true
+  - type: bind
+    source: /etc/alternatives
+    target: /etc/alternatives
+    readonly: true
+  # ツールチェーンとライブラリ（S3）
+  - type: bind
+    source: /opt/gcc
+    target: /opt/gcc
+    readonly: true
+  - type: bind
+    source: /opt/ac-library
+    target: /opt/ac-library
+    readonly: true
+  - type: bind
+    source: /opt/testlib
+    target: /opt/testlib
+    readonly: true
+  # デバイス
+  - type: bind
+    source: /dev/null
+    target: /dev/null
+  - type: bind
+    source: /dev/urandom
+    target: /dev/urandom
+  - type: bind
+    source: /dev/random
+    target: /dev/random
+  - type: bind
+    source: /dev/zero
+    target: /dev/zero
+  - type: bind
+    source: /dev/full
+    target: /dev/full
+  # 作業ディレクトリ（実行ごとに空。A5）
+  - type: tmpfs
+    target: /w
+    data: size=128m,nr_inodes=4k
+  - type: tmpfs
+    target: /tmp
+    data: size=128m,nr_inodes=4k
+proc: true
+symLink:
+  - linkPath: /dev/fd
+    target: /proc/self/fd
+  - linkPath: /dev/stdin
+    target: /proc/self/fd/0
+  - linkPath: /dev/stdout
+    target: /proc/self/fd/1
+  - linkPath: /dev/stderr
+    target: /proc/self/fd/2
+maskPath:
+  - /sys/firmware
+  - /sys/devices/virtual/powercap
+  - /proc/acpi
+  - /proc/asound
+  - /proc/kcore
+  - /proc/keys
+  - /proc/latency_stats
+  - /proc/timer_list
+  - /proc/timer_stats
+  - /proc/sched_debug
+  - /proc/scsi
+workDir: /w
+hostName: go-judge
+domainName: go-judge
+uid: 1536
+gid: 1536
