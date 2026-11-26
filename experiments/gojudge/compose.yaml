@@ -1,0 +1,10 @@
+services:
+  gojudge:
+    build: .
+    image: mofe-gojudge-facts:v1.14.2
+    privileged: true
+    shm_size: 1gb
+    ports:
+      - "5050:5050"
+    volumes:
+      - ./cache:/cache:ro

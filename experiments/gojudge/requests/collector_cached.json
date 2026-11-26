@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/echo","hello"],"env":["PATH=/usr/bin:/bin"],"files":[{"content":""},{"name":"stdout","max":1048576},{"name":"stderr","max":65536}],"cpuLimit":1000000000,"memoryLimit":268435456,"procLimit":8,"copyOutCached":["stdout"]}]}

@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/cat","/proc/self/status"],"env":["PATH=/usr/bin:/bin"],"files":[{"content":""},{"name":"stdout","max":1048576},{"name":"stderr","max":65536}],"cpuLimit":5000000000,"clockLimit":10000000000,"memoryLimit":1073741824,"procLimit":32,"cpuSetLimit":"3"}]}

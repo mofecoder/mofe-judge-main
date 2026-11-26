@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/sh","-c","cat; echo ---; cat a.txt"],"env":["PATH=/usr/bin:/bin"],"files":[{"src":"/cache/in.txt"},{"name":"stdout","max":65536},{"name":"stderr","max":65536}],"cpuLimit":1000000000,"memoryLimit":268435456,"procLimit":8,"copyIn":{"a.txt":{"src":"/cache/in.txt"}}}]}

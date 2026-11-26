@@ -1,0 +1,1 @@
+{"addressSpaceLimit":true,"buildVersion":"v1.14.2","copyOutOptional":true,"copyOutTruncate":true,"exitOrder":true,"fixSymlinkEscape":true,"goVersion":"go1.27.4","os":"linux","pipeProxy":true,"pipeProxyZeroCopy":true,"platform":"arm64","procPeak":true,"stream":true,"symlink":true}

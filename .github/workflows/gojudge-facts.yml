@@ -1,0 +1,38 @@
+# S1: go-judge の挙動を x86_64 で確かめる（手動トリガ）
+name: gojudge-facts
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/go-judge]
+    paths:
+      - experiments/gojudge/**
+      - .github/workflows/gojudge-facts.yml
+jobs:
+  facts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: experiments/gojudge
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host info
+        run: uname -a; nproc; lscpu | head -20; stat -fc %T /sys/fs/cgroup
+      - name: Start go-judge
+        run: docker compose up -d --build
+      - name: Run facts
+        run: ./run.sh
+      - name: Show outputs
+        if: always()
+        run: |
+          for f in out/*.json; do echo "== $f"; jq -c 'if type=="array" then [.[] | del(.files)] else . end' "$f" | head -c 2000; echo; done
+          for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0; do echo "$n: $(jq -r '.[0].files.stdout // ""' out/$n.json | grep Cpus_allowed_list)"; done
+          jq -r '.[0].files.stdout' out/ulimit_*.json
+          cat out/parallelism.txt out/host.txt
+          docker compose logs --no-color | tail -50
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gojudge-facts-out
+          path: experiments/gojudge/out/
+      - run: docker compose down
+        if: always()

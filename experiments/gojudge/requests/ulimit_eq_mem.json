@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/sh","-c","ulimit -s"],"env":["PATH=/usr/bin:/bin"],"files":[{"content":""},{"name":"stdout","max":65536},{"name":"stderr","max":65536}],"cpuLimit":1000000000,"memoryLimit":1073741824,"procLimit":8,"stackLimit":1073741824}]}
