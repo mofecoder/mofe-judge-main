@@ -1,4 +1,4 @@
-# S3: 本番イメージ（GCC toolchain、sandbox）を x86_64 でビルドして GHCR に push し、sandbox で smoke を回す。
+# 本番イメージ（GCC toolchain、sandbox）を x86_64 でビルドして GHCR に push し、sandbox で smoke --all を回す（S3、S4）。
 # - gcc: images/gcc が変わったとき、または手動（build_gcc）。ビルドが長いので普段は動かさない。
 # - sandbox: 毎回（push・タグ sandbox-*・手動）。タグは <YYMM> と sha-<短い sha>。
 # - smoke: いまビルドした sandbox（sha タグ）を privileged で起動し、worker の smoke を実行する。
@@ -31,7 +31,6 @@ permissions:
   packages: write
 env:
   REGISTRY: ghcr.io/mofecoder
-  SMOKE_LANGS: c17,cpp20,cpp23,fortran
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -88,6 +87,14 @@ jobs:
     outputs:
       image: ${{ steps.meta.outputs.sha_tag }}
     steps:
+      # 全言語のイメージは大きい（ビルドの途中も含めて 20 GB 前後）ので、runner の不要なものを消す。
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/share/powershell /usr/share/swift
+          docker system prune -af
+          df -h /
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -130,6 +137,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Pull sandbox
+        id: pull
+        run: |
+          docker pull "${{ needs.sandbox.outputs.image }}"
+          echo "size=$(docker image inspect -f '{{.Size}}' "${{ needs.sandbox.outputs.image }}" | numfmt --to=iec)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(docker image inspect -f '{{index .RepoDigests 0}}' "${{ needs.sandbox.outputs.image }}")" >> "$GITHUB_OUTPUT"
       - name: Start sandbox
         run: |
           mkdir -p "$RUNNER_TEMP/cache"
@@ -144,12 +161,22 @@ jobs:
       - name: Smoke
         run: |
           set -o pipefail
-          cargo run -- smoke --gojudge http://localhost:5050 --lang "$SMOKE_LANGS" --cpu 1 | tee smoke.txt
+          cargo run -- smoke --gojudge http://localhost:5050 --all --cpu 1 | tee smoke.txt
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### smoke（${{ needs.sandbox.outputs.image }}）"
+            echo "- image: \`${{ steps.pull.outputs.digest }}\`、展開後のサイズ ${{ steps.pull.outputs.size }}"
+            echo '```'
+            cat smoke.txt 2>/dev/null || echo "(smoke.txt が無い)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Sandbox logs
         if: always()
         run: docker logs sandbox 2>&1 | tail -50
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: smoke-s3
+          name: smoke-s4
           path: smoke.txt

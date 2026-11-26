@@ -1,0 +1,6 @@
+# dc にスレッドは無いので、同じ計算（0..99999 の和）を逐次に4回行い、0 より大きければ数える。
+0sd
+[0sj0ss[lj ls+ss lj1+d sj 100000>J]sJ lJx ls0<Y]sW
+[ld1+sd]sY
+lWx lWx lWx lWx
+ldn[ ok]p

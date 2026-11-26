@@ -7,7 +7,7 @@
 | S1   | 完了     | 2026-11-26 | judge 53d6d08 |
 | S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
 | S3   | 完了     | 2026-11-27 | judge 5d65922（images.yml run 45845742001） |
-| S4   | 未着手   |            |                                   |
+| S4   | 進行中   |            |                                   |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 未着手   |            |                                   |
@@ -43,6 +43,13 @@
   - `ghcr.io/mofecoder/mofe-toolchain-gcc:15.3.0` sha256:870dd8a219df5d98a44440cfacf2b5a3f94d173509e38cbbcdfd58cad33633a1（gcc ジョブ 20分40秒）
   - `ghcr.io/mofecoder/mofe-judge-sandbox:2611`、`:sha-5d65922` sha256:2c8874c42b38206368d188b2ebc131b2ea4e3279f82c104b6408ee8143473425（sandbox ジョブ 1分18秒）
   - smoke（c17 / cpp20 / cpp23 / fortran × hello / stdin / recursion / threads）16 件すべて OK（1分22秒）。全体 23分36秒。
+
+## S4 のメモ
+- 版は decisions.md（2026-11-27、S4）の表のとおり。active 19 言語、旧言語 45 件（active = false）。
+- 手元（Mac の linux/amd64 エミュレーション、`-no-seccomp`）: 言語ごとの stage と全体のビルドが通り、smoke --all の 19 言語 × 4 ケースがすべて OK。展開後のイメージは 4.33 GB。時間の値はエミュレーションなので使わない。
+- PyPy の numpy は外した。PyPy の再帰は 5×10^5 段、Raku の再帰は 10^5 段、Bash の再帰は 10^3 段に下げた（decisions.md）。
+- Kotlin 2.4.21 と JDK 27: kotlinc は警告なしでコンパイルでき、`java -jar` で動く。
+- x86_64（images.yml）: 未実施（push 待ち）。
 
 ## S5 のメモ
 - migration（backend feature/go-judge）: `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`db/migrate/20261126151037_create_judge_workers.rb`（タイムスタンプは UTC）。S6 の tests/schema/schema.sql は c7b8645 以降の backend で作る。

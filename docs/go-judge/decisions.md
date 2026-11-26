@@ -46,3 +46,38 @@
 - 2026-11-27（S6）**worker_id**: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ起動時に `<hostname 37文字まで>-<ULID>` を作る。
 - 2026-11-27（S6）**キャッシュの場所**: `[cache] dir`（worker から見た場所）と `sandbox_dir`（go-judge から見た場所。既定 `/cache`）を持ち、sync_testcases は sandbox_dir 側のパスを返す。
 - 2026-11-27（S6）**checker の既定パス**: `problems.checker_path` が NULL（または空）のときは `checker_sources/wcmp.cpp`（source バケット）。Rails（app/models/problem.rb、problems_controller.rb）と同じ。旧 judge の `checker_path/wcmp.cpp` は誤りで、バケットに `checker_path/` は存在しない（`checker_sources/wcmp.cpp` があることはユーザーが確認した）。
+- 2026-11-27（S4）**言語の版**: 言語もライブラリも最新版にする（ユーザーの決定）。2026-11-27 に調べた値。版は images/sandbox/Dockerfile の ARG にある。
+
+  | 言語 | 版 | 入手元 → 置き場所 |
+  |---|---|---|
+  | Python | CPython 3.15.2（numpy 2.5.5、scipy 1.18.1、networkx 3.7、sympy 1.14.0、sortedcontainers 2.4.0、bitarray 3.12.4、ac-library-python 27fdbb7） | python-build-standalone 20261124 → `/opt/python` |
+  | PyPy3 | 3.12-v8.0.1（networkx、sympy、sortedcontainers、bitarray、ac-library-python は Python と同じ版。numpy は無し） | downloads.python.org → `/opt/pypy` |
+  | Java | Temurin 27.0.1.1+4（計画の 27.0.1 の後に出た修正版） | Adoptium → `/opt/java` |
+  | Kotlin | 2.4.21（実行は Java 27） | GitHub releases → `/opt/kotlin` |
+  | Go | 1.27.4 | go.dev → `/opt/go` |
+  | C# | .NET SDK 11.0.100、ac-library-csharp 4.1.4 | builds.dotnet.microsoft.com → `/opt/dotnet`、`/opt/csharp/{template,nuget}` |
+  | Rust | 1.100.0、edition 2024、crate 62 個（images/sandbox/rust/Cargo.toml） | standalone installer → `/opt/rust`、`/opt/rust-deps` |
+  | Ruby | 4.0.10（YJIT）、rbtree 0.4.7、sorted_set 1.1.0、ac-library-rb 1.2.0 | ソースからビルド → `/opt/ruby` |
+  | Perl | 5.44.0 | ソースからビルド → `/opt/perl` |
+  | Raku | Rakudo 2026.11-01 | rakudo.org のバイナリ → `/opt/raku` |
+  | Nim | 2.4.2、Nim-ACL 9c4232d | nim-lang.org → `/opt/nim`、`/opt/nim-acl` |
+  | Crystal | 1.22.3 | GitHub releases → `/opt/crystal` |
+  | Bash / Text / dc | bash 5.2.37、coreutils 9.7 の cat、dc 1.4.1（GNU bc 1.07.1） | Debian 13 |
+- 2026-11-27（S4）**template の扱い**: 雛形（C# の Main.csproj と restore 済みの obj/）はサンドボックスのイメージの中にあり、worker からは読めないので copyIn しない。`template` がある言語のコンパイルは `["/bin/sh", "-c", "cp -a \"$0\"/. . && exec \"$@\"", <template>, <compile...>]` に包む（src/lang/request.rs の `compile_args`）。C# は builder の `/w` で restore するので、サンドボックスの `/w` でも obj/project.assets.json のパスが合う。
+- 2026-11-27（S4）**旧言語**: languages.ts の isOutdated の項目（重複を除いて 45 件）を `active = false` で languages.toml に入れる。key は旧 innerName、name と mime だけ（`source` は active でなければ省略できるようにした）。`perl:5.36.0` は今の Perl と旧言語の両方にあったので、今の Perl の alias にした。**リジャッジで旧言語を今の言語に読み替えない**（コンパイラの版が変わると結果が変わりうるため）。
+- 2026-11-27（S4）**PyPy の numpy**: 外す。numpy 2.5.5 は PyPy 3.12-v8.0.1 向けの wheel が無く、ソースからのビルドも `pythoncapi_compat.h` の `PyFrame_GetCode` などが PyPy の宣言と衝突して失敗する。
+- 2026-11-27（S4）**Rust の crate**: language-update の Cargo.toml の crate を最新版に上げた（rand 0.10 は `small_rng` と `min_const_gen` の feature が無くなったので feature を外した）。cargo ではなく rustc を直接呼ぶ（`rustc @/opt/rust-deps/args -C linker=/opt/gcc/bin/gcc Main.rs -o Main`）。引数ファイルは images/sandbox/rust/gen-args.py が `cargo build -v` のログで bin に渡された `--extern` から作る（JSON メッセージだと、feature 違いで2回ビルドされた crate のどちらを渡すか決められないため）。cargo 1.100 は成果物を crate ごとの `build/<crate>/<hash>/out/` に置くので、rlib と so を `/opt/rust-deps/deps` に集める。最適化は `-O -C codegen-units=1`。
+- 2026-11-27（S4）**Ruby の YJIT**: rustc を使ってビルドし（`--enable-yjit`）、`ruby --yjit Main.rb` で実行する。`RUBY_THREAD_VM_STACK_SIZE` は 1 GiB（仮想メモリの予約だけで、使ったぶんしかメモリに数えない。go-judge は既定で RLIMIT_AS を掛けない）。
+- 2026-11-27（S4）**Perl の threads**: `-Dusethreads` なしでビルドする（スレッド対応の perl は全体が遅くなるため）。smoke の threads は fork した4プロセスで確かめる。
+- 2026-11-27（S4）**.NET の ICU**: ICU を入れず、SDK も提出も `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`（csproj でも InvariantGlobalization）。
+- 2026-11-27（S4）**JVM のオプション**: 実行は `java -Xss512m -XX:+UseSerialGC -jar Main.jar`（Java、Kotlin とも）。javac は `-J-XX:+UseSerialGC`。kotlinc は既定の `-Xmx256M` では大きいコードで足りないので `JAVA_OPTS=-Xmx1g -XX:+UseSerialGC`。
+- 2026-11-27（S4）**mime**: 画面のエディタの mode は languages.ts と同じ値のまま（Kotlin、Nim、Raku は `text/plain`）。
+- 2026-11-27（S4）**mount.yaml の tmpfs**: `/w` は 128m・nr_inodes=16k、`/tmp` は 256m・nr_inodes=16k（C# の obj/、Go と Crystal のビルドキャッシュ用）。
+- 2026-11-27（S4）**smoke の言語ごとの違い**（Fortran と同じく、無いものは同等の処理で置き換える）:
+  - Bash: 再帰は 10^3 段（関数呼び出しが深さに比例して遅くなり、10^4 段でも数十秒かかる）。threads はバックグラウンドの4サブシェル。
+  - dc: threads は同じ計算を逐次に4回。再帰は 10^6 段のまま（マクロの再帰）。
+  - Text: `cat Main.txt` なので、各ケースのファイルに期待出力をそのまま書く（標準入力は読まない）。
+  - Crystal: 既定は1スレッドなので、threads は4つの fiber。
+  - PyPy: 再帰は 5×10^5 段。1段に約 1.1 KB 使い、10^6 段は既定のメモリ上限（1,024,000 KB）を超える（Actions ではなく手元の amd64 エミュレーションで 5×10^5 段 555 MiB）。
+  - Raku: 再帰は 10^5 段。10^6 段は手元のエミュレーションで約 4.8 秒かかり、smoke の TL（2 秒）に収まらない。
+- 2026-11-27（S4）**手元での確認**: Mac の linux/amd64 エミュレーションでは go-judge が seccomp のフィルタを入れられない（`install seccomp in container init: invalid argument`）ので、デバッグのときだけ `-no-seccomp` を付けて起動する。時間の値は使わない。

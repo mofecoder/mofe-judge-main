@@ -29,6 +29,12 @@ fn repo_languages_toml_is_valid() {
     assert!(f.find("cpp23").is_some());
     assert_eq!(f.find("cpp23_gcc:12.2.0").unwrap().key, "cpp23");
     assert_eq!(f.find("python:3.12.4").unwrap().key, "python");
+    assert_eq!(f.languages.iter().filter(|l| l.active).count(), 19);
+    // languages.ts の重複（perl:5.36.0 が今と旧の両方にある）は今の Perl の alias にした
+    assert_eq!(f.find("perl:5.36.0").unwrap().key, "perl");
+    // 旧言語は旧 innerName を key にして、今の言語に読み替えない
+    let old = f.find("java:17.0.7").unwrap();
+    assert_eq!((old.key.as_str(), old.active), ("java:17.0.7", false));
 }
 
 #[test]
@@ -41,6 +47,7 @@ fn validation_rules() {
     assert_one_error("active_without_run", "run がありません");
     assert_one_error("proc_limit_zero", "proc_limit");
     assert_one_error("compile_cores_zero", "compile_cores");
+    assert_one_error("active_without_source", "source はファイル名");
     assert!(errors("inactive_without_run_ok").is_empty());
 }
 
@@ -71,7 +78,18 @@ fn export_json() {
         .iter()
         .map(|l| l["key"].as_str().unwrap())
         .collect();
-    assert_eq!(keys, ["cpp23", "cpp20", "c17", "fortran", "python"]);
+    assert_eq!(
+        keys[..19],
+        [
+            "cpp23", "cpp20", "c17", "fortran", "python", "pypy3", "java", "kotlin", "go",
+            "csharp", "rust", "ruby", "nim", "crystal", "perl", "raku", "bash", "text", "dc"
+        ]
+    );
+    assert!(
+        v.as_array().unwrap()[19..]
+            .iter()
+            .all(|l| l["active"] == false)
+    );
 }
 
 #[test]
@@ -149,6 +167,42 @@ fn python_has_no_compile_and_copies_source() {
     assert_eq!(v["cmd"][0]["env"], json!(["PATH=/usr/bin:/bin", "HOME=/w"]));
     assert_eq!(v["cmd"][0]["stackLimit"], v["cmd"][0]["memoryLimit"]);
     assert!(v["cmd"][0].get("cpuSetLimit").is_none());
+}
+
+#[test]
+fn template_is_copied_before_compile() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("csharp").unwrap();
+    let req = request::compile(lang, "class A {}", None).unwrap();
+    let v = serde_json::to_value(&req).unwrap();
+    let args: Vec<&str> = v["cmd"][0]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    let compile = lang.compile.as_ref().unwrap();
+    assert_eq!(
+        args[..4],
+        [
+            "/bin/sh",
+            "-c",
+            r#"cp -a "$0"/. . && exec "$@""#,
+            "/opt/csharp/template"
+        ]
+    );
+    assert_eq!(
+        args[4..],
+        compile.iter().map(String::as_str).collect::<Vec<_>>()[..]
+    );
+    // ソースは今までどおり copyIn、雛形は copyIn しない
+    assert_eq!(
+        v["cmd"][0]["copyIn"],
+        json!({"Main.cs": {"content": "class A {}"}})
+    );
+    // template が無い言語は包まない
+    let cpp = f.find("cpp23").unwrap();
+    assert_eq!(request::compile_args(cpp), cpp.compile.clone());
 }
 
 #[test]

@@ -1,0 +1,28 @@
+<!--
+  C# の提出のプロジェクト（S4）。イメージのビルドで /w に置いて restore し、
+  この Main.csproj と obj/ を /opt/csharp/template にコピーする（サンドボックスの中でも /w なので assets のパスが合う）。
+  提出のコンパイルは restore なしで publish し、成果物は Main（single file、framework-dependent）1つ。
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Main</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishSingleFile>true</PublishSingleFile>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ac-library-csharp" Version="4.1.4" />
+  </ItemGroup>
+
+</Project>

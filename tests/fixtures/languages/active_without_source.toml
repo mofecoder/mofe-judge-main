@@ -1,0 +1,5 @@
+[[language]]
+key = "a"
+name = "N"
+mime = "text/plain"
+run = ["x"]

@@ -24,7 +24,8 @@ pub struct Language {
     pub name: String,
     /// エディタの mode
     pub mime: String,
-    /// ソースのファイル名（例: `Main.cpp`）
+    /// ソースのファイル名（例: `Main.cpp`）。active でない言語は省略できる
+    #[serde(default)]
     pub source: String,
     /// コンパイルの args。無ければインタプリタ言語
     pub compile: Option<Vec<String>>,
@@ -36,7 +37,7 @@ pub struct Language {
     /// 既定の env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`
     #[serde(default)]
     pub env: Vec<String>,
-    /// copyIn する雛形のディレクトリ（S4 以降で使う）
+    /// コンパイルの前に作業ディレクトリへコピーする雛形のディレクトリ（サンドボックスの中のパス）
     pub template: Option<String>,
     /// 実行時のプロセス・スレッド数の上限（既定 32）
     pub proc_limit: Option<u64>,
@@ -152,7 +153,7 @@ impl LanguagesFile {
             if l.key.is_empty() {
                 errors.push("key が空です".into());
             }
-            if l.source.is_empty() || l.source.contains('/') {
+            if (l.active && l.source.is_empty()) || l.source.contains('/') {
                 errors.push(format!("{}: source はファイル名（`/` を含まない）", l.key));
             }
             for e in &l.env {

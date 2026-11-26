@@ -38,9 +38,27 @@ pub fn env(lang: &Language) -> Vec<String> {
     out
 }
 
+/// template を作業ディレクトリにコピーしてから compile の args を実行する sh のスクリプト。
+/// `$0` が template のディレクトリ、`$@` が compile の args。
+const WITH_TEMPLATE: &str = r#"cp -a "$0"/. . && exec "$@""#;
+
+/// コンパイルの args。template があれば、サンドボックスの中でそれをコピーしてから実行する
+/// （雛形はサンドボックスのイメージの中にあり、worker からは読めないため copyIn できない）。
+pub fn compile_args(lang: &Language) -> Option<Vec<String>> {
+    let args = lang.compile.clone()?;
+    Some(match &lang.template {
+        Some(t) => ["/bin/sh", "-c", WITH_TEMPLATE, t]
+            .into_iter()
+            .map(String::from)
+            .chain(args)
+            .collect(),
+        None => args,
+    })
+}
+
 /// コンパイルのリクエスト。インタプリタ言語（compile が無い）は None。
 pub fn compile(lang: &Language, source: &str, cpu_set: Option<&str>) -> Option<Request> {
-    let args = lang.compile.clone()?;
+    let args = compile_args(lang)?;
     Some(Request {
         cmd: vec![Cmd {
             args,
