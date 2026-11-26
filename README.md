@@ -1,24 +1,10 @@
-# CafeCoder-rs
-## Test
-### 1. Setup a mysql server
-You can set up a mysql server using docker.
-```console
-$ cd test_db
-$ docker-compose up -d
-```
+# mofe-judge-worker
 
-### 2. Execute
-```console
-$ cargo run
-```
+MofeJudge の判定 worker。go-judge（https://github.com/criyle/go-judge）にコンパイルと実行を任せる。
+移行の計画と進捗は `docs/go-judge/` を参照。
 
-## Deploy
-### 1. Release Build
 ```console
-$ cargo build --release
-```
-
-### 2. Execute
-```console
-$ ./target/release/cafecoder-rs
+$ cargo run -- languages check languages.toml
+$ docker compose -f compose.dev.yaml up -d --build
+$ cargo run -- smoke --gojudge http://localhost:5050 --lang cpp23,python
 ```

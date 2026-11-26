@@ -1,47 +1,35 @@
-mod config;
-mod db;
-mod entities;
-mod lang_cmd;
-mod models;
-mod repository;
-mod task;
-mod utils;
+use std::path::PathBuf;
+
 use anyhow::Result;
-use bollard::API_DEFAULT_VERSION;
-use config::ENV_CONFIG;
-use futures::future::join_all;
-use std::sync::Arc;
+use clap::{Parser, Subcommand};
+use mofe_judge_worker::config::{self, Config};
 
+#[derive(Parser)]
+#[command(version, about = "MofeJudge の判定 worker")]
+struct Cli {
+    /// 設定ファイル（無ければ既定値。環境変数 MOFE_* で上書き）
+    #[arg(long, global = true, default_value = config::DEFAULT_PATH)]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
 
-// TODO(magurotuna): スレッド数指定を柔軟に行うため、Tokio の RuntimeBuilder を使うよう書き換える
-#[tokio::main()]
-async fn main() -> Result<()> {
-    let db_conn = Arc::new(db::new_pool(&ENV_CONFIG.database_url).await?);
-    /*
-    let docker_conn = Arc::new(bollard::Docker::connect_with_http(
-        &ENV_CONFIG.docker_address,
-        4,
-        API_DEFAULT_VERSION,
-    )?);
-    */
-    let docker_conn = Arc::new(bollard::Docker::connect_with_local(
-        "/var/run/docker.sock",
-        10,
-        API_DEFAULT_VERSION,
-    )?);
-    let http_client = reqwest::Client::builder().build()?;
+#[derive(Subcommand)]
+enum Command {}
 
-    let mut handles = Vec::new();
-    for _ in 0..ENV_CONFIG.job_threads {
-        let handle = tokio::spawn(task::gen_job(
-            db_conn.clone(),
-            docker_conn.clone(),
-            http_client.clone(),
-        ));
-        handles.push(handle);
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    match cli.command {
+        None => {
+            // ワーカー本体のループは S7。今はヘルプを出す。
+            let _ = Config::load(&cli.config)?;
+            use clap::CommandFactory;
+            Cli::command().print_help()?;
+            Ok(())
+        }
     }
-
-    join_all(handles).await;
-
-    Ok(())
 }
