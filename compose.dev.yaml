@@ -1,0 +1,14 @@
+# 開発用の go-judge（Mac / Linux）。
+#   docker compose -f compose.dev.yaml up -d --build
+#   cargo run -- smoke --gojudge http://localhost:5050 --lang cpp23,python
+services:
+  gojudge:
+    build: images/dev-sandbox
+    image: mofe-judge-dev-sandbox:local
+    privileged: true
+    shm_size: 1gb
+    ports:
+      - "5050:5050"
+    volumes:
+      - ./.cache:/cache:ro
+    command: ["-src-prefix=/cache"]

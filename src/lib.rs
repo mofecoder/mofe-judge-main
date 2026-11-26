@@ -3,3 +3,4 @@
 pub mod config;
 pub mod gojudge;
 pub mod lang;
+pub mod smoke;
