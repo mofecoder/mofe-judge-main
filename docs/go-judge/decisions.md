@@ -29,4 +29,7 @@
 - **checker の stdout の上限**: 64 KB（詳細設計の 4 KB から上げる。MofeJudge::Score を確実に読むため）
 
 ## 変更
-（なし）
+- 2026-11-26（S2）**言語の key**: `cpp23`、`python` のような短い名前にする。旧 innerName（`cpp23_gcc:12.2.0` など）は aliases に入れる。S4 以降の言語もこれに従う。
+- 2026-11-26（S2）**Python の配置**: `/opt/python`（`/opt/python/bin/python3`）。C++ は `/opt/gcc`、ライブラリは `/opt/ac-library`、`/opt/testlib`。
+- 2026-11-26（S2）**サンドボックスの mount.yaml**: go-judge 公式の mount.yaml は `/opt` を見せないので、イメージで `/opt/<ツールチェーン>` を読み取り専用の bind として足す（images/dev-sandbox/Dockerfile。S4 の本番イメージも同じ）。
+- 2026-11-26（S2）**env**: 既定は `PATH=/usr/bin:/bin`、`HOME=/w`。languages.toml の `env` で同じ KEY を上書き・追加する（cpp23 は `PATH=/opt/gcc/bin:/usr/bin:/bin`）。

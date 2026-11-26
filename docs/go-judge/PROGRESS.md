@@ -5,7 +5,7 @@
 |------|----------|------------|-----------------------------------|
 | S0   | 完了     | 2026-11-26 | judge 6d8646b / backend 82d6b5f（master から分岐のみ） |
 | S1   | 完了     | 2026-11-26 | judge 53d6d08 |
-| S2   | 未着手   |            |                                   |
+| S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
 | S3   | 未着手   |            |                                   |
 | S4   | 未着手   |            |                                   |
 | S5   | 未着手   |            |                                   |
@@ -28,5 +28,14 @@
 - 詳細設計と違った項目: なし。設計を補うこととして、(1) go-judge を再起動すると fileId が消え、/run が HTTP 404 と JSON 文字列を返すので、S2 のクライアントで扱う。(2) 存在しない CPU を cpuSetLimit に渡すと Internal Error になる。(3) stackLimit の既定値は環境で違う（8 / 16 MiB）ので、必ず指定する。
 - gojudge-facts.yml は既定ブランチに無いと手動トリガできないため、feature/go-judge への push（experiments/gojudge 以下の変更）でも動くようにした。
 
+## S2 のメモ
+- crate: `mofe-judge-worker`（edition 2024、rustc 1.93）。主な依存: tokio 1.54、reqwest 0.13（rustls）、sqlx 0.8.6（0.9 は rustc 1.94 が必要）。sqlx は S6 まで未使用。
+- サブコマンド: `languages check <path>`、`languages export-json [<path>]`、`smoke --gojudge <URL> (--lang a,b | --all) [--available-only] [--cpu 0]`。
+- dev-sandbox: イメージ `mofe-judge-dev-sandbox:local`（images/dev-sandbox、criyle/go-judge:v1.14.2 + apt の g++ / python3、ac-library v1.5.1、testlib 0.9.41）。起動は `docker compose -f compose.dev.yaml up -d --build`、5050 番、`-src-prefix=/cache`。linux/amd64・arm64 とも buildx でビルドできた。
+- smoke（Mac）: cpp23 / python の hello、stdin、recursion（10^6 段）、threads（4スレッド、cpuSetLimit "0"）がすべて OK。Python の再帰は setrecursionlimit だけで 10^6 段通った（深さの調整は不要）。
+- 公式の mount.yaml は /opt を見せない → Dockerfile で bind を足した（decisions.md の「変更」）。
+- テスト 36 件（fixtures 12 件のデシリアライズ、wiremock、リクエストのスナップショット、languages の検証ルール、config）。worker.yml はまだ Actions で動かしていない（push していない）。
+- サブモジュール cafecoder-docker-rs は残してある（S7 で scoring.rs を移植、S11 で外す）。scripts/ と test_db/ も残している。
+
 ## 次にやること
-- S2: worker の土台。gojudge のクライアントは tests/fixtures/gojudge/ を使ってテストする。
+- S3（S5 と並行可）。
