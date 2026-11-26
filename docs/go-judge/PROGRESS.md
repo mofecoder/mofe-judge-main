@@ -6,7 +6,7 @@
 | S0   | 完了     | 2026-11-26 | judge 6d8646b / backend 82d6b5f（master から分岐のみ） |
 | S1   | 完了     | 2026-11-26 | judge 53d6d08 |
 | S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
-| S3   | 作業中   |            |                                   |
+| S3   | 完了     | 2026-11-27 | judge 5d65922（images.yml run 45845742001） |
 | S4   | 未着手   |            |                                   |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 作業中   |            |                                   |
@@ -39,7 +39,10 @@
 
 ## S3 のメモ
 - Mac: `languages check` OK（5 言語）、dev-sandbox（gfortran を追加）で smoke c17 / cpp20 / cpp23 / fortran / python がすべて OK。
-- x86_64（images.yml）は push の許可待ち。GCC 15.3.0、GHCR のタグと digest、ビルド時間、Actions の URL はここに書く。
+- x86_64（images.yml）: https://github.com/mofecoder/mofe-judge-main/actions/runs/45845742001 （5d65922、success）
+  - `ghcr.io/mofecoder/mofe-toolchain-gcc:15.3.0` sha256:870dd8a219df5d98a44440cfacf2b5a3f94d173509e38cbbcdfd58cad33633a1（gcc ジョブ 20分40秒）
+  - `ghcr.io/mofecoder/mofe-judge-sandbox:2611`、`:sha-5d65922` sha256:2c8874c42b38206368d188b2ebc131b2ea4e3279f82c104b6408ee8143473425（sandbox ジョブ 1分18秒）
+  - smoke（c17 / cpp20 / cpp23 / fortran × hello / stdin / recursion / threads）16 件すべて OK（1分22秒）。全体 23分36秒。
 
 ## S5 のメモ
 - migration（backend feature/go-judge）: `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`db/migrate/20261126151037_create_judge_workers.rb`（タイムスタンプは UTC）。S6 の tests/schema/schema.sql は c7b8645 以降の backend で作る。
@@ -61,4 +64,4 @@
 - S7 への申し送り: evict は使用中のファイルも消しうる。判定中の問題は evict の対象から外すか、判定の合間に呼ぶこと。
 
 ## 次にやること
-- S3: images.yml を Actions で動かし、gcc / sandbox のビルドと smoke を確かめる（S5 と並行可）。
+- S6: checker の既定パスを gsutil で確かめて decisions.md に書き、S6 を完了にする。
