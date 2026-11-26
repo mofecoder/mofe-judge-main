@@ -14,7 +14,7 @@ jobs:
       run:
         working-directory: experiments/gojudge
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Host info
         run: uname -a; nproc; lscpu | head -20; stat -fc %T /sys/fs/cgroup
       - name: Start go-judge
@@ -29,7 +29,7 @@ jobs:
           jq -r '.[0].files.stdout' out/ulimit_*.json
           cat out/parallelism.txt out/host.txt
           docker compose logs --no-color | tail -50
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gojudge-facts-out
