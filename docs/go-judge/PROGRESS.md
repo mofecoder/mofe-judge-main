@@ -8,7 +8,7 @@
 | S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
 | S3   | 作業中   |            |                                   |
 | S4   | 未着手   |            |                                   |
-| S5   | 未着手   |            |                                   |
+| S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 未着手   |            |                                   |
 | S7   | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
@@ -40,6 +40,15 @@
 ## S3 のメモ
 - Mac: `languages check` OK（5 言語）、dev-sandbox（gfortran を追加）で smoke c17 / cpp20 / cpp23 / fortran / python がすべて OK。
 - x86_64（images.yml）は push の許可待ち。GCC 15.3.0、GHCR のタグと digest、ビルド時間、Actions の URL はここに書く。
+
+## S5 のメモ
+- migration（backend feature/go-judge）: `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`db/migrate/20261126151037_create_judge_workers.rb`（タイムスタンプは UTC）。S6 の tests/schema/schema.sql は c7b8645 以降の backend で作る。
+- submissions: judge_token（varchar 26、unique）、judge_worker（varchar 64）、lease_until（datetime(6)）、judge_attempts（tinyint、既定 0）。index は [status, updated_at]、judge_token（unique）、lease_until。
+- judge_workers: 主キーは id（varchar 64）。`create_table id: { type: :string, limit: 64 }` で作ったので、utf8mb4 になる（既存テーブルの多くは utf8mb3）。timestamps は無し（詳細設計どおり）。
+- リジャッジ（api/contests_controller.rb）: status などに加えて judge_token / lease_until を NULL、judge_attempts を 0 に戻す。judge_worker は残す。
+- 順位表（api/standings_controller.rb）: 判定中の条件を private の `judging?`（judge_token がある、または WJ WR CP WIP）にまとめ、2か所で使う。select に judge_token を足した。first_ac（最初の AC）は今も status == 'AC' だけを見る（解放と最終結果が同じ UPDATE なので、トークン付きの AC は無い前提）。
+- 確認（Mac）: db:migrate → db:rollback STEP=2 → db:migrate で schema.rb が同じに戻る。rails test 498 件すべて成功（追加 5 件）。
+- 本番への先行デプロイ: していない（するかと時期はユーザーが決める）。
 
 ## 次にやること
 - S3: images.yml を Actions で動かし、gcc / sandbox のビルドと smoke を確かめる（S5 と並行可）。
