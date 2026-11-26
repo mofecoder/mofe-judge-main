@@ -9,7 +9,7 @@
 | S3   | 完了     | 2026-11-27 | judge 5d65922（images.yml run 45845742001） |
 | S4   | 未着手   |            |                                   |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
-| S6   | 作業中   |            |                                   |
+| S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
@@ -61,7 +61,8 @@
 - 結合テスト: `docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`。DB 11 件（tests/db_lease.rs）、fake-gcs 3 件（tests/storage_gcs.rs）、wiremock の再試行 4 件（tests/storage_retry.rs）。環境変数が無ければ skip する。テストごとに `mofe_t_<ulid>` を作って消す（失敗したテストの DB は残る）。
 - worker.yml に integration ジョブ（compose.test.yaml を起動）を足した。まだ Actions で動かしていない（push していない）。
 - [lints.cargo] の unused_dependencies の許可を外した。
+- checker の既定パスは `checker_sources/wcmp.cpp`（decisions.md）。
 - S7 への申し送り: evict は使用中のファイルも消しうる。判定中の問題は evict の対象から外すか、判定の合間に呼ぶこと。
 
 ## 次にやること
-- S6: checker の既定パスを gsutil で確かめて decisions.md に書き、S6 を完了にする。
+- S7: 判定パイプライン（src/db と src/storage を使う）。

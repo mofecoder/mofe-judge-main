@@ -45,3 +45,4 @@
 - 2026-11-27（S6）**IE にするときの更新**: `status = 'IE'`、トークンと lease を NULL、`updated_at = NOW(6)`。point などは書かない。release と set_status も `updated_at = NOW(6)` を書く（abandon と extend は書かない。待ち行列の順番を変えないため）。
 - 2026-11-27（S6）**worker_id**: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ起動時に `<hostname 37文字まで>-<ULID>` を作る。
 - 2026-11-27（S6）**キャッシュの場所**: `[cache] dir`（worker から見た場所）と `sandbox_dir`（go-judge から見た場所。既定 `/cache`）を持ち、sync_testcases は sandbox_dir 側のパスを返す。
+- 2026-11-27（S6）**checker の既定パス**: `problems.checker_path` が NULL（または空）のときは `checker_sources/wcmp.cpp`（source バケット）。Rails（app/models/problem.rb、problems_controller.rb）と同じ。旧 judge の `checker_path/wcmp.cpp` は誤りで、バケットに `checker_path/` は存在しない（`checker_sources/wcmp.cpp` があることはユーザーが確認した）。
