@@ -1,0 +1,22 @@
+# 結合テスト用（S6）。
+#   docker compose -f compose.test.yaml up -d
+#   MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test \
+#   MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test
+services:
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: mofe_test
+    ports: ["3307:3306"]
+    volumes:
+      - ./tests/schema/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 30
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.52
+    # バケットはテストが API で作る。
+    command: ["-scheme", "http", "-port", "4443", "-backend", "memory", "-public-host", "127.0.0.1:4443"]
+    ports: ["4443:4443"]

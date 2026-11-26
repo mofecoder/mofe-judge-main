@@ -37,3 +37,11 @@
 - 2026-11-27（S3）**sandbox の base**: `criyle/go-judge:v1.14.2`（Debian 13）を FROM にし、apt の binutils と libc6-dev を足す。mount.yaml は `images/sandbox/mount.yaml` に自前で持ち、使わない言語の項目（fpc、mono、ghc、java、passwd、dotenv）を外した。S4 で言語を足すときは `/opt/<ツールチェーン>` の bind をここに足す。
 - 2026-11-27（S3）**images.yml のトリガ**: 計画では「GCC は手動、sandbox はタグと手動」だが、workflow_dispatch は既定ブランチにファイルが無いと使えないので、feature/go-judge への push でも動かす。GCC は `images/gcc/**` が変わったときだけビルドする。sandbox のタグは `<YYMM>` と `sha-<短い sha>`（smoke は sha のほうを使う）。
 - 2026-11-27（S3）**Fortran の smoke の threads**: Fortran には標準のスレッドが無く OpenMP も使わないので、同じ計算を逐次で行うケースにした。
+- 2026-11-27（S6）**GCS のバケット**: 2つに分ける。`source_bucket`（既定 `cafecoder-submit-source`。提出のソースと `checker_sources/…`）と `testcase_bucket`（既定 `cafecoder-testcase`。`<uuid>/input|output/<name>`）。env は `MOFE_GCS_SOURCE_BUCKET`、`MOFE_GCS_TESTCASE_BUCKET`（`MOFE_GCS_BUCKET` は廃止）。
+- 2026-11-27（S6）**GCS のクライアント**: 公式・非公式の SDK を使わず、JSON API の list と get（`alt=media`）だけを reqwest で呼ぶ（src/storage/gcs.rs）。使うのが2つの読み取りだけで、SDK は依存が大きく版の追従も重いため。トークンは gcp_auth 0.13（`credentials` があればそのサービスアカウント鍵、無ければ既定の探し方）。endpoint が既定以外（fake-gcs-server）なら認証しない。再試行は 5xx / 429 / 通信エラーだけ、指数バックオフ（200ms から）で最大3回。オブジェクト名は1つのパス要素として符号化する（`/` は `%2F`）。
+- 2026-11-27（S6）**テスト DB**: MariaDB 11.8（compose.test.yaml、3307 番）。tests/schema/schema.sql は tools/dump-schema.sh で backend の開発 DB（mysql:8.0）から作る。照合順序の置き換え（`utf8mb4_0900_ai_ci` → `utf8mb4_unicode_ci`）は sed に入れてあるが、c7b8645 時点のダンプには該当が無く、実際には何も置き換えていない。テストは外部キーの先（users、contests）を作らず、接続ごとに `FOREIGN_KEY_CHECKS = 0` にする。
+- 2026-11-27（S6）**abandon の status の戻し先**: 確保したときの status が `WR` なら `WR`、それ以外（`WJ`、lease 切れで回収した `CP` / `WIP` など）は `WJ`。`Lease.requeue_status` に持つ。
+- 2026-11-27（S6）**通常の確保の judge_attempts**: 計画の `judge_attempts = 1` ではなく `judge_attempts + 1` にする。新規とリジャッジ後は 0 なので同じく 1 になり、abandon で戻した提出は数え続けるので、やり直しが無限に続かない（上限 3 を超えたら IE）。
+- 2026-11-27（S6）**IE にするときの更新**: `status = 'IE'`、トークンと lease を NULL、`updated_at = NOW(6)`。point などは書かない。release と set_status も `updated_at = NOW(6)` を書く（abandon と extend は書かない。待ち行列の順番を変えないため）。
+- 2026-11-27（S6）**worker_id**: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ起動時に `<hostname 37文字まで>-<ULID>` を作る。
+- 2026-11-27（S6）**キャッシュの場所**: `[cache] dir`（worker から見た場所）と `sandbox_dir`（go-judge から見た場所。既定 `/cache`）を持ち、sync_testcases は sandbox_dir 側のパスを返す。

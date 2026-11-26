@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM testcase_results WHERE submission_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "c569ab30d542832ad4ebf88ced2df9d3ba9898d5dec7e27aeccc5af3803b70ac"
+}

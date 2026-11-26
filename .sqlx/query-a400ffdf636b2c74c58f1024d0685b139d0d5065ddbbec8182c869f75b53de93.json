@@ -1,0 +1,65 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT uuid, execution_time_limit, checker_path FROM problems WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uuid",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 224,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "uuid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "execution_time_limit",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "execution_time_limit"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "checker_path",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 224,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "checker_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "a400ffdf636b2c74c58f1024d0685b139d0d5065ddbbec8182c869f75b53de93"
+}

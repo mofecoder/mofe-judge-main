@@ -9,7 +9,7 @@
 | S3   | 作業中   |            |                                   |
 | S4   | 未着手   |            |                                   |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
-| S6   | 未着手   |            |                                   |
+| S6   | 作業中   |            |                                   |
 | S7   | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
@@ -49,6 +49,16 @@
 - 順位表（api/standings_controller.rb）: 判定中の条件を private の `judging?`（judge_token がある、または WJ WR CP WIP）にまとめ、2か所で使う。select に judge_token を足した。first_ac（最初の AC）は今も status == 'AC' だけを見る（解放と最終結果が同じ UPDATE なので、トークン付きの AC は無い前提）。
 - 確認（Mac）: db:migrate → db:rollback STEP=2 → db:migrate で schema.rb が同じに戻る。rails test 498 件すべて成功（追加 5 件）。
 - 本番への先行デプロイ: していない（するかと時期はユーザーが決める）。
+
+## S6 のメモ
+- tests/schema/schema.sql は backend c7b8645（S5 の migrate 済み）の開発 DB から tools/dump-schema.sh で作った（23 テーブル。ar_internal_metadata と schema_migrations も含む）。
+- src/db: `Db::acquire`（回収 → 通常、両方0行ならもう1回）→ `AcquireOutcome::{Acquired(Job), GaveUp, Empty}`。`extend` / `set_status` / `release` / `abandon` / `insert_testcase_result` は0行なら `DbError::LostLease`。`problem` / `testcases` は S7 の準備用。sqlx は `found_rows(true)`（同じ値の UPDATE も1行と数える）。
+- src/storage: `Gcs`（list / get）、`Cache`（`tc/<uuid>/<name>.<gen>.in|out`、`checker/<sha256>`、rename での書き込み、mtime の LRU、uuid ごとのロック）、`sync_testcases`、`checker_key`。
+- .sqlx/ は `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）で作った。worker.yml は `SQLX_OFFLINE: true`。クエリを変えたら compose.test.yaml を起動して作り直す。
+- 結合テスト: `docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`。DB 11 件（tests/db_lease.rs）、fake-gcs 3 件（tests/storage_gcs.rs）、wiremock の再試行 4 件（tests/storage_retry.rs）。環境変数が無ければ skip する。テストごとに `mofe_t_<ulid>` を作って消す（失敗したテストの DB は残る）。
+- worker.yml に integration ジョブ（compose.test.yaml を起動）を足した。まだ Actions で動かしていない（push していない）。
+- [lints.cargo] の unused_dependencies の許可を外した。
+- S7 への申し送り: evict は使用中のファイルも消しうる。判定中の問題は evict の対象から外すか、判定の合間に呼ぶこと。
 
 ## 次にやること
 - S3: images.yml を Actions で動かし、gcc / sandbox のビルドと smoke を確かめる（S5 と並行可）。

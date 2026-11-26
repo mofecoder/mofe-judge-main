@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE submissions\n                 SET status = 'IE', judge_token = NULL, lease_until = NULL, updated_at = NOW(6)\n                 WHERE id = ? AND judge_token = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "827b1e75440c5ac31bc0655f452913f1ee24b51d39b530ac02277e4ccb625494"
+}

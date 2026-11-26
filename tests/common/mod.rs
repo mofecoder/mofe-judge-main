@@ -1,0 +1,140 @@
+//! 結合テストの共通部分。環境変数が無ければテストを飛ばす。
+#![allow(dead_code)]
+
+use std::str::FromStr;
+
+use mofe_judge_worker::db::Db;
+use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, MySqlPool};
+
+const SCHEMA: &str = include_str!("../schema/schema.sql");
+
+pub fn env_or_skip(key: &str) -> Option<String> {
+    match std::env::var(key) {
+        Ok(v) if !v.is_empty() => Some(v),
+        _ => {
+            eprintln!("skip: {key} が無い");
+            None
+        }
+    }
+}
+
+/// テストごとの DB（`mofe_t_<ulid>`）。最後に [`TestDb::drop_db`] を呼ぶ。
+pub struct TestDb {
+    base: MySqlConnectOptions,
+    name: String,
+    pub pool: MySqlPool,
+}
+
+impl TestDb {
+    pub async fn create() -> Option<Self> {
+        let url = env_or_skip("MOFE_TEST_DB_URL")?;
+        let base = MySqlConnectOptions::from_str(&url).expect("MOFE_TEST_DB_URL");
+        let name = format!(
+            "mofe_t_{}",
+            ulid::Ulid::generate().to_string().to_lowercase()
+        );
+        let mut conn = base.connect().await.expect("テスト DB に接続できない");
+        conn.execute(AssertSqlSafe(format!("CREATE DATABASE `{name}`")))
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+
+        let pool = MySqlPoolOptions::new()
+            .max_connections(16)
+            // 外部キーの先（users、contests）を作らずに済ませる。
+            .after_connect(|conn, _| {
+                Box::pin(async move {
+                    conn.execute("SET FOREIGN_KEY_CHECKS = 0").await?;
+                    Ok(())
+                })
+            })
+            .connect_with(base.clone().database(&name).found_rows(true))
+            .await
+            .unwrap();
+        sqlx::raw_sql(SCHEMA)
+            .execute(&pool)
+            .await
+            .expect("schema.sql");
+        Some(Self { base, name, pool })
+    }
+
+    pub fn db(&self, worker_id: &str) -> Db {
+        Db::new(self.pool.clone(), worker_id.into())
+    }
+
+    pub async fn drop_db(self) {
+        self.pool.close().await;
+        let mut conn = self.base.connect().await.unwrap();
+        conn.execute(AssertSqlSafe(format!("DROP DATABASE `{}`", self.name)))
+            .await
+            .unwrap();
+    }
+
+    pub async fn insert_problem(&self, uuid: &str, checker_path: Option<&str>) -> i64 {
+        sqlx::query(
+            "INSERT INTO problems (uuid, difficulty, statement, `constraints`, input_format,
+               output_format, checker_path, execution_time_limit, created_at, updated_at)
+             VALUES (?, 'easy', '', '', '', '', ?, 1500, NOW(6), NOW(6))",
+        )
+        .bind(uuid)
+        .bind(checker_path)
+        .execute(&self.pool)
+        .await
+        .unwrap()
+        .last_insert_id() as i64
+    }
+
+    /// `updated_at` は `NOW(6) - age_secs`。
+    pub async fn insert_submission(&self, problem_id: i64, status: &str, age_secs: i64) -> i64 {
+        sqlx::query(
+            "INSERT INTO submissions (user_id, problem_id, path, status, lang, created_at, updated_at)
+             VALUES (1, ?, 'src/x.cpp', ?, 'cpp23',
+                     NOW(6) - INTERVAL ? SECOND, NOW(6) - INTERVAL ? SECOND)",
+        )
+        .bind(problem_id)
+        .bind(status)
+        .bind(age_secs)
+        .bind(age_secs)
+        .execute(&self.pool)
+        .await
+        .unwrap()
+        .last_insert_id() as i64
+    }
+
+    pub async fn exec(&self, sql: &str) {
+        sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    pub async fn submission(&self, id: i64) -> SubmissionRow {
+        sqlx::query_as(
+            "SELECT status, judge_token, judge_worker, judge_attempts,
+                    lease_until IS NOT NULL AND lease_until > NOW(6) AS leased
+             FROM submissions WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    pub async fn count_results(&self, submission_id: i64) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM testcase_results WHERE submission_id = ?")
+            .bind(submission_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct SubmissionRow {
+    pub status: String,
+    pub judge_token: Option<String>,
+    pub judge_worker: Option<String>,
+    pub judge_attempts: i8,
+    pub leased: Option<i64>,
+}

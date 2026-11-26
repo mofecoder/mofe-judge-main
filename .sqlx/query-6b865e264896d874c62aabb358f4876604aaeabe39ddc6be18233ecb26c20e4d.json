@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO testcase_results\n               (submission_id, testcase_id, status, score, execution_time, execution_memory,\n                created_at, updated_at)\n             VALUES (?, ?, ?, ?, ?, ?, NOW(6), NOW(6))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": []
+  },
+  "hash": "6b865e264896d874c62aabb358f4876604aaeabe39ddc6be18233ecb26c20e4d"
+}

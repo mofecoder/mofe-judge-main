@@ -30,20 +30,62 @@ pub struct GoJudgeConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct DbConfig {
     pub url: Option<String>,
+    /// `submissions.judge_worker` と `judge_workers.id` に書く値（64文字まで）。
+    /// 無ければ [`DbConfig::resolve_worker_id`] が `<hostname>-<ULID>` を作る。
+    pub worker_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+impl DbConfig {
+    /// 設定された worker_id、無ければ `<hostname>-<ULID>`（起動時に1回だけ呼ぶ）。
+    pub fn resolve_worker_id(&self) -> String {
+        if let Some(id) = &self.worker_id {
+            return id.clone();
+        }
+        let host = std::env::var("HOSTNAME")
+            .ok()
+            .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "worker".into());
+        // ULID 26 文字と区切り 1 文字を除いた 37 文字まで。
+        let host: String = host.chars().take(37).collect();
+        format!("{host}-{}", ulid::Ulid::generate())
+    }
+}
+
+pub const GCS_DEFAULT_ENDPOINT: &str = "https://storage.googleapis.com";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GcsConfig {
-    pub bucket: Option<String>,
-    pub endpoint: Option<String>,
+    /// 提出のソースと `checker_sources/…`。
+    pub source_bucket: String,
+    /// `<uuid>/input|output/<name>`。
+    pub testcase_bucket: String,
+    /// 既定以外（fake-gcs-server など）なら認証しない。
+    pub endpoint: String,
+    /// サービスアカウント鍵。無ければ gcp_auth の既定の探し方に任せる。
     pub credentials: Option<PathBuf>,
+}
+
+impl Default for GcsConfig {
+    fn default() -> Self {
+        Self {
+            source_bucket: "cafecoder-submit-source".into(),
+            testcase_bucket: "cafecoder-testcase".into(),
+            endpoint: GCS_DEFAULT_ENDPOINT.into(),
+            credentials: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CacheConfig {
+    /// worker から見たキャッシュの場所。
     pub dir: PathBuf,
+    /// go-judge から見た同じ場所（`-src-prefix` で許した場所）。
+    pub sandbox_dir: PathBuf,
     pub max_bytes: u64,
 }
 
@@ -72,6 +114,7 @@ impl Default for CacheConfig {
     fn default() -> Self {
         Self {
             dir: "/var/lib/mofe-judge/cache".into(),
+            sandbox_dir: "/cache".into(),
             max_bytes: 20 * 1024 * 1024 * 1024,
         }
     }
@@ -109,10 +152,13 @@ impl Config {
                 "MOFE_GOJUDGE_URL" => self.gojudge.url = value,
                 "MOFE_GOJUDGE_AUTH_TOKEN" => self.gojudge.auth_token = Some(value),
                 "MOFE_DB_URL" => self.db.url = Some(value),
-                "MOFE_GCS_BUCKET" => self.gcs.bucket = Some(value),
-                "MOFE_GCS_ENDPOINT" => self.gcs.endpoint = Some(value),
+                "MOFE_DB_WORKER_ID" => self.db.worker_id = Some(value),
+                "MOFE_GCS_SOURCE_BUCKET" => self.gcs.source_bucket = value,
+                "MOFE_GCS_TESTCASE_BUCKET" => self.gcs.testcase_bucket = value,
+                "MOFE_GCS_ENDPOINT" => self.gcs.endpoint = value,
                 "MOFE_GCS_CREDENTIALS" => self.gcs.credentials = Some(value.into()),
                 "MOFE_CACHE_DIR" => self.cache.dir = value.into(),
+                "MOFE_CACHE_SANDBOX_DIR" => self.cache.sandbox_dir = value.into(),
                 "MOFE_CACHE_MAX_BYTES" => {
                     self.cache.max_bytes = value.parse().context("MOFE_CACHE_MAX_BYTES は整数")?
                 }
@@ -158,12 +204,15 @@ url = "http://gojudge:5050"
 auth_token = "secret"
 [db]
 url = "mysql://u:p@db/mofe"
+worker_id = "w1"
 [gcs]
-bucket = "b"
+source_bucket = "s"
+testcase_bucket = "t"
 endpoint = "http://fake-gcs:4443"
 credentials = "/etc/mofe-judge/gcs.json"
 [cache]
 dir = "/c"
+sandbox_dir = "/sc"
 max_bytes = 100
 "#,
         )
@@ -171,7 +220,12 @@ max_bytes = 100
         assert_eq!(c.slots, vec![2, 3]);
         assert_eq!(c.gojudge.auth_token.as_deref(), Some("secret"));
         assert_eq!(c.db.url.as_deref(), Some("mysql://u:p@db/mofe"));
+        assert_eq!(c.db.worker_id.as_deref(), Some("w1"));
+        assert_eq!(c.gcs.source_bucket, "s");
+        assert_eq!(c.gcs.testcase_bucket, "t");
+        assert_eq!(c.gcs.endpoint, "http://fake-gcs:4443");
         assert_eq!(c.gcs.credentials, Some("/etc/mofe-judge/gcs.json".into()));
+        assert_eq!(c.cache.sandbox_dir, PathBuf::from("/sc"));
         assert_eq!(c.cache.max_bytes, 100);
     }
 
@@ -196,6 +250,8 @@ max_bytes = 100
             ("MOFE_DB_URL", "mysql://db"),
             ("MOFE_CACHE_MAX_BYTES", "42"),
             ("MOFE_SLOTS", "1, 2,3"),
+            ("MOFE_GCS_SOURCE_BUCKET", "src"),
+            ("MOFE_GCS_TESTCASE_BUCKET", "tc"),
             ("MOFE_UNKNOWN", "ignored"),
             ("PATH", "/bin"),
         ]))
@@ -205,6 +261,29 @@ max_bytes = 100
         assert_eq!(c.db.url.as_deref(), Some("mysql://db"));
         assert_eq!(c.cache.max_bytes, 42);
         assert_eq!(c.slots, vec![1, 2, 3]);
+        assert_eq!(c.gcs.source_bucket, "src");
+        assert_eq!(c.gcs.testcase_bucket, "tc");
+    }
+
+    #[test]
+    fn gcs_defaults() {
+        let g = GcsConfig::default();
+        assert_eq!(g.source_bucket, "cafecoder-submit-source");
+        assert_eq!(g.testcase_bucket, "cafecoder-testcase");
+        assert_eq!(g.endpoint, GCS_DEFAULT_ENDPOINT);
+    }
+
+    #[test]
+    fn worker_id_default_fits_column() {
+        let a = DbConfig::default().resolve_worker_id();
+        let b = DbConfig::default().resolve_worker_id();
+        assert_ne!(a, b);
+        assert!(a.len() <= 64, "{a}");
+        let fixed = DbConfig {
+            worker_id: Some("x".into()),
+            ..Default::default()
+        };
+        assert_eq!(fixed.resolve_worker_id(), "x");
     }
 
     #[test]

@@ -1,0 +1,349 @@
+//! ジョブの確保・延長・解放（MOFE_TEST_DB_URL が無ければ飛ばす）。
+
+mod common;
+
+use common::TestDb;
+use mofe_judge_worker::db::{AcquireOutcome, DEFAULT_CHECKER_PATH, DbError, Job, Verdict};
+
+macro_rules! test_db {
+    () => {
+        match TestDb::create().await {
+            Some(t) => t,
+            None => return,
+        }
+    };
+}
+
+fn acquired(o: AcquireOutcome) -> Job {
+    match o {
+        AcquireOutcome::Acquired(j) => j,
+        other => panic!("確保できなかった: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn concurrent_workers_get_distinct_jobs() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let only = t.insert_submission(p, "WJ", 10).await;
+
+    // 1件を2つの worker が同時に取りにいく。
+    let (a, b) = (t.db("w-a"), t.db("w-b"));
+    let (ra, rb) = tokio::join!(a.acquire(), b.acquire());
+    let outcomes = [ra.unwrap(), rb.unwrap()];
+    let got: Vec<_> = outcomes
+        .iter()
+        .filter_map(|o| match o {
+            AcquireOutcome::Acquired(j) => Some(j.lease.submission_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, vec![only]);
+    assert!(outcomes.contains(&AcquireOutcome::Empty));
+
+    // 8件を 12 の worker が同時に取る。どれも1回だけ取られる。
+    let mut ids = Vec::new();
+    for i in 0..8 {
+        ids.push(t.insert_submission(p, "WJ", 100 - i).await);
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for i in 0..12 {
+        let db = t.db(&format!("w{i}"));
+        set.spawn(async move { db.acquire().await });
+    }
+    let mut got: Vec<i64> = set
+        .join_all()
+        .await
+        .into_iter()
+        .filter_map(|r| match r.unwrap() {
+            AcquireOutcome::Acquired(j) => Some(j.lease.submission_id),
+            _ => None,
+        })
+        .collect();
+    got.sort();
+    assert_eq!(got, ids);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn acquire_sets_lease_and_reads_columns() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    let job = acquired(t.db("w1").acquire().await.unwrap());
+    assert_eq!(job.lease.submission_id, s);
+    assert_eq!(job.problem_id, p);
+    assert_eq!(job.user_id, 1);
+    assert_eq!(job.path, "src/x.cpp");
+    assert_eq!(job.lang, "cpp23");
+    assert_eq!(job.judge_attempts, 1);
+    assert_eq!(job.lease.requeue_status, "WJ");
+    assert_eq!(job.lease.token.as_str().len(), 26);
+
+    let row = t.submission(s).await;
+    assert_eq!(row.judge_token.as_deref(), Some(job.lease.token.as_str()));
+    assert_eq!(row.judge_worker.as_deref(), Some("w1"));
+    assert_eq!(row.leased, Some(1));
+    assert_eq!(t.db("w2").acquire().await.unwrap(), AcquireOutcome::Empty);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn wj_before_wr() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let wr = t.insert_submission(p, "WR", 100).await; // より古い
+    let wj = t.insert_submission(p, "WJ", 1).await;
+    let db = t.db("w");
+    let first = acquired(db.acquire().await.unwrap());
+    let second = acquired(db.acquire().await.unwrap());
+    assert_eq!(first.lease.submission_id, wj);
+    assert_eq!(second.lease.submission_id, wr);
+    assert_eq!(second.lease.requeue_status, "WR");
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn reclaims_expired_lease() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    let first = acquired(t.db("w1").acquire().await.unwrap());
+    t.db("w1")
+        .set_status(&first.lease, &Verdict::status("WIP"))
+        .await
+        .unwrap();
+
+    // lease が残っているうちは取れない。
+    assert_eq!(t.db("w2").acquire().await.unwrap(), AcquireOutcome::Empty);
+
+    t.exec("UPDATE submissions SET lease_until = NOW(6) - INTERVAL 1 SECOND")
+        .await;
+    let second = acquired(t.db("w2").acquire().await.unwrap());
+    assert_eq!(second.lease.submission_id, s);
+    assert_eq!(second.judge_attempts, 2);
+    assert_ne!(second.lease.token, first.lease.token);
+    assert_eq!(second.lease.requeue_status, "WJ");
+    assert_eq!(t.submission(s).await.judge_worker.as_deref(), Some("w2"));
+
+    // 古い worker の lease は失われている。
+    assert!(matches!(
+        t.db("w1").extend(&first.lease).await,
+        Err(DbError::LostLease)
+    ));
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn rejudge_loses_lease() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    let db = t.db("w");
+    let job = acquired(db.acquire().await.unwrap());
+    db.extend(&job.lease).await.unwrap();
+    db.insert_testcase_result(&job.lease, 1, "AC", Some(100), 10, 1024)
+        .await
+        .unwrap();
+    assert_eq!(t.count_results(s).await, 1);
+
+    // backend のリジャッジ（S5）と同じ更新。
+    t.exec(
+        "UPDATE submissions SET status = 'WR', judge_token = NULL, lease_until = NULL,
+           judge_attempts = 0",
+    )
+    .await;
+
+    assert!(matches!(
+        db.extend(&job.lease).await,
+        Err(DbError::LostLease)
+    ));
+    assert!(matches!(
+        db.set_status(&job.lease, &Verdict::status("WIP")).await,
+        Err(DbError::LostLease)
+    ));
+    assert!(matches!(
+        db.release(&job.lease, &Verdict::status("AC")).await,
+        Err(DbError::LostLease)
+    ));
+    assert!(matches!(
+        db.abandon(&job.lease).await,
+        Err(DbError::LostLease)
+    ));
+    // INSERT はロールバックされる。
+    assert!(matches!(
+        db.insert_testcase_result(&job.lease, 2, "WA", None, 10, 1024)
+            .await,
+        Err(DbError::LostLease)
+    ));
+    assert_eq!(t.count_results(s).await, 1);
+    assert_eq!(t.submission(s).await.status, "WR");
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn release_writes_result_and_clears_lease() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    let db = t.db("w");
+    let job = acquired(db.acquire().await.unwrap());
+    db.set_status(&job.lease, &Verdict::status("CP"))
+        .await
+        .unwrap();
+    // 同じ値の UPDATE でも 0 行にならない（CLIENT_FOUND_ROWS）。
+    db.set_status(&job.lease, &Verdict::status("CP"))
+        .await
+        .unwrap();
+    let v = Verdict {
+        status: "AC".into(),
+        point: Some(100),
+        execution_time: Some(12),
+        execution_memory: Some(3456),
+        compile_error: None,
+    };
+    db.release(&job.lease, &v).await.unwrap();
+    let row = t.submission(s).await;
+    assert_eq!(row.status, "AC");
+    assert_eq!(row.judge_token, None);
+    assert_eq!(row.leased, Some(0));
+    assert!(matches!(
+        db.extend(&job.lease).await,
+        Err(DbError::LostLease)
+    ));
+    assert_eq!(db.acquire().await.unwrap(), AcquireOutcome::Empty);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn abandon_requeues_and_keeps_counting() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WR", 1).await;
+    let db = t.db("w");
+    for attempt in 1..=3 {
+        let job = acquired(db.acquire().await.unwrap());
+        assert_eq!(job.judge_attempts, attempt);
+        db.set_status(&job.lease, &Verdict::status("WIP"))
+            .await
+            .unwrap();
+        db.abandon(&job.lease).await.unwrap();
+        let row = t.submission(s).await;
+        assert_eq!(row.status, "WR");
+        assert_eq!(row.judge_token, None);
+    }
+    // 4回目は上限を超えるので IE。
+    assert_eq!(
+        db.acquire().await.unwrap(),
+        AcquireOutcome::GaveUp { submission_id: s }
+    );
+    let row = t.submission(s).await;
+    assert_eq!(row.status, "IE");
+    assert_eq!(row.judge_token, None);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn gives_up_after_max_attempts_on_reclaim() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    for _ in 1..=3 {
+        acquired(t.db("w").acquire().await.unwrap());
+        t.exec("UPDATE submissions SET lease_until = NOW(6) - INTERVAL 1 SECOND")
+            .await;
+    }
+    assert_eq!(
+        t.db("w").acquire().await.unwrap(),
+        AcquireOutcome::GaveUp { submission_id: s }
+    );
+    let row = t.submission(s).await;
+    assert_eq!((row.status.as_str(), row.judge_attempts), ("IE", 4));
+    assert_eq!(t.db("w").acquire().await.unwrap(), AcquireOutcome::Empty);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn skips_deleted_submissions() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    t.exec("UPDATE submissions SET deleted_at = NOW(6)").await;
+    assert_eq!(t.db("w").acquire().await.unwrap(), AcquireOutcome::Empty);
+
+    // 判定中に削除されたら lease を失う。
+    t.exec("UPDATE submissions SET deleted_at = NULL").await;
+    let job = acquired(t.db("w").acquire().await.unwrap());
+    t.exec("UPDATE submissions SET deleted_at = NOW(6)").await;
+    assert!(matches!(
+        t.db("w").extend(&job.lease).await,
+        Err(DbError::LostLease)
+    ));
+    // lease が切れても回収しない。
+    t.exec("UPDATE submissions SET lease_until = NOW(6) - INTERVAL 1 SECOND")
+        .await;
+    assert_eq!(t.db("w").acquire().await.unwrap(), AcquireOutcome::Empty);
+    assert_eq!(t.submission(s).await.judge_attempts, 1);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn acquire_clears_previous_results() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 1).await;
+    let other = t.insert_submission(p, "AC", 1).await;
+    let db = t.db("w");
+    let job = acquired(db.acquire().await.unwrap());
+    for tc in 1..=3 {
+        db.insert_testcase_result(&job.lease, tc, "AC", None, 1, 1)
+            .await
+            .unwrap();
+    }
+    t.exec(&format!(
+        "INSERT INTO testcase_results (submission_id, testcase_id, status, execution_time,
+           execution_memory, created_at, updated_at) VALUES ({other}, 1, 'AC', 1, 1, NOW(6), NOW(6))"
+    ))
+    .await;
+    t.exec("UPDATE submissions SET lease_until = NOW(6) - INTERVAL 1 SECOND")
+        .await;
+    acquired(db.acquire().await.unwrap());
+    assert_eq!(t.count_results(s).await, 0);
+    assert_eq!(t.count_results(other).await, 1);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn reads_problem_and_testcases() {
+    let t = test_db!();
+    let p1 = t.insert_problem("uuid-1", None).await;
+    let p2 = t
+        .insert_problem("uuid-2", Some("checker_sources/custom.cpp"))
+        .await;
+    for (name, deleted) in [("b.txt", false), ("a.txt", false), ("gone.txt", true)] {
+        t.exec(&format!(
+            "INSERT INTO testcases (problem_id, name, created_at, updated_at, deleted_at)
+             VALUES ({p1}, '{name}', NOW(6), NOW(6), {})",
+            if deleted { "NOW(6)" } else { "NULL" }
+        ))
+        .await;
+    }
+    let db = t.db("w");
+    let problem = db.problem(p1).await.unwrap();
+    assert_eq!(problem.uuid, "uuid-1");
+    assert_eq!(problem.execution_time_limit, 1500);
+    assert_eq!(problem.checker_path, DEFAULT_CHECKER_PATH);
+    assert_eq!(
+        db.problem(p2).await.unwrap().checker_path,
+        "checker_sources/custom.cpp"
+    );
+    let names: Vec<_> = db
+        .testcases(p1)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|tc| tc.name)
+        .collect();
+    assert_eq!(names, ["b.txt", "a.txt"]);
+    t.drop_db().await;
+}
