@@ -1,0 +1,14 @@
+[[language]]
+key = "a"
+name = "N"
+mime = "text/plain"
+source = "Main.x"
+run = ["x"]
+
+[[language]]
+key = "b"
+name = "N"
+mime = "text/plain"
+source = "Main.x"
+run = ["x"]
+aliases = ["a"]

@@ -1,0 +1,159 @@
+//! languages.toml の検証、languages.json、/run リクエストの組み立て。
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use mofe_judge_worker::gojudge::CmdFile;
+use mofe_judge_worker::lang::{LanguagesFile, request};
+use serde_json::json;
+
+fn root(p: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(p)
+}
+
+fn errors(name: &str) -> Vec<String> {
+    LanguagesFile::load(&root(&format!("tests/fixtures/languages/{name}.toml")))
+        .unwrap()
+        .validate()
+}
+
+fn assert_one_error(name: &str, needle: &str) {
+    let e = errors(name);
+    assert_eq!(e.len(), 1, "{name}: {e:?}");
+    assert!(e[0].contains(needle), "{name}: {e:?}");
+}
+
+#[test]
+fn repo_languages_toml_is_valid() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    assert!(f.find("cpp23").is_some());
+    assert_eq!(f.find("cpp23_gcc:12.2.0").unwrap().key, "cpp23");
+    assert_eq!(f.find("python:3.12.4").unwrap().key, "python");
+}
+
+#[test]
+fn validation_rules() {
+    assert_one_error("duplicate_key", "key `a` が重複");
+    assert_one_error("duplicate_alias", "alias `old` が a の alias と重複");
+    assert_one_error("alias_conflicts_key", "alias `a` が key `a` と衝突");
+    assert_one_error("compile_without_artifacts", "artifacts が空");
+    assert_one_error("artifacts_without_compile", "compile が無いのに artifacts");
+    assert_one_error("active_without_run", "run がありません");
+    assert_one_error("proc_limit_zero", "proc_limit");
+    assert_one_error("compile_cores_zero", "compile_cores");
+    assert!(errors("inactive_without_run_ok").is_empty());
+}
+
+#[test]
+fn unknown_field_is_rejected() {
+    let e = LanguagesFile::load(&root("tests/fixtures/languages/unknown_field.toml")).unwrap_err();
+    assert!(format!("{e:#}").contains("cores"), "{e:#}");
+}
+
+#[test]
+fn export_json() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&f.export_json()).unwrap();
+    assert_eq!(
+        v[0],
+        json!({
+            "key": "cpp23",
+            "name": "C++23 (g++ 12.2.0)",
+            "mime": "text/x-c++src",
+            "active": true,
+            "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
+            "aliases": ["cpp23_gcc:12.2.0"],
+        })
+    );
+    assert_eq!(v[1]["key"], "python");
+}
+
+#[test]
+fn cpp23_compile_request() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let req = request::compile(f.find("cpp23").unwrap(), "int main(){}", Some("3")).unwrap();
+    assert_eq!(
+        serde_json::to_value(&req).unwrap(),
+        json!({"cmd": [{
+            "args": ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-lm", "-std=gnu++23", "-I/opt/ac-library", "-I/opt/testlib",
+                     "-DONLINE_JUDGE", "-Wall", "-Wextra", "-o", "Main"],
+            "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
+            "files": [{"content": ""}, {"name": "stdout", "max": 65536}, {"name": "stderr", "max": 65536}],
+            "cpuLimit": 30000000000u64, "clockLimit": 30000000000u64,
+            "memoryLimit": 2147483648u64, "stackLimit": 2147483648u64, "procLimit": 128,
+            "cpuSetLimit": "3",
+            "copyIn": {"Main.cpp": {"content": "int main(){}"}},
+            "copyOut": ["stdout", "stderr"],
+            "copyOutCached": ["Main"],
+        }]})
+    );
+}
+
+#[test]
+fn cpp23_run_request() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("cpp23").unwrap();
+    let ids = BTreeMap::from([("Main".to_string(), "FID".to_string())]);
+    let req = request::run(
+        lang,
+        CmdFile::src("/cache/tc/u/01.txt.1.in"),
+        request::run_copy_in(lang, "ignored", &ids),
+        request::RunLimits {
+            time_limit_ms: 2000,
+            memory_limit: request::DEFAULT_MEMORY_LIMIT,
+        },
+        Some("3"),
+    );
+    assert_eq!(
+        serde_json::to_value(&req).unwrap(),
+        json!({"cmd": [{
+            "args": ["./Main"],
+            "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
+            "files": [{"src": "/cache/tc/u/01.txt.1.in"}, {"name": "stdout", "max": 67108864}, {"name": "stderr", "max": 4096}],
+            "cpuLimit": 2200000000u64, "clockLimit": 3000000000u64,
+            "memoryLimit": 1048576000u64, "stackLimit": 1048576000u64, "procLimit": 32,
+            "cpuSetLimit": "3",
+            "copyIn": {"Main": {"fileId": "FID"}},
+            "copyOut": ["stderr"],
+            "copyOutCached": ["stdout"],
+        }]})
+    );
+}
+
+#[test]
+fn python_has_no_compile_and_copies_source() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("python").unwrap();
+    assert!(request::compile(lang, "print(1)", None).is_none());
+    let req = request::run(
+        lang,
+        CmdFile::content(""),
+        request::run_copy_in(lang, "print(1)", &BTreeMap::new()),
+        request::RunLimits {
+            time_limit_ms: 1000,
+            memory_limit: 256 << 20,
+        },
+        None,
+    );
+    let v = serde_json::to_value(&req).unwrap();
+    assert_eq!(
+        v["cmd"][0]["copyIn"],
+        json!({"Main.py": {"content": "print(1)"}})
+    );
+    assert_eq!(v["cmd"][0]["env"], json!(["PATH=/usr/bin:/bin", "HOME=/w"]));
+    assert_eq!(v["cmd"][0]["stackLimit"], v["cmd"][0]["memoryLimit"]);
+    assert!(v["cmd"][0].get("cpuSetLimit").is_none());
+}
+
+#[test]
+fn cmd_file_roundtrip() {
+    for f in [
+        CmdFile::content("x"),
+        CmdFile::src("/a"),
+        CmdFile::file_id("I"),
+        CmdFile::collector("stdout", 1),
+    ] {
+        let s = serde_json::to_string(&f).unwrap();
+        assert_eq!(serde_json::from_str::<CmdFile>(&s).unwrap(), f);
+    }
+}

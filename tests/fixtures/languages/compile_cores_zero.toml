@@ -1,0 +1,7 @@
+[[language]]
+key = "a"
+name = "N"
+mime = "text/plain"
+source = "Main.x"
+run = ["x"]
+compile_cores = 0

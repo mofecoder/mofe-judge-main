@@ -1,0 +1,186 @@
+//! 言語定義（languages.toml）。フィールドは docs/go-judge/decisions.md のとおり。
+
+pub mod request;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguagesFile {
+    #[serde(rename = "language", default)]
+    pub languages: Vec<Language>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Language {
+    /// submissions.lang に入る値（例: `cpp23`）
+    pub key: String,
+    /// 画面に出す名前
+    pub name: String,
+    /// エディタの mode
+    pub mime: String,
+    /// ソースのファイル名（例: `Main.cpp`）
+    pub source: String,
+    /// コンパイルの args。無ければインタプリタ言語
+    pub compile: Option<Vec<String>>,
+    /// コンパイルの成果物（copyOutCached して実行時に copyIn する）
+    #[serde(default)]
+    pub artifacts: Vec<String>,
+    /// 実行の args
+    pub run: Option<Vec<String>>,
+    /// 既定の env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// copyIn する雛形のディレクトリ（S4 以降で使う）
+    pub template: Option<String>,
+    /// 実行時のプロセス・スレッド数の上限（既定 32）
+    pub proc_limit: Option<u64>,
+    /// コンパイルに使うコア数（既定 1）
+    pub compile_cores: Option<u32>,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    /// 過去の lang の値（例: `cpp23_gcc:12.2.0`）
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// 使えるライブラリ（HTML）
+    #[serde(default)]
+    pub libraries: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+pub const DEFAULT_PROC_LIMIT: u64 = 32;
+
+impl Language {
+    pub fn proc_limit(&self) -> u64 {
+        self.proc_limit.unwrap_or(DEFAULT_PROC_LIMIT)
+    }
+    pub fn compile_cores(&self) -> u32 {
+        self.compile_cores.unwrap_or(1)
+    }
+}
+
+/// languages.json（backend の config/languages.json）の要素。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LanguageInfo<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub mime: &'a str,
+    pub active: bool,
+    pub libraries: &'a str,
+    pub aliases: &'a [String],
+}
+
+impl LanguagesFile {
+    pub fn parse(text: &str) -> Result<Self> {
+        Ok(toml::from_str(text)?)
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("{} を開けません", path.display()))?;
+        Self::parse(&text).with_context(|| format!("{} を読めません", path.display()))
+    }
+
+    /// 読み込んで検証する。検証エラーがあればまとめて返す。
+    pub fn load_checked(path: &Path) -> Result<Self> {
+        let file = Self::load(path)?;
+        let errors = file.validate();
+        if !errors.is_empty() {
+            anyhow::bail!("{}: {}", path.display(), errors.join("; "));
+        }
+        Ok(file)
+    }
+
+    /// key か alias から引く。
+    pub fn find(&self, key_or_alias: &str) -> Option<&Language> {
+        self.languages
+            .iter()
+            .find(|l| l.key == key_or_alias || l.aliases.iter().any(|a| a == key_or_alias))
+    }
+
+    pub fn validate(&self) -> Vec<String> {
+        let mut errors = Vec::new();
+        let mut names: HashMap<&str, &str> = HashMap::new();
+        for l in &self.languages {
+            if let Some(prev) = names.insert(&l.key, &l.key) {
+                errors.push(format!("key `{}` が重複しています（{prev}）", l.key));
+            }
+        }
+        for l in &self.languages {
+            for a in &l.aliases {
+                match names.insert(a, &l.key) {
+                    Some(owner) if self.languages.iter().any(|x| x.key == *a) => errors.push(
+                        format!("{}: alias `{a}` が key `{owner}` と衝突しています", l.key),
+                    ),
+                    Some(owner) => errors.push(format!(
+                        "{}: alias `{a}` が {owner} の alias と重複しています",
+                        l.key
+                    )),
+                    None => {}
+                }
+            }
+            let has_compile = l.compile.as_ref().is_some_and(|c| !c.is_empty());
+            if l.compile.as_ref().is_some_and(|c| c.is_empty()) {
+                errors.push(format!("{}: compile が空です", l.key));
+            }
+            if has_compile && l.artifacts.is_empty() {
+                errors.push(format!("{}: compile があるのに artifacts が空です", l.key));
+            }
+            if !has_compile && !l.artifacts.is_empty() {
+                errors.push(format!(
+                    "{}: compile が無いのに artifacts があります",
+                    l.key
+                ));
+            }
+            if l.active && l.run.as_ref().is_none_or(|r| r.is_empty()) {
+                errors.push(format!("{}: active なのに run がありません", l.key));
+            }
+            if l.proc_limit == Some(0) {
+                errors.push(format!("{}: proc_limit は 1 以上", l.key));
+            }
+            if l.compile_cores == Some(0) {
+                errors.push(format!("{}: compile_cores は 1 以上", l.key));
+            }
+            if l.key.is_empty() {
+                errors.push("key が空です".into());
+            }
+            if l.source.is_empty() || l.source.contains('/') {
+                errors.push(format!("{}: source はファイル名（`/` を含まない）", l.key));
+            }
+            for e in &l.env {
+                if !e.contains('=') {
+                    errors.push(format!("{}: env `{e}` は KEY=VALUE の形", l.key));
+                }
+            }
+        }
+        errors
+    }
+
+    pub fn infos(&self) -> Vec<LanguageInfo<'_>> {
+        self.languages
+            .iter()
+            .map(|l| LanguageInfo {
+                key: &l.key,
+                name: &l.name,
+                mime: &l.mime,
+                active: l.active,
+                libraries: &l.libraries,
+                aliases: &l.aliases,
+            })
+            .collect()
+    }
+
+    pub fn export_json(&self) -> String {
+        let mut s = serde_json::to_string_pretty(&self.infos()).expect("serialize");
+        s.push('\n');
+        s
+    }
+}
