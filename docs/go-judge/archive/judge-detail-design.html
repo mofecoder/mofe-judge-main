@@ -1,0 +1,617 @@
+<title>MofeJudge 詳細設計</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: 方針案と同じ単一カラムの設計メモ。章（①②）ごとに大見出し、節ごとに罫線。表・コードは横スクロール可能。 */
+:root {
+  --bg: #f6f7f8;
+  --surface: #ffffff;
+  --fg: #1c2328;
+  --muted: #5b6770;
+  --line: #d9dfe3;
+  --accent: #0f6e78;
+  --accent-soft: #e2f0f1;
+  --ok: #2f7a3e;
+  --ok-soft: #e5f2e7;
+  --warn: #9a5b00;
+  --warn-soft: #f8eedc;
+  --drop: #9b2f2f;
+  --drop-soft: #f6e4e4;
+  --code-bg: #eef1f3;
+  --font-display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-body: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12171a; --surface: #192024; --fg: #e3e8eb; --muted: #97a4ac; --line: #2c363c;
+    --accent: #5cc3cc; --accent-soft: #173336;
+    --ok: #7fcf8c; --ok-soft: #1a2d1e; --warn: #e5b066; --warn-soft: #33281a;
+    --drop: #e88a8a; --drop-soft: #352021; --code-bg: #20292e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12171a; --surface: #192024; --fg: #e3e8eb; --muted: #97a4ac; --line: #2c363c;
+  --accent: #5cc3cc; --accent-soft: #173336;
+  --ok: #7fcf8c; --ok-soft: #1a2d1e; --warn: #e5b066; --warn-soft: #33281a;
+  --drop: #e88a8a; --drop-soft: #352021; --code-bg: #20292e;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.8; }
+.wrap {
+  max-width: 900px; margin: 0 auto;
+  padding-block: 48px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 52px;
+}
+header { display: flex; flex-direction: column; gap: 12px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.4; }
+h1 { font-size: clamp(26px, 4.5vw, 36px); font-weight: 700; }
+h2 { font-size: 21px; font-weight: 700; }
+h3 { font-size: 16px; font-weight: 700; }
+p { margin: 0; max-width: 70ch; }
+.lead { font-size: 16px; color: var(--muted); max-width: 68ch; }
+code { font-family: var(--font-mono); font-size: .88em; }
+:not(pre) > code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; word-break: break-word; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+strong { font-weight: 700; }
+
+.chapter {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 22px 24px; border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.chapter .num { font-family: var(--font-mono); font-size: 13px; color: var(--accent); font-weight: 600; }
+.chapter h2 { font-size: 24px; }
+
+section { display: flex; flex-direction: column; gap: 16px; }
+.sec-head { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 20px; }
+.sec-head .eyebrow { color: var(--accent); }
+
+ul, ol { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; max-width: 72ch; }
+ul ul { margin-top: 4px; gap: 2px; }
+
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+th { font-family: var(--font-display); font-size: 13px; color: var(--muted); font-weight: 700; background: var(--code-bg); white-space: nowrap; }
+td.k { font-family: var(--font-mono); font-size: 13px; white-space: nowrap; font-weight: 600; }
+td.n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+pre { margin: 0; background: var(--code-bg); border-radius: 8px; padding: 16px 18px; overflow-x: auto; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; }
+pre .c { color: var(--muted); }
+pre.mermaid { background: var(--surface); border: 1px solid var(--line); text-align: center; }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.fact { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 14px; }
+.fact .src { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); word-break: break-all; }
+.fact.bug { border-color: color-mix(in srgb, var(--drop) 45%, var(--line)); }
+.fact h3 { font-size: 14.5px; }
+
+.decision {
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  background: var(--surface);
+  border-radius: 8px; padding: 16px 18px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.decision .tag { align-self: flex-start; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+.opt { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; align-items: start; }
+.opt .mark { font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; margin-top: 3px; white-space: nowrap; }
+.opt .mark.rec { background: var(--ok-soft); color: var(--ok); }
+.opt .mark.alt { background: var(--code-bg); color: var(--muted); }
+.opt > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+
+.flow { list-style: none; padding: 0; counter-reset: f; gap: 8px; }
+.flow li { counter-increment: f; position: relative; padding-left: 40px; }
+.flow li::before { content: counter(f); position: absolute; left: 0; top: 2px; width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--accent); color: var(--accent); font-family: var(--font-mono); font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+
+.pill { display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.pill.rails { background: var(--warn-soft); color: var(--warn); }
+.pill.worker { background: var(--accent-soft); color: var(--accent); }
+.pill.both { background: var(--code-bg); color: var(--muted); }
+
+.summary { list-style: none; padding: 0; gap: 10px; counter-reset: s; }
+.summary li { counter-increment: s; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px 12px 52px; position: relative; display: flex; flex-direction: column; gap: 2px; }
+.summary li::before { content: "D" counter(s); position: absolute; left: 16px; top: 13px; font-family: var(--font-mono); font-weight: 600; color: var(--warn); font-size: 13px; }
+.summary strong { font-family: var(--font-display); }
+
+.note { font-size: 13px; color: var(--muted); }
+.upd {
+  display: inline-block; vertical-align: middle; margin-left: 8px;
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.7;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px; padding: 0 7px; white-space: nowrap;
+}
+h2 .upd, h3 .upd { position: relative; top: -2px; }
+.note .upd { margin-left: 0; }
+tr.upd-row td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+footer { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+
+@media (max-width: 520px) {
+  body { font-size: 14px; }
+  .wrap { gap: 44px; padding-block: 32px 72px; }
+  .chapter { padding: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">mofe-judge / 詳細設計 / 2026-11-12 / 第2版</span>
+    <h1>MofeJudge 詳細設計</h1>
+    <p class="lead">再設計方針の「次に詰める設計項目」のうち、①状態遷移と DB スキーマ、②go-judge とのやりとり、の2つを詰めたものです。判断が必要な点は <span class="pill rails" style="background:var(--warn-soft)">要決定</span> の枠にまとめ、推奨案を付けています。</p>
+    <p class="note"><span class="upd">更新</span> の印と、表の行の左端にある線は、第2版で変更した箇所です（実行時間の測り方を sleep 対策のために見直し）。</p>
+    <p class="note">方針案: <a href="https://claude.ai/artifact/KFw8haSfZXSiQ5grzU5xVg">MofeJudge 再設計方針</a>。基準にしたコードは、judge と cafecoder-docker-rs の <code>main</code>、backend の <code>master</code> です。backend の <code>feature/code-test</code> と、別リポジトリの <code>judge-engine</code> は参考として読んでいます。</p>
+  </header>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">前提</span><h2>Rails（backend master）を読んで分かったこと</h2></div>
+    <div class="facts">
+      <div class="fact">
+        <h3>提出とリジャッジ</h3>
+        <span>提出すると <code>status = 'WJ'</code> で保存されます。<code>lang</code> は検証されていません。リジャッジでは、Rails が <code>status = 'WR'</code> にして、point、時間、メモリ、compile_error を NULL に戻し、<code>testcase_results</code> を物理削除します。</span>
+        <span class="src">submissions_controller.rb#_submit, contests_controller.rb#rejudge</span>
+      </div>
+      <div class="fact">
+        <h3>判定中の表示</h3>
+        <span><code>WIP</code> は <code>WJ</code> として表示されます。進捗（例: 3/10）は「<code>testcase_results</code> の件数」と「テストケース数」から計算しています。そのため、テストケースごとの逐次 INSERT が必須です。</span>
+        <span class="src">submission_serializer.rb#status, #judge_status</span>
+      </div>
+      <div class="fact">
+        <h3>判定途中の状態の書き換え</h3>
+        <span>今の judge は、判定の途中で AC 以外の結果が出ると、すぐに <code>submissions.status</code> をその時点で最も悪い結果（例: <code>WA</code>）に書き換えます。その結果、一覧に「WA 3/10」のように表示されます。</span>
+        <span class="src">cafecoder-docker-rs api/judge.rs#try_testcases</span>
+      </div>
+      <div class="fact bug">
+        <h3>順位表の既存の不具合</h3>
+        <span>順位表は <code>WJ WR CP WIP</code> だけを判定中として扱います。そのため、判定の途中で <code>WA</code> などに書き換わった提出は、判定済みとして集計されます。このとき point はまだ NULL なので、0点として扱われます。</span>
+        <span class="src">standings_controller.rb L249, L306</span>
+      </div>
+      <div class="fact">
+        <h3>論理削除が効かない</h3>
+        <span><code>Submission#testcase_results</code> の関連は <code>deleted_at</code> を見ていません。今の judge はリジャッジのときに論理削除していますが、進捗の件数には残ってしまいます。新しい worker では物理削除にします。</span>
+        <span class="src">models/submission.rb</span>
+      </div>
+      <div class="fact">
+        <h3>既にあるコードテストの下書き</h3>
+        <span><code>feature/code-test</code> ブランチに <code>code_tests</code> の migration があります。列は contest_id、user_id、path（GCS）、status、lang、standard_in / out / error（各 100,000 文字）、時間、メモリです。この migration を土台にします。</span>
+        <span class="src">db/migrate/20240710050649_create_code_test.rb</span>
+      </div>
+      <div class="fact">
+        <h3>テストケースと checker の置き場</h3>
+        <span>テストケースは GCS の <code>&lt;uuid&gt;/input|output/&lt;name&gt;</code> にあり、同じ名前で上書きされることがあります。checker はソースを提出用のバケットに置き、<code>problems.checker_path</code> で参照しています。</span>
+        <span class="src">models/testcase.rb, problems_controller.rb</span>
+      </div>
+      <div class="fact">
+        <h3>コア割り当ての試作</h3>
+        <span><code>judge-engine</code>（2026年1月）に、CPU コアを貸し出す <code>CorePool</code> の試作があります。②のコア割り当てに流用できます。</span>
+        <span class="src">judge-engine/src/main.rs</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="chapter">
+    <span class="num">①</span>
+    <h2>状態遷移と DB スキーマ</h2>
+    <p>Rails から見える状態の種類は、今と同じにします。そのうえで「誰が判定しているか」を、状態とは別の列（判定トークンと lease）で管理します。</p>
+  </div>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-1</span><h2>状態遷移</h2></div>
+<pre class="mermaid">
+stateDiagram-v2
+  direction LR
+  [*] --> WJ: 提出（Rails）
+  [*] --> WR: リジャッジ（Rails）
+  WJ --> CP: 確保（worker）
+  WR --> CP: 確保（worker）
+  CP --> CE: コンパイル失敗
+  CP --> WIP: コンパイル成功
+  WIP --> Final: 全テストケース完了
+  CP --> IE: 再試行の上限
+  WIP --> IE: 再試行の上限
+  state "AC / WA / TLE / MLE / OLE / QLE / RE" as Final
+</pre>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>状態</th><th>意味</th><th>書く側</th><th>判定トークン</th></tr></thead>
+        <tbody>
+          <tr><td class="k">WJ</td><td>新しい提出。判定待ち</td><td><span class="pill rails">Rails</span></td><td>NULL</td></tr>
+          <tr><td class="k">WR</td><td>リジャッジ待ち。新しい提出より後に処理する（①-3）</td><td><span class="pill rails">Rails</span></td><td>NULL</td></tr>
+          <tr><td class="k">CP</td><td>確保済み。ソースの取得とコンパイル中</td><td><span class="pill worker">worker</span></td><td>あり</td></tr>
+          <tr><td class="k">WIP</td><td>テストケースを実行中。画面では WJ と進捗で表示される</td><td><span class="pill worker">worker</span></td><td>あり</td></tr>
+          <tr><td class="k">WA など</td><td>判定途中の暫定結果（①-2 の推奨案）。トークンがあるあいだは判定中</td><td><span class="pill worker">worker</span></td><td>あり</td></tr>
+          <tr><td class="k">AC / WA / TLE / MLE / OLE / QLE / RE</td><td>判定完了。point、時間、メモリを同時に書く</td><td><span class="pill worker">worker</span></td><td>NULL に戻す</td></tr>
+          <tr><td class="k">CE</td><td>コンパイルエラー。compile_error に出力を入れ、point は 0</td><td><span class="pill worker">worker</span></td><td>NULL に戻す</td></tr>
+          <tr><td class="k">IE</td><td>内部エラー。再試行しても失敗したとき</td><td><span class="pill worker">worker</span></td><td>NULL に戻す</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">結果の優先順位（最も悪いものが最終結果）は今と同じです: <code>AC &lt; TLE &lt; MLE &lt; OLE &lt; QLE &lt; WA &lt; RE</code>。CE と IE は判定全体の失敗として扱います。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-2</span><h2>判定途中の状態の扱い</h2></div>
+    <div class="decision">
+      <span class="tag">要決定 D1</span>
+      <p>判定の途中で <code>status</code> を暫定結果に書き換える今の挙動を、続けるかどうかを決めます。この判断は順位表の不具合と、ジョブを回収する条件の両方に関わります。</p>
+      <div class="opt">
+        <span class="mark rec">推奨</span>
+        <div>
+          <strong>書き換えを続け、判定中かどうかは判定トークンで判断する</strong>
+          <span>「WA 3/10」という今の表示を変えずに済みます。Rails の順位表では、判定中の条件を <code>judge_token.present? || %w(WJ WR CP WIP).include?(status)</code> に変えます（2か所）。worker 側も、回収の条件に status を使わず、トークンと lease だけで判断します。</span>
+        </div>
+        <span class="mark alt">代替</span>
+        <div>
+          <strong>判定中は WIP のままにし、最後に1回だけ結果を書く</strong>
+          <span>Rails を変えずに順位表の不具合が直ります。ただし、判定中に暫定の WA が見えなくなります。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-3</span><h2>ジョブの確保・延長・解放</h2></div>
+    <p>worker は、確保を試すたびに新しい判定トークン（ULID、26文字）を作ります。確保した後の書き込みは、すべて <code>WHERE id = ? AND judge_token = ?</code> を付けて行います。リジャッジや削除でトークンが変わると、古い worker の書き込みは0行になります。worker はそれを見て、その判定を中止します。</p>
+<pre><span class="c">-- 確保 (a): lease が切れたジョブを先に回収する（worker が落ちたときだけ発生）</span>
+UPDATE submissions
+SET    judge_token = :token, judge_worker = :worker_id,
+       lease_until = NOW(6) + INTERVAL 90 SECOND, judge_attempts = judge_attempts + 1,
+       status = 'CP'
+WHERE  deleted_at IS NULL AND judge_token IS NOT NULL AND lease_until &lt; NOW(6)
+ORDER BY lease_until
+LIMIT 1;
+
+<span class="c">-- 確保 (b): 通常のジョブ。新しい提出（WJ）をリジャッジ（WR）より先に処理する</span>
+UPDATE submissions
+SET    judge_token = :token, judge_worker = :worker_id,
+       lease_until = NOW(6) + INTERVAL 90 SECOND, judge_attempts = 1,
+       status = 'CP'
+WHERE  deleted_at IS NULL AND judge_token IS NULL AND status IN ('WJ', 'WR')
+ORDER BY (status = 'WR'), updated_at
+LIMIT 1;
+
+<span class="c">-- 確保した行を読む</span>
+SELECT … FROM submissions WHERE judge_token = :token;
+
+<span class="c">-- 延長: 30 秒ごと。0行なら判定を中止する</span>
+UPDATE submissions SET lease_until = NOW(6) + INTERVAL 90 SECOND
+WHERE id = :id AND judge_token = :token;
+
+<span class="c">-- 解放: 最終結果と同じ文で書く</span>
+UPDATE submissions
+SET    status = :final, point = :point, execution_time = :time, execution_memory = :mem,
+       compile_error = :ce, judge_token = NULL, lease_until = NULL
+WHERE  id = :id AND judge_token = :token;</pre>
+    <ul>
+      <li><strong>確保の順番</strong>: まずコードテスト、次に lease 切れの回収、次に通常の提出、の順に試します。どれも0行なら1秒待ちます（今と同じ）。</li>
+      <li><strong>リジャッジを後回しにする</strong>: 大量のリジャッジで、コンテスト中の新しい提出が待たされないようにします。今は <code>updated_at</code> 順だけなので、リジャッジが先に積まれると新しい提出が待たされます。</li>
+      <li><strong>確保のたびに結果を消す</strong>: 確保した直後に、その提出の <code>testcase_results</code> を物理削除します。lease 切れで回収したときに、前の試行の結果が残らないようにするためです。</li>
+      <li><strong>再試行の上限</strong>: <code>judge_attempts</code> が 3 を超えたら IE にします。同じ提出が worker を落とし続ける場合に、無限に回収され続けないようにするためです。</li>
+      <li><strong>同時に確保しようとしたとき</strong>: 2つの worker が同じ行を取り合うと、片方はロック待ちのあと0行になることがあります。その場合は、すぐにもう1回だけ試します。</li>
+    </ul>
+    <p class="note">時刻はすべて DB の <code>NOW(6)</code> を使います。worker のホストの時計がずれていても、lease の判定には影響しません。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-4</span><h2>リジャッジ・削除との競合</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>起きること</th><th>対処</th></tr></thead>
+        <tbody>
+          <tr><td>判定中にリジャッジされる</td><td>Rails のリジャッジで <code>judge_token = NULL</code>、<code>lease_until = NULL</code>、<code>judge_attempts = 0</code> も一緒に戻します（Rails の変更は1か所）。古い worker の書き込みは0行になって中止し、新しい worker が最初からやり直します。</td></tr>
+          <tr><td>古い worker が、リジャッジの後に <code>testcase_results</code> を INSERT してしまう</td><td>INSERT は「トークンを確認する UPDATE」と同じトランザクションで行います。UPDATE が0行ならロールバックします。この UPDATE は行ロックを取るので、Rails のリジャッジ（同じ行を更新するトランザクション）とは必ずどちらかが先になります。</td></tr>
+          <tr><td>判定中に提出が削除される（<code>deleted_at</code>）</td><td>worker のすべての UPDATE に <code>deleted_at IS NULL</code> を付けます。0行になったら中止します。</td></tr>
+          <tr><td>worker が落ちる、または go-judge が再起動する</td><td>lease が切れたら、別の worker（または再起動した同じ worker）が回収します。go-judge の再起動で fileId が消えた場合は File Error になるので、その試行は失敗として扱い、再試行に回します（②-7）。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-5</span><h2>スキーマの変更（Rails の migration）</h2></div>
+    <p>migration は今までどおり Rails 側が管理します。worker は migration を持ちません。</p>
+<pre><span class="c"># 1. submissions に判定管理の列を追加する</span>
+class AddJudgeLeaseToSubmissions &lt; ActiveRecord::Migration[6.1]
+  def change
+    add_column :submissions, :judge_token,    :string,   limit: 26, null: true
+    add_column :submissions, :judge_worker,   :string,   limit: 64, null: true  <span class="c"># 判定後も残す（どのサーバで判定したか）</span>
+    add_column :submissions, :lease_until,    :datetime, precision: 6, null: true
+    add_column :submissions, :judge_attempts, :integer,  limit: 1, null: false, default: 0
+    add_index  :submissions, [:status, :updated_at]
+    add_index  :submissions, :judge_token, unique: true
+    add_index  :submissions, :lease_until
+  end
+end
+
+<span class="c"># 2. code_tests（feature/code-test の migration を土台に、列を追加する）</span>
+create_table :code_tests do |t|
+  t.references :contest, null: true
+  t.references :user,    null: false
+  t.string  :path,   null: false            <span class="c"># ソースは提出と同じく GCS に置く</span>
+  t.string  :lang,   null: false
+  t.string  :status, null: false, limit: 16
+  t.text    :standard_in,    limit: 100_000
+  t.text    :standard_out,   limit: 100_000
+  t.text    :standard_error, limit: 100_000
+  t.text    :compile_error
+  t.integer :exit_code
+  t.integer :execution_time                  <span class="c"># ms</span>
+  t.integer :execution_memory                <span class="c"># KB</span>
+  t.string   :judge_token,  limit: 26
+  t.string   :judge_worker, limit: 64
+  t.datetime :lease_until,  precision: 6
+  t.integer  :judge_attempts, limit: 1, null: false, default: 0
+  t.timestamps
+  t.index [:status, :created_at]
+  t.index :judge_token, unique: true
+end
+
+<span class="c"># 3. judge_workers（サーバごとの状態。worker が起動時と heartbeat で書く）</span>
+create_table :judge_workers, id: false do |t|
+  t.string   :id, limit: 64, null: false, primary_key: true   <span class="c"># 例: judge-1-01HZX…</span>
+  t.string   :hostname,  null: false
+  t.string   :image_tag, null: false
+  t.string   :cpu_model
+  t.integer  :slots,     null: false
+  t.integer  :bench_ms
+  t.boolean  :accepting, null: false, default: true          <span class="c"># false にするとジョブを取らない</span>
+  t.datetime :started_at,   precision: 6, null: false
+  t.datetime :heartbeat_at, precision: 6, null: false
+end</pre>
+    <ul>
+      <li><code>testcase_results</code> は変更しません。<code>deleted_at</code> は今後使わず、消すときは物理削除にします。</li>
+      <li>コードテストの状態は <code>WJ → CP → WIP → 結果</code> の順に進みます。結果は <code>OK</code>（正常終了）、<code>CE</code>、<code>TLE</code>、<code>MLE</code>、<code>OLE</code>、<code>RE</code>、<code>IE</code> のいずれかです。正解があるわけではないので、AC は使いません。</li>
+      <li><code>judge_workers.accepting</code> は手動で切り替えるための列です。worker はジョブを取る前にこの列を確認します。</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">①-6</span><h2>列ごとの書き込み担当</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>テーブル.列</th><th>Rails</th><th>worker</th></tr></thead>
+        <tbody>
+          <tr><td class="k">submissions.status</td><td>WJ（提出）、WR（リジャッジ）</td><td>CP、WIP、暫定結果、最終結果</td></tr>
+          <tr><td class="k">submissions.point / execution_* / compile_error</td><td>リジャッジで NULL に戻す</td><td>最終結果と同時に書く</td></tr>
+          <tr><td class="k">submissions.judge_token / lease_until / judge_attempts</td><td>リジャッジで初期化する</td><td>確保・延長・解放</td></tr>
+          <tr><td class="k">submissions.judge_worker</td><td>書かない</td><td>確保時に書き、判定後も残す</td></tr>
+          <tr><td class="k">testcase_results</td><td>リジャッジで物理削除</td><td>確保時に物理削除、テストケースごとに INSERT</td></tr>
+          <tr><td class="k">code_tests</td><td>登録（WJ）、古い行の削除</td><td>submissions と同じ</td></tr>
+          <tr><td class="k">judge_workers</td><td>accepting の切り替え（管理画面または手作業）</td><td>起動時の登録、heartbeat、ベンチマーク結果</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Rails 側で必要な変更は4つです: migration、リジャッジでの初期化、順位表の判定中の条件（D1 で推奨案を選んだ場合）、提出時の <code>lang</code> の検証（方針案の Phase 3）。</p>
+  </section>
+
+  <div class="chapter">
+    <span class="num">②</span>
+    <h2>go-judge とのやりとり</h2>
+    <p>worker と go-judge は同じホストで動かします。大きなファイル（テストケース、checker）は、ホストの共有ディレクトリを経由して受け渡します。HTTP では送りません。</p>
+  </div>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-1</span><h2>提出1件の流れ</h2></div>
+    <ol class="flow">
+      <li><strong>確保</strong>: ①-3 の手順で確保し、<code>testcase_results</code> を消します。状態は CP です。</li>
+      <li><strong>準備</strong>: GCS からソースを取得します。テストケースはローカルのキャッシュを確認し、足りないものだけ取得します。checker はコンパイル済みのものをキャッシュから使い、なければコンパイルします（②-3）。</li>
+      <li><strong>コンパイル</strong>: <code>/run</code> を1回呼び、成果物を <code>copyOutCached</code> で go-judge に残します。失敗したら CE を書いて終わります。</li>
+      <li><strong>実行</strong>: 状態を WIP にし、テストケースごとに <code>/run</code> を呼びます。ユーザーの出力は <code>copyOutCached</code> で go-judge に残します。</li>
+      <li><strong>checker</strong>: 実行が Accepted のときだけ <code>/run</code> で checker を動かします。結果を <code>testcase_results</code> に INSERT し、必要なら暫定結果を書きます（D1）。</li>
+      <li><strong>採点と解放</strong>: 全テストケースが終わったら、<code>scoring.rs</code> と同じ集計で点数を出し、最終結果を書いて解放します。</li>
+      <li><strong>後片付け</strong>: 成功・失敗にかかわらず、この提出で作った fileId をすべて <code>DELETE /file/:id</code> で消します。</li>
+    </ol>
+    <p class="note">全テストケースを最後まで実行する点は今と同じです。部分点の集計に、すべてのテストケースの結果が必要だからです。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-2</span><h2>ファイルの受け渡し</h2></div>
+    <p>ホストの <code>/var/lib/mofe-judge/cache</code> を、worker には読み書き可能で、go-judge には <code>/cache</code> として読み取り専用でマウントします。go-judge は <code>{"src": "/cache/…"}</code>（LocalFile）で、自分のファイルシステムから直接読みます。</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>もの</th><th>置き場所</th><th>寿命と無効化</th></tr></thead>
+        <tbody>
+          <tr><td>テストケース（入力・出力）</td><td><code>cache/tc/&lt;uuid&gt;/&lt;name&gt;.&lt;generation&gt;.in|out</code></td><td>GCS のオブジェクトの generation をキーにします。提出ごとに <code>&lt;uuid&gt;/input/</code> と <code>&lt;uuid&gt;/output/</code> を1回ずつ一覧取得し、generation が変わったものだけ取得し直します。テストケースの上書きにも対応できます。</td></tr>
+          <tr><td>checker（コンパイル済み）</td><td><code>cache/checker/&lt;sha256&gt;</code></td><td>キーは「ソースの sha256 ＋ GCC のバージョン」です。イメージの更新で GCC が変われば、自動的にコンパイルし直します。</td></tr>
+          <tr><td>ソース</td><td>worker のメモリ</td><td><code>copyIn</code> の <code>content</code> で渡します。提出のソースは小さいので問題ありません。</td></tr>
+          <tr><td>コンパイル成果物</td><td>go-judge の file store（fileId）</td><td>その提出の判定中だけ使い、最後に削除します。</td></tr>
+          <tr><td>ユーザーの出力</td><td>go-judge の file store（fileId）</td><td>テストケースごとに作り、checker が終わったらすぐ削除します。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">キャッシュは容量の上限（例: 20GB）を決め、最後に使った日時が古いものから消します。go-judge の file store は <code>/dev/shm</code> を使うので、コンテナの <code>--shm-size</code> は「同時実行数 × 出力上限」より大きくします。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-3</span><h2>リクエストの形</h2></div>
+    <h3>コンパイル</h3>
+<pre>{
+  "cmd": [{
+    "args": ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-std=gnu++23", "...", "-o", "Main"],   <span class="c">// languages.toml の compile</span>
+    "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
+    "files": [{ "content": "" }, { "name": "stdout", "max": 65536 }, { "name": "stderr", "max": 65536 }],
+    "cpuLimit": 30000000000, "clockLimit": 30000000000,
+    "memoryLimit": 2147483648, "procLimit": 128,
+    "cpuSetLimit": "3",                                        <span class="c">// その slot のコア（②-6）</span>
+    "copyIn": { "Main.cpp": { "content": "&lt;ソース&gt;" } },
+    "copyOut": ["stdout", "stderr"],
+    "copyOutCached": ["Main"]                                  <span class="c">// languages.toml の artifact</span>
+  }]
+}</pre>
+    <h3>実行（テストケース1件）</h3>
+<pre>{
+  "cmd": [{
+    "args": ["./Main"],
+    "env": ["PATH=/usr/bin:/bin", "HOME=/w"],
+    "files": [
+      { "src": "/cache/tc/&lt;uuid&gt;/01.txt.&lt;gen&gt;.in" },             <span class="c">// stdin</span>
+      { "name": "stdout", "max": 67108864 },
+      { "name": "stderr", "max": 4096 }
+    ],
+    "cpuLimit":  2200000000,                                   <span class="c">// TL + 200ms</span>
+    "clockLimit": 3000000000,                                  <span class="c">// TL + 1s（sleep し続けるプログラムを早めに打ち切る）</span>
+    "memoryLimit": 1048576000, "procLimit": 32,
+    "cpuSetLimit": "3",
+    "copyIn": { "Main": { "fileId": "&lt;コンパイル成果物&gt;" } },
+    "copyOut": ["stderr"],
+    "copyOutCached": ["stdout"]
+  }]
+}</pre>
+    <h3>checker</h3>
+<pre>{
+  "cmd": [{
+    "args": ["./checker", "in.txt", "out.txt", "ans.txt"],
+    "env": ["PATH=/usr/bin:/bin"],
+    "files": [{ "content": "" }, { "name": "stdout", "max": 4096 }, { "name": "stderr", "max": 65536 }],
+    "cpuLimit": 10000000000, "clockLimit": 20000000000,
+    "memoryLimit": 1073741824, "procLimit": 1,
+    "cpuSetLimit": "3",
+    "copyIn": {
+      "checker": { "src": "/cache/checker/&lt;sha256&gt;" },
+      "in.txt":  { "src": "/cache/tc/&lt;uuid&gt;/01.txt.&lt;gen&gt;.in" },
+      "ans.txt": { "src": "/cache/tc/&lt;uuid&gt;/01.txt.&lt;gen&gt;.out" },
+      "out.txt": { "fileId": "&lt;ユーザーの出力&gt;" }
+    },
+    "copyOut": ["stdout", "stderr"]
+  }]
+}</pre>
+    <p class="note">checker のコンパイルも、コンパイルと同じ形で行います。args は <code>g++ -O2 -std=gnu++20 -I/opt/testlib checker.cpp -o checker</code>、成果物は <code>copyOut</code> で受け取ってキャッシュに保存します。<code>checker_path</code> が NULL のときの既定値は、今のコードでは <code>checker_path/wcmp.cpp</code> になっていますが、テスト用のリクエストでは <code>checker_sources/</code> が使われています。実際のバケットの中身を確認する必要があります。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-4</span><h2>制限値</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>項目</th><th>コンパイル</th><th>実行</th><th>checker</th><th>今の main</th></tr></thead>
+        <tbody>
+          <tr><td>CPU 時間</td><td class="n">30 s</td><td class="n">TL + 200 ms</td><td class="n">10 s</td><td>コンパイル 20 s（wall）、実行 TL + 200 ms、checker 1 s</td></tr>
+          <tr class="upd-row"><td>wall 時間</td><td class="n">30 s</td><td class="n">TL + 1 s</td><td class="n">20 s</td><td>実行 TL × 3</td></tr>
+          <tr><td>メモリ</td><td class="n">2 GiB</td><td class="n">1,024,000 KB</td><td class="n">1 GiB</td><td>実行 1,024,000 KB、checker 256,000 KB</td></tr>
+          <tr><td>プロセス・スレッド数</td><td class="n">128</td><td class="n">言語ごと（既定 32）</td><td class="n">1</td><td>実行は無制限</td></tr>
+          <tr><td>標準出力</td><td class="n">64 KB</td><td class="n">64 MiB</td><td class="n">4 KB</td><td>200 MB（ただし判定は機能していない）</td></tr>
+          <tr><td>標準エラー</td><td class="n">64 KB</td><td class="n">4 KB</td><td class="n">64 KB</td><td>コンパイルエラーは 5,000 バイトで切る</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li>TL は <code>problems.execution_time_limit</code>（ms）です。メモリ制限は今と同じ固定値（1,024,000 KB）で始め、問題ごとの設定は後回しにします。</li>
+      <li>JVM（Java、Kotlin）と .NET はスレッドを多く作るので、<code>languages.toml</code> で <code>proc_limit</code> を大きくします（例: 128）。</li>
+      <li>コンパイルエラーは、stdout と stderr をつなげて最大 64 KB まで <code>compile_error</code> に保存します。今の 5,000 バイトより多く残せます。</li>
+    </ul>
+    <div class="decision">
+      <span class="tag">要決定 D2</span>
+      <p>出力の上限を 64 MiB にするかどうか。今は 200 MB ですが、出力は go-judge のメモリ（<code>/dev/shm</code>）に置かれます。そのため、同時実行数 × 上限のメモリが必要になります。</p>
+      <div class="opt">
+        <span class="mark rec">推奨</span>
+        <div><span>64 MiB で始めます。巨大な出力が必要な問題は、ほぼありません。問題ごとの上限は後から追加できます。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-5</span><h2>go-judge の status から判定結果への対応</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>go-judge の status</th><th>コンパイル</th><th>実行</th><th>checker</th></tr></thead>
+        <tbody>
+          <tr><td class="k">Accepted</td><td>成功（成果物がなければ CE）</td><td>時間とメモリを確認してから checker へ</td><td>stderr と stdout を解釈する（下記）</td></tr>
+          <tr><td class="k">Nonzero Exit Status</td><td>CE</td><td>RE</td><td>stderr と stdout を解釈する（testlib は WA のとき 0 以外で終わる）</td></tr>
+          <tr><td class="k">Signalled</td><td>CE</td><td>RE</td><td>IE</td></tr>
+          <tr><td class="k">Time Limit Exceeded</td><td>CE（「コンパイルの制限時間を超えました」）</td><td>TLE</td><td>IE</td></tr>
+          <tr><td class="k">Memory Limit Exceeded</td><td>CE（「コンパイル時のメモリ制限を超えました」）</td><td>MLE</td><td>IE</td></tr>
+          <tr><td class="k">Output Limit Exceeded</td><td>CE</td><td>OLE</td><td>IE</td></tr>
+          <tr><td class="k">File Error</td><td>IE（再試行）</td><td>IE（再試行）</td><td>IE（再試行）</td></tr>
+          <tr><td class="k">Dangerous Syscall</td><td>CE</td><td>RE</td><td>IE</td></tr>
+          <tr><td class="k">Internal Error</td><td>IE（再試行）</td><td>IE（再試行）</td><td>IE（再試行）</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><strong>実行が Accepted でも制限を超えている場合</strong><span class="upd">更新</span>: <code>max(time, runTime)</code> が TL を超えていれば TLE、<code>memory</code> が制限を超えていれば MLE にします。cpuLimit と clockLimit を TL より長くしているので、この確認が必要です。sleep しているプログラムは CPU 時間が小さくても、wall 時間で TLE になります。</li>
+      <li><strong>checker の解釈</strong>: 今と同じです。stderr が <code>ok</code> で始まれば AC です。それ以外のときは、stdout の <code>MofeJudge::Status(WA|QLE|OLE)</code> があればその結果、なければ WA にします。<code>MofeJudge::Score(n)</code> は、どちらの場合も点数として読みます。</li>
+      <li><strong>今の挙動からの変更点</strong>: コンパイルの時間切れは、今は IE になります（タイムアウトがエラーとして上に伝わるため）。新しい worker では CE にします。</li>
+      <li><strong>testcase_results.score</strong>: TLE、MLE、OLE、RE のときは 0 です（今と同じ）。それ以外は、checker の Score か NULL になります。</li>
+    </ul>
+    <div class="decision">
+      <span class="tag">要決定 D3</span>
+      <p>checker 自体が失敗したときの扱い。testlib の終了コード 3（<code>quitf(_fail, …)</code>。checker が想定外の状態を検知したとき）は、今は WA になります。</p>
+      <div class="opt">
+        <span class="mark rec">推奨</span>
+        <div><span>終了コード 3 は IE にし、ログに checker の stderr を残します。正解のデータや checker の不具合を、提出者の WA として見せないためです。</span></div>
+        <span class="mark alt">代替</span>
+        <div><span>今と同じく WA にします。既存の問題で終了コード 3 を意図的に使っている checker がある場合は、こちらを選びます。</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-6</span><h2>時間の測り方とコアの割り当て<span class="upd">更新</span></h2></div>
+    <p>worker は <code>JOB_THREADS</code> 個の slot を持ちます。各 slot には CPU コアを1つずつ固定で割り当てます。その slot のコンパイル、実行、checker は、すべて <code>cpuSetLimit</code> でそのコアだけを使います。コア 0 は OS、worker、go-judge 本体のために空けておきます。コアの貸し出しには、<code>judge-engine</code> の <code>CorePool</code> を流用できます。</p>
+    <div class="decision">
+      <span class="tag">D4（第2版で見直し）</span>
+      <p>判定と表示に使う実行時間。go-judge は CPU 時間（<code>time</code>）と wall 時間（<code>runTime</code>）を別々に返します。CPU 時間だけで判定すると、<code>sleep</code> や入力待ちのように CPU を使わずに時間をかけるプログラムが、TL を大きく超えても AC になってしまいます。そのため、今と同じく両方の大きいほうを使います。</p>
+      <ul>
+        <li><strong>判定</strong>: <code>max(time, runTime) &gt; TL</code> なら TLE にします。</li>
+        <li><strong>表示</strong>: 同じく大きいほうを <code>execution_time</code> に保存します（今と同じ）。</li>
+        <li><strong>打ち切り</strong>: clockLimit を TL + 1 s にします。第1版の TL × 2 + 1 s より短くして、sleep し続けるプログラムが slot を長く占有しないようにします。</li>
+      </ul>
+      <p>wall 時間は CPU 時間よりもサーバの状態に左右されやすいので、下の「揺らぎを減らす対策」を合わせて行います。</p>
+    </div>
+    <ul>
+      <li>JVM と .NET は、1コアに固定すると GC や JIT のスレッドもそのコアを使うので、今より遅くなる可能性があります。移行前の比較テストで確認します。問題があれば、言語ごとに使うコア数を増やせるように、<code>languages.toml</code> に <code>cores</code> を用意しておきます。</li>
+      <li>go-judge の並列数（<code>-parallelism</code>）は slot の数以上にします。</li>
+    </ul>
+    <h3>wall 時間の揺らぎを減らす対策<span class="upd">更新</span></h3>
+    <ul>
+      <li><strong>物理コア単位で割り当てる</strong>: SMT（ハイパースレッディング）が有効なサーバでは、slot には物理コア1つにつき論理コア1つだけを割り当てます。兄弟の論理コアは使わずに空けておきます。slot の数は「物理コア数 − 1」が上限です。</li>
+      <li><strong>その他の処理をコア 0 に寄せる</strong>: worker、go-judge 本体、GCS からの取得、DB への書き込みは、compose の <code>cpuset</code> でコア 0 に固定します。実行中の slot のコアを邪魔しないようにするためです。</li>
+      <li><strong>入力はメモリから読む</strong>: テストケースはキャッシュにあるので、通常は OS のページキャッシュから読まれます。取得した直後の初回だけディスクを読むので、必要なら実行前に一度読んでおきます。出力は go-judge の <code>/dev/shm</code> に書かれるので、ディスクの待ちは発生しません。</li>
+      <li><strong>CPU の周波数を固定する</strong>: 可能なら CPU governor を <code>performance</code> にします。省電力のためにクロックが下がっていると、最初の数十 ms が遅くなります。</li>
+      <li><strong>起動にかかる時間を測っておく</strong>: 移行前の比較テストで、言語ごとに Hello World の <code>time</code> と <code>runTime</code> を測ります。両者の差（主にプロセスの起動と終了にかかる時間）が大きい言語がないか確かめます。この測定は、起動時のベンチマーク（<code>judge_workers.bench_ms</code>）にも含めます。</li>
+      <li>メモリは go-judge が bytes で返すので、1024 で割って KB で保存します（今の <code>cg_mem</code> と同じ単位）。</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">②-7</span><h2>エラーと再試行</h2></div>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>失敗</th><th>その場での対処</th><th>それでも失敗したとき</th></tr></thead>
+        <tbody>
+          <tr><td>go-judge に接続できない、5xx、Internal Error</td><td>1秒おいて、同じ <code>/run</code> を最大2回まで再試行します</td><td>その試行を中止し、lease が切れるのを待たずにトークンを NULL に戻します。次に確保した worker が最初からやり直します（judge_attempts は増える）</td></tr>
+          <tr><td>File Error（fileId が見つからない）</td><td>go-judge の再起動が考えられるので、再試行しません</td><td>上と同じく、最初からやり直します</td></tr>
+          <tr><td>GCS からの取得に失敗</td><td>指数バックオフで最大3回まで再試行します</td><td>上と同じ</td></tr>
+          <tr><td>DB への書き込みで0行（トークン不一致）</td><td>リジャッジか削除なので、何もせずに中止します</td><td>なし（IE にしない）</td></tr>
+          <tr><td>languages.toml に lang がない</td><td>再試行しても直らないので、すぐ IE にします</td><td>なし</td></tr>
+          <tr><td><code>judge_attempts</code> が 3 を超えた</td><td>IE にして解放します</td><td>ログに提出 ID と各試行のエラーを残します</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">今の main は、エラーが起きるとすぐ IE にしています。新しい worker では、一時的なエラーで IE にせず、同じ提出をやり直すことを優先します。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">まとめ</span><h2>決めてほしいこと</h2></div>
+    <ol class="summary">
+      <li><strong>判定途中の状態の書き換え</strong><span>推奨: 続ける。Rails の順位表は判定トークンで判定中かどうかを判断する（①-2）。</span></li>
+      <li><strong>出力の上限</strong><span>推奨: 64 MiB で始める（②-4）。</span></li>
+      <li><strong>checker の終了コード 3</strong><span>推奨: IE にする（②-5）。</span></li>
+      <li><strong>実行時間の測り方<span class="upd">更新</span></strong><span>見直し済み: CPU 時間と wall 時間の大きいほうで判定・表示する。sleep で TL をすり抜けられないようにするため。wall 時間の揺らぎは、コアの割り当てなどで減らす（②-6）。</span></li>
+    </ol>
+    <p>これ以外にも、細かい値（lease の 90 秒、再試行の回数、各制限値）は推奨値を置いています。気になる点があれば、それも指摘してください。決まったら、③ languages.toml のスキーマと全言語の定義に進みます。</p>
+  </section>
+
+  <footer>
+    <p>改訂履歴: 第1版 ①状態遷移と DB スキーマ、②go-judge とのやりとりを作成 / 第2版 実行時間を CPU 時間と wall 時間の大きいほうに戻し、clockLimit を TL + 1 s に短縮、wall 時間の揺らぎ対策を追加</p>
+    <p>go-judge の API は docs.goj.ac（v1.14.0）に基づきます。<code>cpuSetLimit</code> の書式、collector を <code>copyOutCached</code> に指定できること、<code>-parallelism</code> の既定値は、実装前に実機で確認します。</p>
+  </footer>
+</div>

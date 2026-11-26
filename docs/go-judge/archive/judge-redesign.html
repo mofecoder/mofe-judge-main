@@ -1,0 +1,575 @@
+<title>MofeJudge 再設計方針</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: 単一カラムの設計メモ。本文は約 68ch。図・表・コードは横スクロール可能な独立ブロック。 */
+:root {
+  --bg: #f6f7f8;
+  --surface: #ffffff;
+  --fg: #1c2328;
+  --muted: #5b6770;
+  --line: #d9dfe3;
+  --accent: #0f6e78;
+  --accent-soft: #e2f0f1;
+  --ok: #2f7a3e;
+  --ok-soft: #e5f2e7;
+  --warn: #9a5b00;
+  --warn-soft: #f8eedc;
+  --drop: #9b2f2f;
+  --drop-soft: #f6e4e4;
+  --code-bg: #eef1f3;
+  --font-display: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic", sans-serif;
+  --font-body: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12171a; --surface: #192024; --fg: #e3e8eb; --muted: #97a4ac; --line: #2c363c;
+    --accent: #5cc3cc; --accent-soft: #173336;
+    --ok: #7fcf8c; --ok-soft: #1a2d1e; --warn: #e5b066; --warn-soft: #33281a;
+    --drop: #e88a8a; --drop-soft: #352021; --code-bg: #20292e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12171a; --surface: #192024; --fg: #e3e8eb; --muted: #97a4ac; --line: #2c363c;
+  --accent: #5cc3cc; --accent-soft: #173336;
+  --ok: #7fcf8c; --ok-soft: #1a2d1e; --warn: #e5b066; --warn-soft: #33281a;
+  --drop: #e88a8a; --drop-soft: #352021; --code-bg: #20292e;
+  color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.8; }
+.wrap {
+  max-width: 880px; margin: 0 auto;
+  padding-block: 48px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 56px;
+}
+header { display: flex; flex-direction: column; gap: 12px; }
+.eyebrow { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.4; }
+h1 { font-size: clamp(26px, 4.5vw, 36px); font-weight: 700; }
+h2 { font-size: 22px; font-weight: 700; }
+h3 { font-size: 16px; font-weight: 700; }
+p { margin: 0; max-width: 68ch; }
+.lead { font-size: 16px; color: var(--muted); max-width: 66ch; }
+code, .mono { font-family: var(--font-mono); font-size: .88em; }
+:not(pre) > code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; word-break: break-word; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+section { display: flex; flex-direction: column; gap: 18px; }
+.sec-head { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--line); padding-top: 20px; }
+.sec-head .eyebrow { color: var(--accent); }
+
+.verdict {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: 10px; padding: 22px 24px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.verdict strong { font-family: var(--font-display); font-size: 18px; line-height: 1.6; }
+
+ul, ol { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 6px; max-width: 70ch; }
+ul ul { margin-top: 4px; gap: 2px; }
+
+.refs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ref { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 14px; }
+.ref .k { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+
+.decided { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.decided div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.decided .k { font-size: 12px; color: var(--muted); }
+.decided .v { font-family: var(--font-display); font-weight: 700; font-size: 15px; }
+
+/* 図 */
+.diagram-scroll { overflow-x: auto; }
+.diagram {
+  min-width: 680px;
+  display: grid; grid-template-columns: 1fr 64px 2.6fr;
+  gap: 0; align-items: center; font-size: 13px; line-height: 1.6;
+}
+.node { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.node h3 { font-size: 14px; }
+.node .tag { font-family: var(--font-mono); font-size: 11px; color: var(--muted); letter-spacing: .04em; }
+.node ul { padding-left: 1.1em; gap: 2px; }
+.node.main { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.node.store { background: var(--code-bg); }
+.stores { display: flex; flex-direction: column; gap: 10px; }
+.arrow { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--accent); font-family: var(--font-mono); font-size: 11px; gap: 2px; padding: 0 6px; }
+.arrow .line { width: 100%; height: 2px; background: var(--accent); position: relative; }
+.arrow .line::before { content: ""; position: absolute; left: -1px; top: -5px; border-right: 8px solid var(--accent); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+.arrow .line::after { content: ""; position: absolute; right: -1px; top: -5px; border-left: 8px solid var(--accent); border-top: 6px solid transparent; border-bottom: 6px solid transparent; }
+.servers { display: flex; flex-direction: column; gap: 10px; }
+.server { border: 1px dashed var(--line); border-radius: 10px; padding: 10px; display: grid; grid-template-columns: 1fr 44px 1fr; align-items: center; gap: 0; }
+.server .label { grid-column: 1 / -1; font-family: var(--font-mono); font-size: 11px; color: var(--muted); letter-spacing: .06em; margin-bottom: 6px; }
+.server .arrow { padding: 0 4px; }
+.server.ghost { opacity: .6; }
+
+/* 表 */
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 600px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+th { font-family: var(--font-display); font-size: 13px; color: var(--muted); font-weight: 700; background: var(--code-bg); white-space: nowrap; }
+.t-problems td:first-child { width: 32%; font-weight: 500; }
+.t-langs td:first-child { white-space: nowrap; font-weight: 500; }
+.t-langs td:nth-child(2) { font-family: var(--font-mono); font-size: 12.5px; white-space: nowrap; color: var(--muted); }
+.t-gcc td:first-child { white-space: nowrap; font-weight: 500; }
+
+.pill { display: inline-block; font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.pill.src { background: var(--drop-soft); color: var(--drop); }
+.pill.mgr { background: var(--warn-soft); color: var(--warn); }
+.pill.bin { background: var(--accent-soft); color: var(--accent); }
+.pill.apt { background: var(--ok-soft); color: var(--ok); }
+
+/* 3列 */
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.col { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.chip { align-self: flex-start; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: .06em; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.chip.keep { background: var(--ok-soft); color: var(--ok); }
+.chip.drop { background: var(--drop-soft); color: var(--drop); }
+.chip.fix { background: var(--warn-soft); color: var(--warn); }
+.col ul { padding-left: 1.1em; font-size: 14px; }
+
+pre { margin: 0; background: var(--code-bg); border-radius: 8px; padding: 16px 18px; overflow-x: auto; font-family: var(--font-mono); font-size: 13px; line-height: 1.65; }
+pre .c { color: var(--muted); }
+
+.option { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: start; }
+.option .chip { margin-top: 3px; }
+.option > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* フェーズ */
+.phases { display: flex; flex-direction: column; border-left: 2px solid var(--line); margin-left: 6px; }
+.phase { position: relative; padding: 0 0 26px 26px; display: flex; flex-direction: column; gap: 8px; }
+.phase:last-child { padding-bottom: 0; }
+.phase::before { content: ""; position: absolute; left: -8px; top: 6px; width: 14px; height: 14px; border-radius: 50%; background: var(--bg); border: 2px solid var(--accent); }
+.phase-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.days { font-family: var(--font-mono); font-size: 13px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.phase ul { font-size: 14px; }
+
+.questions { counter-reset: q; list-style: none; padding: 0; gap: 12px; }
+.questions li { counter-increment: q; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 14px 52px; position: relative; }
+.questions li::before { content: "Q" counter(q); position: absolute; left: 16px; top: 14px; font-family: var(--font-mono); font-weight: 600; color: var(--accent); font-size: 13px; }
+.note { font-size: 13px; color: var(--muted); }
+.upd {
+  display: inline-block; vertical-align: middle; margin-left: 8px;
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; letter-spacing: .04em; line-height: 1.7;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px; padding: 0 7px; white-space: nowrap;
+}
+h2 .upd, h3 .upd { position: relative; top: -2px; }
+.note .upd { margin-left: 0; }
+tr.upd-row td:first-child { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 55%, transparent); }
+footer { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; display: flex; flex-direction: column; gap: 6px; }
+.items { counter-reset: it; list-style: none; padding: 0; gap: 10px; }
+.items li { counter-increment: it; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px 12px 50px; position: relative; display: flex; flex-direction: column; gap: 2px; }
+.items li::before { content: counter(it, decimal-leading-zero); position: absolute; left: 16px; top: 13px; font-family: var(--font-mono); font-weight: 600; color: var(--accent); font-size: 13px; }
+.items strong { font-family: var(--font-display); }
+
+@media (max-width: 520px) {
+  body { font-size: 14px; }
+  .wrap { gap: 44px; padding-block: 32px 72px; }
+  .verdict { padding: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">mofe-judge / 設計メモ / 2026-11-12 / 第4版</span>
+    <h1>MofeJudge 再設計方針</h1>
+    <p class="lead">現行の <code>main</code> ブランチを出発点に、少ない工数で次の問題を解決するための方針です。対象とする問題は、コードテストがないこと、イメージのビルドが遅く言語アップデートが大変なこと、コンテナが DB と直接通信していること、依存関係が古いこと、ジャッジサーバが1台前提であることです。</p>
+    <p class="note"><span class="upd">更新</span> の印と、表の行の左端にある線は、第4版で追加・変更した箇所です（決まったこと、実行時間の公平性、言語一覧の Rails への移管、計画、次に詰める設計項目）。これまでの改訂はページ末尾の改訂履歴にまとめています。</p>
+  </header>
+
+  <div class="verdict">
+    <span class="eyebrow">結論</span>
+    <strong>自前のサンドボックス <code>cafecoder-docker-rs</code> を go-judge に置き換えます。ホスト側の <code>cafecoder-rs</code> は、<code>main</code> のコードを土台に「DB と GCS に触れる唯一の worker」へ改修します。</strong>
+    <p>ジャッジサーバ1台につき、worker と go-judge を1組ずつ置きます。ジョブは DB から奪い合う方式にするので、サーバを増やすだけで処理が振り分けられます。イメージは CI でビルドしてレジストリに置き、言語ごとのステージをキャッシュします。GCC は、ソースからビルドした最新版を、更新したときだけ作り直す専用ステージにします。</p>
+  </div>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">前提</span><h2>決まったこと<span class="upd">更新</span></h2></div>
+    <div class="decided">
+      <div><span class="k">一番の困りごと</span><span class="v">イメージのビルド時間</span></div>
+      <div><span class="k">バックエンド</span><span class="v">Rails</span></div>
+      <div><span class="k">DB</span><span class="v">MariaDB</span></div>
+      <div><span class="k">言語バージョン</span><span class="v">移行と同時に上げてよい</span></div>
+      <div><span class="k">コードテストの UX</span><span class="v">ポーリングで待つ</span></div>
+      <div><span class="k">追加の要件</span><span class="v">最新の GCC、複数台の judge</span></div>
+      <div><span class="k">CI とレジストリ</span><span class="v">GitHub Actions と GHCR</span></div>
+      <div><span class="k">judge サーバのスペック</span><span class="v">そろえる努力をする（保証はしない）</span></div>
+      <div><span class="k">言語一覧の管理</span><span class="v">フロントエンドから Rails へ移す</span></div>
+      <div><span class="k">最初の GCC</span><span class="v">15 系の最新安定版</span></div>
+      <div><span class="k">進め方</span><span class="v">設計を詰めてから実装する</span></div>
+    </div>
+    <div class="refs">
+      <div class="ref">
+        <span class="k">judge（親リポジトリ） / main @ 6bd247a</span>
+        <span>ホスト側の基準です。bollard で提出ごとにコンテナを作り、HTTP で download → compile → judge を呼びます。</span>
+      </div>
+      <div class="ref">
+        <span class="k">cafecoder-docker-rs / main @ 4f4f465</span>
+        <span>コンテナ側の基準です。Dockerfile はこのブランチのものを見ています。親リポジトリが固定している submodule のコミットは <code>d6063c7</code> です。</span>
+      </div>
+      <div class="ref">
+        <span class="k">参考のみ</span>
+        <span>親リポジトリの <code>v4</code> の未コミット変更（edition 2024、RabbitMQ の追加）と、submodule の <code>feature/improve-dockerfile</code>（マルチステージ化の試み）。</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">アーキテクチャ</span><h2>新しい構成</h2></div>
+    <div class="diagram-scroll">
+      <div class="diagram">
+        <div class="stores">
+          <div class="node store"><h3>MariaDB</h3><span class="tag">ジョブキュー兼結果</span></div>
+          <div class="node store"><h3>GCS</h3><span class="tag">ソース・テストケース・checker</span></div>
+          <div class="node store"><h3>Rails</h3><span class="tag">提出・コードテストを登録</span></div>
+        </div>
+        <div class="arrow"><span>取得</span><span class="line"></span><span>書込</span></div>
+        <div class="servers">
+          <div class="server">
+            <span class="label">judge サーバ #1</span>
+            <div class="node main">
+              <h3>judge worker</h3>
+              <span class="tag">cafecoder-rs を改修</span>
+              <ul>
+                <li>ジョブを取得して実行</li>
+                <li>DB の読み書きはここだけ</li>
+                <li>テストケースのローカルキャッシュ</li>
+              </ul>
+            </div>
+            <div class="arrow"><span>HTTP</span><span class="line"></span></div>
+            <div class="node">
+              <h3>go-judge</h3>
+              <span class="tag">localhost のみ</span>
+              <ul>
+                <li>コンパイル・実行・checker</li>
+                <li>認証情報は持たない</li>
+              </ul>
+            </div>
+          </div>
+          <div class="server ghost">
+            <span class="label">judge サーバ #2 … #N（同じイメージ・同じ設定）</span>
+            <div class="node main"><h3>judge worker</h3></div>
+            <div class="arrow"><span class="line"></span></div>
+            <div class="node"><h3>go-judge</h3></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note">Rails は今までどおり行を登録するだけです。サーバ間の振り分けは、各 worker が DB からジョブを取得する仕組みで実現します。そのため、ロードバランサやメッセージキューは要りません。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">効果</span><h2>現行 main の問題と対処</h2></div>
+    <div class="table-scroll">
+      <table class="t-problems">
+        <thead><tr><th>問題</th><th>対処</th></tr></thead>
+        <tbody>
+          <tr><td>コンテナ内で DB と通信している（CE、<code>testcase_results</code>、最終結果、途中の状態を直接書いている）</td><td>状態の変化（<code>CP</code>→<code>WIP</code>→途中での変化）と <code>testcase_results</code> の逐次 INSERT は、すべて worker が行います。privileged コンテナから DB と GCS の認証情報がなくなります。</td></tr>
+          <tr><td>ジャッジサーバが1台前提</td><td>ジョブを <code>UPDATE … LIMIT 1</code> で奪い合い、lease（期限付きの担当）で管理します。worker が落ちたときも、期限が切れたジョブは自動で再実行されます。</td></tr>
+          <tr><td>コードテストがない</td><td>ジャッジと同じパイプラインで実装します。Rails 側にはテーブルと API を2本追加します。</td></tr>
+          <tr><td>イメージのビルドが遅い</td><td>言語ごとのステージに分け、CI でビルドして、キャッシュをレジストリに置きます。GCC は専用ステージにします。</td></tr>
+          <tr><td>言語を1つ更新するのに、CSV、<code>lang_cmd.rs</code> の生成と再ビルド、Dockerfile、別リポジトリ（<code>mofecoder/language-update</code>）、Rails 用の JSON を触る必要がある</td><td><code>languages.toml</code> とこのリポジトリ内のテンプレートにまとめます。worker は実行時に読みます。</td></tr>
+          <tr><td>コンパイルがサンドボックスなしで動いている（root のまま bash で実行）</td><td>コンパイルも go-judge の中で、制限付きで実行します。</td></tr>
+          <tr><td>OLE 判定が機能していない。実行時間に wall 時間が混ざっている</td><td>go-judge が CPU 時間（cgroup）、メモリ、出力サイズ超過を直接返すので、自然に直ります。</td></tr>
+          <tr><td>提出ごとのコンテナの作成・削除が遅い</td><td>go-judge は常駐し、並列実行も go-judge 側で扱えます。</td></tr>
+          <tr><td>依存関係が古い（bollard 0.14、reqwest 0.11、Rocket 0.5-rc、古い GCS crate）</td><td><code>cafecoder-docker-rs</code> ごと捨てます。worker だけ最新の crate に上げます。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">複数台</span><h2>ジョブの取得と振り分け<span class="upd">更新</span></h2></div>
+    <p>今の <code>SELECT … FOR UPDATE</code> を、1文の <code>UPDATE</code> でジョブを確保する方式に変えます。この方式は MariaDB のバージョンに依存せず、トランザクションを長く持ち続けることもありません。worker ごとに一意の ID（ホスト名＋起動時の乱数）を持たせます。</p>
+<pre><span class="c">-- 1. ジョブを確保する（同時に複数の worker が実行しても、確保できるのは1つだけ）</span>
+UPDATE submissions
+SET    status = 'CP', judge_worker = :worker_id, lease_until = NOW() + INTERVAL 2 MINUTE
+WHERE  deleted_at IS NULL
+  AND  (status IN ('WJ', 'WR')
+        OR (status IN ('CP', 'WIP') AND lease_until &lt; NOW()))   <span class="c">-- 期限切れを回収</span>
+ORDER BY updated_at
+LIMIT 1;
+
+<span class="c">-- 2. 確保した行を読む</span>
+SELECT … FROM submissions WHERE judge_worker = :worker_id AND status = 'CP' AND lease_until &gt; NOW();
+
+<span class="c">-- 3. 実行中は 30 秒ごとに lease_until を延長する。終了したら lease_until を NULL にする</span>
+<span class="c">--    judge_worker は「どのサーバで判定したか」の記録として残す</span></pre>
+    <ul>
+      <li>Rails の migration で、<code>submissions</code> と <code>code_tests</code> に <code>judge_worker</code> と <code>lease_until</code> を追加し、<code>(status, updated_at)</code> に index を張ります。</li>
+      <li>確保の直前の状態が <code>WR</code>（リジャッジ）だったことは、確保の前に読んだ値では判断できません。そこで <code>is_rejudge</code> のような列を1つ持たせるか、<code>testcase_results</code> を常に論理削除してから始めます。後者のほうが単純です。</li>
+      <li>コードテストは同じ形で <code>code_tests</code> から取得し、先に処理します。</li>
+      <li>worker ごとの同時実行数は <code>JOB_THREADS</code> で設定します。サーバ間のスペック差への対処は、次の節で扱います。</li>
+      <li>テストケースのキャッシュはサーバごとのローカルディスクに置きます。初回だけ GCS から取得します。</li>
+    </ul>
+    <p class="note">MariaDB 10.6 以上なら <code>FOR UPDATE SKIP LOCKED</code> も使えます。ただし、1文の UPDATE で確保する方式のほうが lease との相性がよく、バージョンも問わないので、こちらを推奨します。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">複数台</span><h2>実行時間の公平性<span class="upd">更新</span></h2></div>
+    <p>judge サーバのスペックは、そろえる努力はしますが保証はできません。そこで、サーバ間の差を「小さくする」「記録する」「検知する」の3つで扱います。</p>
+    <div class="table-scroll">
+      <table class="t-problems">
+        <thead><tr><th>対処</th><th>内容</th></tr></thead>
+        <tbody>
+          <tr><td>差を小さくする</td><td>1つの実行を1つの CPU コアに固定します（go-judge の <code>cpuSetLimit</code>）。worker の同時実行数は、物理コア数より1つ少なくします。判定には CPU 時間を使い、wall 時間は上限としてだけ使います。</td></tr>
+          <tr><td>記録する</td><td><code>submissions.judge_worker</code> を判定後も残し、どのサーバで判定したかを追えるようにします。問い合わせがあったときに、サーバの差が原因かどうかを確認できます。</td></tr>
+          <tr><td>検知する</td><td><code>judge_workers</code> テーブルに、サーバごとの情報を記録します（hostname、イメージのタグ、コア数、ベンチマークの結果、起動時刻、最終 heartbeat）。worker は起動時に固定のベンチマーク（C++ の計算ループなど）を go-judge 経由で実行し、結果を記録します。基準値から一定以上ずれていれば警告を出し、設定によってはジョブを取得しないようにします。</td></tr>
+          <tr><td>後回しにする</td><td>コンテスト中だけ基準サーバで判定する、制限時間ぎりぎりの TLE を別のサーバで再判定する、など。運用してみて差が問題になったときに検討します。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note"><code>judge_workers</code> は、複数台を運用するときに「どのサーバが生きていて、どのイメージで動いているか」を確かめるためにも使えます。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">イメージ</span><h2>main の Dockerfile が遅い理由</h2></div>
+    <p>main の Dockerfile は単一ステージで、すべての言語を1本の <code>RUN</code> の列で順番に入れています。そのため、途中の1言語を変えるだけで、それ以降の層がすべて再ビルドされます。ビルド用の依存とソースツリーも最終イメージに残ります。最後の <code>rm -rf</code> は別の層なので、イメージは小さくなりません。</p>
+    <div class="table-scroll">
+      <table class="t-langs">
+        <thead><tr><th>言語</th><th>lang キー</th><th>main での入れ方</th><th>新しい入れ方の案</th></tr></thead>
+        <tbody>
+          <tr><td>C / C++</td><td>cpp23_gcc:12.2.0 など</td><td><span class="pill apt">apt</span> Debian 12 の gcc-12</td><td>ソースからビルドした最新の GCC を専用ステージで作る（次の節）</td></tr>
+          <tr><td>Python</td><td>python:3.12.4</td><td><span class="pill src">ソースビルド</span> <code>--enable-optimizations</code> で PGO 付き</td><td>ビルド済みの python-build-standalone を <code>/opt/python</code> に展開</td></tr>
+          <tr><td>Perl</td><td>perl:5.36.0</td><td><span class="pill src">ソースビルド</span> 5.38.2 を <code>$HOME/perl</code> に入れているが PATH になく、実際に使われるのは Debian の 5.36</td><td>apt の perl だけにする</td></tr>
+          <tr><td>Ruby</td><td>ruby:3.3.2</td><td><span class="pill src">ソースビルド</span> rbenv と ruby-build で <code>/root/.rbenv</code> に入れる</td><td>公式 ruby イメージの成果物をコピーする</td></tr>
+          <tr><td>Rust</td><td>rust:1.79.0</td><td><span class="pill mgr">rustup</span> <code>/judge</code> で外部 crate を事前ビルド</td><td>公式 rust イメージからコピー。事前ビルドしたプロジェクトは <code>/opt/templates/rust</code> に置く</td></tr>
+          <tr><td>C#</td><td>cs_dotnet:8.0</td><td><span class="pill bin">tarball</span> <code>/root/dotnet</code>。<code>/judge</code> に csproj を置いて事前に restore</td><td>公式 tarball を <code>/opt/dotnet</code> に展開。テンプレートは <code>/opt/templates/csharp</code> に置く</td></tr>
+          <tr><td>Kotlin</td><td>kotlin:2.0.0</td><td><span class="pill mgr">sdkman</span> バージョン指定なし</td><td>GitHub release の zip を、バージョンを固定して展開</td></tr>
+          <tr><td>Nim</td><td>nim:2.0.8</td><td><span class="pill mgr">choosenim</span> と nimble で Nim-ACL を入れる</td><td>公式バイナリと Nim-ACL を <code>/opt/nim</code> に入れる</td></tr>
+          <tr><td>Crystal</td><td>crystal:1.12.2</td><td><span class="pill mgr">install.sh</span> バージョン指定なし</td><td>公式 tarball を、バージョンを固定して展開</td></tr>
+          <tr><td>Go / PyPy</td><td>go:1.22.5 など</td><td><span class="pill bin">tarball</span></td><td>そのまま（ステージだけ分ける）</td></tr>
+          <tr><td>Fortran / Java / Raku / Bash / dc</td><td>fortran:12.2.0 など</td><td><span class="pill apt">apt</span> clang-16 も入っているが、どの言語からも使われていない</td><td>apt のまま（trixie）。Fortran は自前の GCC に含める。clang は外す</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">ほかにも、isolate の <code>git checkout</code> が <code>/isolate</code> の外で実行されており、このままではビルドが失敗するように見えます（要確認）。isolate ごと不要になるので、この問題も消えます。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">ビルド時間</span><h2>ビルドを速くする仕組み</h2></div>
+    <ul>
+      <li><strong>言語ごとの独立ステージ</strong>: 各言語を <code>FROM base AS lang-xxx</code> でビルドし、成果物を <code>/opt/&lt;lang&gt;</code> にまとめます。BuildKit は独立したステージを並列にビルドし、変更のないステージはキャッシュから再利用します。そのため、1言語を更新したときに作り直されるのは、そのステージと最後の COPY だけになります。</li>
+      <li><strong>CI でビルドしてレジストリに置く</strong>: GitHub Actions でビルドし、GHCR に push します。<code>cache-to=type=registry,mode=max</code> でステージのキャッシュもレジストリに保存するので、手元のマシンや judge サーバでビルドする必要はありません。複数台の judge は同じタグを pull するだけです。</li>
+      <li><strong>重いステージは別イメージにする</strong>: GCC のように1時間かかるステージは、<code>mofe-toolchain-gcc:15.2.0</code> のような独立したイメージとして、バージョンを上げたときだけビルドします。本体の Dockerfile は <code>COPY --from=ghcr.io/…/mofe-toolchain-gcc:15.2.0</code> で取り込むだけなので、キャッシュが消えても GCC の再ビルドは起きません。</li>
+      <li><strong>ソースからビルドするのは GCC だけにする</strong>: ほかの言語は、ビルド済みのバイナリをダウンロードして展開するだけにします。</li>
+    </ul>
+<pre><span class="c"># Dockerfile の骨格（案）</span>
+ARG GCC_IMAGE=ghcr.io/&lt;owner&gt;/mofe-toolchain-gcc:15.2.0   <span class="c"># 別 Dockerfile で、必要なときだけビルド</span>
+FROM ${GCC_IMAGE} AS lang-gcc
+
+FROM debian:trixie-slim AS base
+<span class="c"># ca-certificates, curl, xz などの共通の取得ツールだけ</span>
+
+FROM base AS lang-python
+<span class="c"># python-build-standalone を /opt/python に展開し、pip で ac-library-python などを入れる</span>
+
+FROM base AS lang-dotnet
+<span class="c"># SDK を /opt/dotnet に展開し、/opt/templates/csharp で restore まで済ませる</span>
+
+<span class="c"># ... lang-rust, lang-pypy, lang-kotlin などを同じ形で並べる ...</span>
+
+FROM debian:trixie-slim
+RUN apt-get install -y --no-install-recommends openjdk-* perl rakudo dc ...
+COPY --from=criyle/go-judge:&lt;version&gt; /opt/go-judge /opt/go-judge
+COPY mount.yaml /opt/mount.yaml
+COPY --from=lang-gcc    /opt/gcc    /opt/gcc
+COPY --from=lang-python /opt/python /opt/python
+COPY --from=lang-dotnet /opt/dotnet /opt/dotnet
+<span class="c"># 更新頻度の低い言語ほど上に並べる</span></pre>
+    <p>go-judge のサンドボックスは既定で <code>/usr</code>、<code>/lib</code>、<code>/bin</code> などしかマウントしません。そこで <code>mount.yaml</code> に <code>/opt</code> を read-only で追加します。<code>/root</code> 配下にインストールする方式（rbenv、sdkman、rustup）はやめます。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">GCC</span><h2>なるべく新しい GCC を入れる方法</h2></div>
+    <div class="table-scroll">
+      <table class="t-gcc">
+        <thead><tr><th>方法</th><th>新しさ</th><th>手間とリスク</th></tr></thead>
+        <tbody>
+          <tr><td><span class="chip keep">推奨</span> 専用イメージでソースビルド</td><td>リリース当日から使える</td><td>ビルドに約1時間かかりますが、バージョンを上げたときだけです。main と feature ブランチにある手順（<code>download_prerequisites</code> と <code>--disable-bootstrap --disable-multilib</code>）をそのまま流用できます。<code>--prefix=/opt/gcc</code> にして、apt の gcc と混ざらないようにします。</td></tr>
+          <tr><td>Docker 公式の <code>gcc</code> イメージ</td><td>リリースから数日〜数週間</td><td>中身はソースビルドしたものを <code>/usr/local</code> に置いたイメージです。ビルドは不要ですが、ベースの Debian バージョンと配置場所が自分では決められません。最終イメージと glibc のバージョンをそろえる必要があります（要確認）。</td></tr>
+          <tr><td>Debian の testing / sid から入れる</td><td>リリースから数か月</td><td>パッケージが混在するので、依存関係が壊れやすいです。</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li>ユーザーのプログラムは <code>/opt/gcc/lib64</code> の libstdc++ を使います。最終ステージで <code>/etc/ld.so.conf.d</code> に登録して <code>ldconfig</code> を実行します（go-judge は <code>/etc/ld.so.cache</code> をマウントします）。代わりに、コンパイルオプションに <code>-static-libstdc++ -static-libgcc</code> を付けても構いません。</li>
+      <li>checker も同じ GCC でコンパイルします。testlib と ac-library は <code>/opt</code> に置きます。</li>
+      <li>GCC のビルドは CI の実行時間制限（GitHub Actions の標準ランナーでは 6時間）に収まります。ランナーのコア数が少ないと時間がかかるので、<code>make -j$(nproc)</code> にします。</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">言語定義</span><h2>languages.toml とテンプレート</h2></div>
+    <p>今の <code>languages.csv</code> → <code>language_update.py</code> → <code>lang_cmd.rs</code> と JSON という流れを、1つのファイルに置き換えます。worker はこのファイルを実行時に読みます。Rails 向けの JSON（name、mime、compilationCommand、runCommand）も、このファイルから生成します。C# の csproj や Rust の Cargo.toml は <code>mofecoder/language-update</code> から取得するのをやめ、このリポジトリの <code>templates/</code> に置きます。</p>
+<pre><span class="c"># languages.toml（例）</span>
+[[language]]
+key      = "cpp23_gcc:15.2.0"
+name     = "C++23 (GCC 15.2.0)"
+mime     = "text/x-c++-src"
+source   = "Main.cpp"
+compile  = ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-std=gnu++23", "-I/opt/ac-library", "-I/opt/testlib", "-o", "Main", "-DONLINE_JUDGE"]
+artifact = ["Main"]
+run      = ["./Main"]
+active   = true                   <span class="c"># false にすると新しい提出の選択肢から外れる</span>
+<span class="c"># 既存の submissions.lang（main の lang_cmd.rs のキー）をリジャッジできるように残す</span>
+aliases  = ["cpp23_gcc:12.2.0"]
+
+[[language]]
+key      = "rust:1.xx.0"
+source   = "src/main.rs"
+template = "/opt/templates/rust"   <span class="c"># Cargo.toml と事前ビルドした target/ を copyIn する</span>
+compile  = ["cargo", "build", "--release", "--offline", "--quiet"]
+artifact = ["target/release/Main"]
+run      = ["./target/release/Main"]</pre>
+    <p class="note">main の C# と Rust は、事前ビルド済みのプロジェクトを <code>/judge</code> に置いて使い回す前提で動いています。go-judge では作業ディレクトリが実行ごとに作り直される tmpfs になるので、テンプレートを読み取り専用で置き、必要なものだけをコピーする方式に変えます。ここが移行で一番手間がかかる部分です。</p>
+    <p class="note">バージョンを上げるので、古いキーは <code>aliases</code> で新しい処理系に紐づけます。リジャッジしたときの結果が過去と変わることがありえますが、許容する前提です。</p>
+    <h3>Rails とフロントエンドへの配布<span class="upd">更新</span></h3>
+    <ul>
+      <li>今はフロントエンドに組み込まれている言語一覧を、Rails に移します。</li>
+      <li>judge リポジトリで <code>languages.toml</code> から <code>languages.json</code> を生成します。CI で、両者が一致しているかを確認します。</li>
+      <li>Rails はこの JSON を読み込み、<code>GET /api/languages</code> で返します。提出とコードテストの登録時には、<code>lang</code> が一覧にあり、<code>active</code> であることを検証します。</li>
+      <li>フロントエンドは組み込みの定義を削除し、API から一覧を取得します。</li>
+      <li>廃止した言語も <code>active = false</code> として一覧に残します。過去の提出の言語名を表示するのに必要だからです。</li>
+      <li><code>aliases</code> は、リジャッジのときにどの処理系で実行するかを決めるためのものです。過去の提出に表示する言語名は元のままにします。</li>
+    </ul>
+    <p class="note">JSON を Rails リポジトリに取り込む方法（手作業でコピーする、submodule にする、CI で PR を作る）は、次に詰める設計項目に含めます。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">コードテスト</span><h2>Rails と worker の分担</h2></div>
+    <ul>
+      <li><strong>テーブル</strong>: <code>code_tests</code>（user_id、lang、source、stdin、status、stdout、stderr、exit_code、time、memory、judge_worker、lease_until、created_at）。ソースと stdin は小さいので DB に直接入れ、GCS は使いません。</li>
+      <li><strong>Rails の API</strong>: <code>POST /code_tests</code> で登録し、<code>GET /code_tests/:id</code> で状態と結果を返します。ソースと stdin のサイズ上限、ユーザーごとの同時実行数の制限（実行中が1件なら新規登録を拒否するなど）は Rails 側で行います。</li>
+      <li><strong>worker</strong>: 提出より先に取得し、コンパイルして1回だけ実行します。stdout と stderr は collector の <code>max</code> で上限（例: 64KB）を付けて保存します。</li>
+      <li><strong>後片付け</strong>: 古い行は定期的に削除します（例: 7日）。</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">前提の確認</span><h2>go-judge について確認した事実</h2></div>
+    <ul>
+      <li><code>POST /run</code> に <code>cmd[]</code> を渡します。各 cmd には次を指定できます。
+        <ul>
+          <li>制限: <code>cpuLimit</code> と <code>clockLimit</code>（ns）、<code>memoryLimit</code>（bytes）、<code>procLimit</code></li>
+          <li>ファイル: <code>files</code>（stdin と、<code>max</code> 付きで stdout/stderr を受け取る collector）、<code>copyIn</code>、<code>copyOutCached</code></li>
+        </ul>
+      </li>
+      <li><code>copyOutCached</code> で受け取った fileId を、次の実行の <code>copyIn</code> で再利用できます。使い終わった fileId は <code>DELETE /file/:id</code> で削除する必要があります。</li>
+      <li>status は <code>Accepted</code>、<code>Time Limit Exceeded</code>、<code>Memory Limit Exceeded</code>、<code>Output Limit Exceeded</code>、<code>Nonzero Exit Status</code>、<code>Signalled</code> などです。</li>
+      <li>Docker で動かすには <code>--privileged</code> が実質必須で、cgroup v2 に対応しています。<code>mount.yaml</code> でサンドボックスにマウントするディレクトリを追加できます。</li>
+      <li>pipe でプロセス同士をつなげるので、将来インタラクティブ問題にも対応できます（今回の範囲外）。</li>
+    </ul>
+    <p class="note">出典: github.com/criyle/go-judge、docs.goj.ac。最新は v1.14.0（2026年11月）。copy-out の既定上限は README と API ドキュメントで記述が食い違っているので、導入時に実機で確認します。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">コードベース</span><h2>流用するもの・捨てるもの</h2></div>
+    <div class="cols">
+      <div class="col">
+        <span class="chip keep">流用する</span>
+        <ul>
+          <li><code>cafecoder-rs</code>（main）の骨格: 設定、sqlx の repository、ジョブループ</li>
+          <li><code>scoring.rs</code> の集計（None / Sum / Max / Min）</li>
+          <li>状態の種類と優先順位</li>
+          <li>checker のプロトコル（stderr が <code>ok</code>、<code>MofeJudge::Score(n)</code>、<code>MofeJudge::Status(...)</code>）</li>
+          <li>GCS のバケットとパスのレイアウト</li>
+          <li>GCC をソースビルドする手順</li>
+        </ul>
+      </div>
+      <div class="col">
+        <span class="chip drop">捨てる</span>
+        <ul>
+          <li><code>cafecoder-docker-rs</code> 全体（Rocket、isolate、古い GCS crate）</li>
+          <li>bollard によるコンテナ管理</li>
+          <li><code>lang_cmd.rs</code> とそれを生成するスクリプト</li>
+          <li>v4 で検討した RabbitMQ（DB をキューにすれば足ります）</li>
+        </ul>
+      </div>
+      <div class="col">
+        <span class="chip fix">ついでに直す</span>
+        <ul>
+          <li>ジョブの確保を lease 方式にする</li>
+          <li>テストケースのローカルキャッシュ（キーは problem uuid と更新日時）</li>
+          <li>checker を問題ごとにキャッシュする</li>
+          <li>go-judge を localhost だけに公開し、<code>-auth-token</code> を付ける</li>
+          <li>GCS の認証情報をホストだけに置く</li>
+        </ul>
+      </div>
+    </div>
+    <h3>守るべき互換性</h3>
+    <ul>
+      <li>既存の <code>submissions.lang</code> のキーをリジャッジで解決できるように、<code>aliases</code> で残します。</li>
+      <li>フロントエンドが状態の途中変化や <code>testcase_results</code> の逐次追加を表示に使っている前提で、worker からも逐次書き込みます。</li>
+      <li>既存の checker が依存しているので、checker のプロトコルは変えません。</li>
+      <li>コンパイル時の <code>-DONLINE_JUDGE</code> など、提出者から見える挙動はそろえます。</li>
+    </ul>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">計画</span><h2>進め方と工数の目安</h2></div>
+    <div class="phases">
+      <div class="phase">
+        <div class="phase-head"><h3>Phase 0：イメージのビルド基盤</h3><span class="days">2〜3 日</span></div>
+        <ul>
+          <li>GCC の専用イメージと、本体イメージの CI（GitHub Actions、GHCR、レジストリキャッシュ）を作る</li>
+          <li>言語ごとのステージを持つ trixie＋go-judge のイメージを作る。C# と Rust のテンプレートもここで移す</li>
+          <li>この時点では本番に影響しない。各言語で Hello World と標準入出力を go-judge 経由で手動確認する</li>
+        </ul>
+      </div>
+      <div class="phase">
+        <div class="phase-head"><h3>Phase 1：worker の切り替えと複数台対応<span class="upd">更新</span></h3><span class="days">5〜7 日</span></div>
+        <ul>
+          <li>Rails の migration: <code>judge_worker</code> と <code>lease_until</code>、index、<code>judge_workers</code> テーブルを追加する</li>
+          <li>worker の起動時ベンチマークと heartbeat、実行ごとの CPU コアの固定</li>
+          <li>worker に実装するもの: lease 方式でのジョブ確保、go-judge クライアント、<code>languages.toml</code>、checker のキャッシュ、採点、逐次の DB 書き込み</li>
+          <li>全言語で既存の提出をいくつかリジャッジして、結果を確かめる</li>
+          <li>まず1台で切り替え、問題がなければ2台目を追加する</li>
+        </ul>
+      </div>
+      <div class="phase">
+        <div class="phase-head"><h3>Phase 2：コードテスト</h3><span class="days">3〜5 日</span></div>
+        <ul>
+          <li>Rails: <code>code_tests</code> テーブル、API 2本、サイズと同時実行数の制限</li>
+          <li>worker: <code>code_tests</code> を優先して取得し、1回だけ実行する</li>
+          <li>フロントエンド: 入力欄と結果表示、ポーリング</li>
+        </ul>
+      </div>
+      <div class="phase">
+        <div class="phase-head"><h3>Phase 3：言語一覧の移管と言語アップデートの仕上げ<span class="upd">更新</span></h3><span class="days">2〜3 日</span></div>
+        <ul>
+          <li>Rails: <code>languages.json</code> の読み込み、<code>GET /api/languages</code>、提出時の <code>lang</code> の検証</li>
+          <li>フロントエンド: 組み込みの言語定義を削除し、API から取得する</li>
+          <li>言語アップデートの手順を README にまとめる（ステージの更新、<code>languages.toml</code> へのキーの追加、旧キーを <code>aliases</code> に移す、CI でのビルド）</li>
+        </ul>
+      </div>
+    </div>
+    <p class="note">実装の合計の目安は 12〜18日です。Phase 0 と Phase 1 の worker 実装は並行して進められます。<span class="upd">更新</span> 実装には、次の節の設計項目を詰めてから取りかかります。</p>
+  </section>
+
+  <section>
+    <div class="sec-head"><span class="eyebrow">次のステップ</span><h2>次に詰める設計項目<span class="upd">更新</span></h2></div>
+    <p>実装に取りかかる前に、以下を設計として詰めます。後の項目ほど前の項目に依存するので、上から順に進めることを提案します。</p>
+    <ol class="items">
+      <li><strong>状態遷移と DB スキーマ</strong><span><code>submissions</code>、<code>code_tests</code>、<code>judge_workers</code> の列、状態遷移図（WJ / WR → CP → WIP → 結果、IE と lease 切れ）、Rails の migration の具体案。</span></li>
+      <li><strong>go-judge とのやりとり</strong><span>コンパイル・実行・checker それぞれのリクエスト（制限値、copyIn / copyOut、fileId の寿命）と、go-judge の status から AC / TLE / MLE / OLE / RE / IE への対応表。</span></li>
+      <li><strong>languages.toml のスキーマと全言語の定義</strong><span>全フィールドの仕様、旧キーとの対応、C# と Rust のテンプレート方式の検証方法、Rails への JSON の取り込み方。</span></li>
+      <li><strong>worker の内部構成</strong><span>モジュールの分割、並列実行と CPU コアの割り当て、エラー時の扱い（どこで IE にするか、再試行するか）、ログ。</span></li>
+      <li><strong>イメージと CI</strong><span>Dockerfile の全ステージ、GCC イメージのビルド手順、タグの付け方（言語セットの版名、例: 2611）。</span></li>
+      <li><strong>デプロイと運用</strong><span>judge サーバごとの compose 構成、設定と秘密情報の置き場、監視（heartbeat、ベンチマーク）、ロールバックの手順。</span></li>
+      <li><strong>移行計画</strong><span>旧ジャッジと並行して動かせるか、既存の提出を使った比較テスト、切り替え当日の手順。</span></li>
+      <li><strong>コードテストの仕様</strong><span>Rails API の詳細、制限値、フロントエンドの画面。</span></li>
+    </ol>
+  </section>
+
+  <footer><p>改訂履歴: 第1版 v4 ブランチを基準に作成 / 第2版 main ブランチ基準に変更、Dockerfile の分析を追加 / 第3版 複数台の judge、ビルド時間、GCC、コードテストを追加 / 第4版 実行時間の公平性、言語一覧の Rails への移管、次に詰める設計項目を追加</p><p>judge と cafecoder-docker-rs の main ブランチのコードと Dockerfile、go-judge の公式ドキュメントを読んだうえで作成しました。v4 ブランチと feature/improve-dockerfile は参考として読んでいます。工数は個人開発での目安です。</p></footer>
+</div>
