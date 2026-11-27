@@ -169,7 +169,39 @@ fn every_fixture_is_covered() {
     ))
     .unwrap()
     .count();
-    assert_eq!(n, 15);
+    assert_eq!(n, 20);
+}
+
+/// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る（S7 の後のレビュー）。
+#[test]
+fn collector_exceeded() {
+    let r = one("compile_output_limit_exceeded_with_artifact.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert_eq!(r.exit_status, 0);
+    assert_eq!(r.file_ids["Main"], "CY4UEX7Y");
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+
+    let r = one("compile_nonzero_output_exceeded.json");
+    assert_eq!(r.status, Status::NonzeroExitStatus);
+    assert!(r.file_ids.is_empty(), "fileIds: null");
+    assert_eq!(r.file_error[0].kind, "CopyOutOpen");
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+
+    let r = one("run_stderr_exceeded.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert_eq!(r.exit_status, 0);
+    assert!(r.file_ids.contains_key("stdout"));
+
+    let r = one("run_stderr_exceeded_nonzero.json");
+    assert_eq!(r.status, Status::NonzeroExitStatus);
+    assert_eq!(r.exit_status, 3);
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+
+    let r = one("run_stdout_and_stderr_exceeded.json");
+    assert_eq!(
+        r.exceeded_collectors().collect::<Vec<_>>(),
+        ["stderr", "stdout"]
+    );
 }
 
 /// experiments/gojudge/requests/interactive_pipe.json と同じ形にシリアライズできる。

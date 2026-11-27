@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # S1: go-judge の挙動を確かめる。compose で go-judge を起動してから実行する。
 # 結果は out/ に保存する。RESTART=0 で再起動の検証を飛ばす。
+# 5050 番が使われているときは GOJUDGE_PORT=5060 docker compose up -d --build と GOJUDGE_URL=http://localhost:5060 で動かす。
 set -euo pipefail
 cd "$(dirname "$0")"
 URL=${GOJUDGE_URL:-http://localhost:5050}
@@ -41,6 +42,28 @@ for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0 collector_cached output_6710886
 done
 for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0; do
   printf '  %s: %s\n' "$n" "$(jq -r '.[0].files.stdout // ""' "$OUT/$n.json" | grep Cpus_allowed_list || true)"
+done
+
+# 2b. collector の上限を超えたとき（S7 の後のレビュー）
+#   compile_warn: -Wall -Wextra の警告が 64 KiB を超えるが、コンパイルは成功する
+#   compile_warn_error: 同じ警告に加えてエラーで失敗する
+#   stderr_1m*: 実行で stderr（上限 4 KiB）に 1 MiB を書く
+warn_src() { python3 -c 'import sys
+lines = [f"int f{i}(int a){{int unused{i}; return a;}}" for i in range(1500)]
+print("\n".join(lines + [sys.argv[1]]))' "$1"; }
+compile_warn() { jq -n --rawfile src /dev/stdin '{cmd:[{
+  args:["/usr/bin/g++","-O2","-std=c++20","-Wall","-Wextra","-o","Main","Main.cpp"], env:["PATH=/usr/bin:/bin"],
+  files:[{content:""},{name:"stdout",max:65536},{name:"stderr",max:65536}],
+  cpuLimit:30000000000, clockLimit:30000000000, memoryLimit:2147483648, stackLimit:2147483648, procLimit:128,
+  copyIn:{"Main.cpp":{content:$src}}, copyOut:["stdout","stderr"], copyOutCached:["Main"]}]}'; }
+post compile_warn "$(warn_src '#include <cstdio>
+int main(){ std::puts("ok"); }' | compile_warn)"
+post compile_warn_error "$(warn_src 'int main(){ return undefined_x; }' | compile_warn)"
+for n in stderr_1m stderr_1m_pipe stderr_1m_exit3 stderr_1m_stdout_over; do
+  post "$n" "$(req $n)"
+done
+for n in compile_warn compile_warn_error stderr_1m stderr_1m_pipe stderr_1m_exit3 stderr_1m_stdout_over; do
+  printf '  %s: fileError=%s stderr=%s bytes\n' "$n" "$(jq -c '.[0].fileError' "$OUT/$n.json")" "$(jq -r '.[0].files.stderr | length' "$OUT/$n.json")"
 done
 
 # 3. -parallelism: sleep 1 を (CPU 数 × 2) 件同時に送り、全体の時間を測る

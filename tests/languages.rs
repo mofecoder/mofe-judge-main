@@ -102,7 +102,7 @@ fn cpp23_compile_request() {
             "args": ["/opt/gcc/bin/g++", "Main.cpp", "-O2", "-lm", "-std=gnu++23", "-I/opt/ac-library", "-I/opt/testlib",
                      "-DONLINE_JUDGE", "-Wall", "-Wextra", "-o", "Main"],
             "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
-            "files": [{"content": ""}, {"name": "stdout", "max": 65536}, {"name": "stderr", "max": 65536}],
+            "files": [{"content": ""}, {"name": "stdout", "max": 65536, "pipe": true}, {"name": "stderr", "max": 65536, "pipe": true}],
             "cpuLimit": 30000000000u64, "clockLimit": 30000000000u64,
             "memoryLimit": 2147483648u64, "stackLimit": 2147483648u64, "procLimit": 128,
             "cpuSetLimit": "3",
@@ -150,7 +150,7 @@ fn cpp23_run_request() {
         json!({"cmd": [{
             "args": ["./Main"],
             "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
-            "files": [{"src": "/cache/tc/u/01.txt.1.in"}, {"name": "stdout", "max": 67108864}, {"name": "stderr", "max": 4096}],
+            "files": [{"src": "/cache/tc/u/01.txt.1.in"}, {"name": "stdout", "max": 67108864}, {"name": "stderr", "max": 4096, "pipe": true}],
             "cpuLimit": 2200000000u64, "clockLimit": 3000000000u64,
             "memoryLimit": 1048576000u64, "stackLimit": 1048576000u64, "procLimit": 32,
             "cpuSetLimit": "3",

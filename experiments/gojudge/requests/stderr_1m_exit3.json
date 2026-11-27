@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/sh","-c","head -c 1048576 /dev/zero | tr \"\\0\" x >&2; echo ok; exit 3"],"env":["PATH=/usr/bin:/bin"],"files":[{"content":""},{"name":"stdout","max":67108864},{"name":"stderr","max":4096}],"cpuLimit":5000000000,"clockLimit":10000000000,"memoryLimit":1048576000,"stackLimit":1048576000,"procLimit":32,"copyOut":["stderr"],"copyOutCached":["stdout"]}]}

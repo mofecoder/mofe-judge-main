@@ -14,11 +14,13 @@ const GIB: u64 = 1024 * MIB;
 pub const COMPILE_TIME_LIMIT: u64 = 30 * SEC;
 pub const COMPILE_MEMORY_LIMIT: u64 = 2 * GIB;
 pub const COMPILE_PROC_LIMIT: u64 = 128;
+/// コンパイラの stdout と stderr（パイプで読み、超えたぶんは捨てる）。
 pub const COMPILE_OUTPUT_MAX: u64 = 64 * KIB;
 
 pub const RUN_CPU_EXTRA: u64 = 200 * MS;
 pub const RUN_CLOCK_EXTRA: u64 = SEC;
 pub const RUN_STDOUT_MAX: u64 = 64 * MIB;
+/// 実行の stderr（判定には使わない。パイプで読み、超えたぶんは捨てる）。
 pub const RUN_STDERR_MAX: u64 = 4 * KIB;
 /// 今と同じ固定値（1,024,000 KB）
 pub const DEFAULT_MEMORY_LIMIT: u64 = 1_024_000 * KIB;
@@ -78,8 +80,8 @@ pub fn compile(
             env: env(lang),
             files: vec![
                 Some(CmdFile::content("")),
-                Some(CmdFile::collector("stdout", COMPILE_OUTPUT_MAX)),
-                Some(CmdFile::collector("stderr", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::pipe_collector("stdout", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::pipe_collector("stderr", COMPILE_OUTPUT_MAX)),
             ],
             cpu_limit: COMPILE_TIME_LIMIT * u64::from(cores.max(1)),
             clock_limit: COMPILE_TIME_LIMIT,
@@ -136,7 +138,7 @@ pub fn run(
             files: vec![
                 Some(stdin),
                 Some(CmdFile::collector("stdout", RUN_STDOUT_MAX)),
-                Some(CmdFile::collector("stderr", RUN_STDERR_MAX)),
+                Some(CmdFile::pipe_collector("stderr", RUN_STDERR_MAX)),
             ],
             cpu_limit: tl + RUN_CPU_EXTRA,
             clock_limit: tl + RUN_CLOCK_EXTRA,
@@ -202,8 +204,8 @@ pub fn program_compile(testlib: &Testlib, source: &str, cpu_set: Option<&str>) -
             env: merge_env(&testlib.env),
             files: vec![
                 Some(CmdFile::content("")),
-                Some(CmdFile::collector("stdout", COMPILE_OUTPUT_MAX)),
-                Some(CmdFile::collector("stderr", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::pipe_collector("stdout", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::pipe_collector("stderr", COMPILE_OUTPUT_MAX)),
             ],
             cpu_limit: COMPILE_TIME_LIMIT,
             clock_limit: COMPILE_TIME_LIMIT,

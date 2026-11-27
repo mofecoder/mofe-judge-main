@@ -132,6 +132,26 @@ status = "OLE"
 point = 0
 results = 3
 
+# 警告が collector の上限（64 KiB）を超えても、コンパイルできていれば CE にしない。
+[[case]]
+name = "ac_many_warnings"
+problem = "aplusb"
+lang = "cpp23"
+source = "ac_many_warnings.cpp"
+status = "AC"
+point = 100
+results = 3
+
+# stderr は上限（4 KiB）を超えたぶんを捨てるだけで、OLE にしない。
+[[case]]
+name = "ac_stderr_1m"
+problem = "aplusb"
+lang = "cpp23"
+source = "ac_stderr_1m.cpp"
+status = "AC"
+point = 100
+results = 3
+
 [[case]]
 name = "partial"
 problem = "partial"

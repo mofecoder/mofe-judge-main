@@ -126,6 +126,10 @@ pub enum CompileOutcome {
 }
 
 /// コンパイルの結果。`artifacts` は languages.toml の成果物（1つでも欠ければ CE）。
+///
+/// stdout と stderr の collector は上限を超えてもコンパイラを止めず、超えたぶんを捨てるだけ。
+/// go-judge は終了コードが 0 のときだけ Output Limit Exceeded にするので、成果物がそろって
+/// いれば成功とする（`-Wall -Wextra` の警告が 64 KiB を超えても CE にしない）。
 pub fn compile_outcome(r: &RunResult, artifacts: &[String]) -> CompileOutcome {
     let msg = compile_message(r);
     let with_note = |note: &str| {
@@ -135,13 +139,13 @@ pub fn compile_outcome(r: &RunResult, artifacts: &[String]) -> CompileOutcome {
             format!("{note}\n{msg}")
         }
     };
+    let missing: Vec<&str> = artifacts
+        .iter()
+        .filter(|a| !r.file_ids.contains_key(*a))
+        .map(String::as_str)
+        .collect();
     match &r.status {
         Status::Accepted => {
-            let missing: Vec<&str> = artifacts
-                .iter()
-                .filter(|a| !r.file_ids.contains_key(*a))
-                .map(String::as_str)
-                .collect();
             if missing.is_empty() {
                 CompileOutcome::Ok(r.file_ids.clone())
             } else {
@@ -150,6 +154,9 @@ pub fn compile_outcome(r: &RunResult, artifacts: &[String]) -> CompileOutcome {
                     missing.join(", ")
                 )))
             }
+        }
+        Status::OutputLimitExceeded if r.exit_status == 0 && missing.is_empty() => {
+            CompileOutcome::Ok(r.file_ids.clone())
         }
         Status::NonzeroExitStatus | Status::Signalled | Status::DangerousSyscall => {
             CompileOutcome::CE(msg)
@@ -183,10 +190,18 @@ pub enum RunOutcome {
 /// cpuLimit と clockLimit は TL より長いので、go-judge が Accepted（や異常終了）を返しても
 /// `max(time, runTime) > TL` なら TLE、`memory > メモリ上限` なら MLE にする（D4）。
 /// 順番は旧ジャッジと同じく TLE、MLE、RE。
+///
+/// stderr は判定に使わないので、stderr の collector だけが上限を超えた Output Limit Exceeded は
+/// 正常終了として扱う（超えたぶんは捨てる）。stdout も超えていれば OLE。
 pub fn run_outcome(r: &RunResult, limits: RunLimits) -> RunOutcome {
     let over_time = r.judge_time() > limits.time_limit_ms * 1_000_000;
     let over_memory = r.memory > limits.memory_limit;
-    match &r.status {
+    let status = if r.status == Status::OutputLimitExceeded && only_stderr_exceeded(r) {
+        &Status::Accepted
+    } else {
+        &r.status
+    };
+    match status {
         Status::Accepted
         | Status::NonzeroExitStatus
         | Status::Signalled
@@ -195,7 +210,7 @@ pub fn run_outcome(r: &RunResult, limits: RunLimits) -> RunOutcome {
                 RunOutcome::Final(JudgeStatus::TLE)
             } else if over_memory {
                 RunOutcome::Final(JudgeStatus::MLE)
-            } else if r.status == Status::Accepted {
+            } else if *status == Status::Accepted {
                 RunOutcome::ToJudge
             } else {
                 RunOutcome::Final(JudgeStatus::RE)
@@ -208,6 +223,12 @@ pub fn run_outcome(r: &RunResult, limits: RunLimits) -> RunOutcome {
             RunOutcome::Retry(retry_reason(r))
         }
     }
+}
+
+/// 上限を超えた collector が stderr だけか。
+fn only_stderr_exceeded(r: &RunResult) -> bool {
+    let mut names = r.exceeded_collectors().peekable();
+    names.peek().is_some() && names.all(|n| n == "stderr")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,10 +363,40 @@ mod tests {
             ),
         ];
         for (name, note) in cases {
-            match compile_outcome(&fixture(name), &[]) {
+            match compile_outcome(&fixture(name), &["Main".into()]) {
                 CompileOutcome::CE(m) => assert!(m.starts_with(note), "{name}: {m}"),
                 o => panic!("{name}: {o:?}"),
             }
+        }
+    }
+
+    /// 警告が collector の上限（64 KiB）を超えても、終了コード 0 で成果物がそろえば成功。
+    #[test]
+    fn compile_output_exceeded_with_artifacts_is_ok() {
+        let r = fixture("compile_output_limit_exceeded_with_artifact.json");
+        assert_eq!(r.status, Status::OutputLimitExceeded);
+        assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+        match compile_outcome(&r, &["Main".into()]) {
+            CompileOutcome::Ok(ids) => assert_eq!(ids["Main"], "CY4UEX7Y"),
+            o => panic!("{o:?}"),
+        }
+        // 成果物が欠けていれば今までどおり CE
+        match compile_outcome(&r, &["Main".into(), "Other".into()]) {
+            CompileOutcome::CE(m) => {
+                assert!(m.starts_with("コンパイルの出力が上限を超えました"), "{m}")
+            }
+            o => panic!("{o:?}"),
+        }
+    }
+
+    /// 出力が上限を超えて失敗したコンパイルは Nonzero Exit Status のまま（CE、出力は切り詰め）。
+    #[test]
+    fn compile_nonzero_with_output_exceeded_is_ce() {
+        let r = fixture("compile_nonzero_output_exceeded.json");
+        assert!(r.file_ids.is_empty());
+        match compile_outcome(&r, &["Main".into()]) {
+            CompileOutcome::CE(m) => assert!(m.contains("unused variable"), "{m}"),
+            o => panic!("{o:?}"),
         }
     }
 
@@ -393,6 +444,40 @@ mod tests {
         let mut r = fixture("accepted.json");
         r.memory = LIMITS.memory_limit + 1;
         assert_eq!(run_outcome(&r, LIMITS), RunOutcome::Final(JudgeStatus::MLE));
+    }
+
+    /// stderr だけが上限（4 KiB）を超えた OLE は正常終了として扱う。
+    #[test]
+    fn run_stderr_exceeded_goes_to_checker() {
+        let mut r = fixture("run_stderr_exceeded.json");
+        assert_eq!(r.status, Status::OutputLimitExceeded);
+        assert_eq!(run_outcome(&r, LIMITS), RunOutcome::ToJudge);
+        r.run_time = LIMITS.time_limit_ms * 1_000_000 + 1;
+        assert_eq!(run_outcome(&r, LIMITS), RunOutcome::Final(JudgeStatus::TLE));
+        // 終了コードが 0 でなければ go-judge は OLE にしない（RE）
+        assert_eq!(
+            run_outcome(&fixture("run_stderr_exceeded_nonzero.json"), LIMITS),
+            RunOutcome::Final(JudgeStatus::RE)
+        );
+    }
+
+    #[test]
+    fn run_stdout_exceeded_is_ole() {
+        for name in [
+            "output_limit_exceeded.json",
+            "run_stdout_and_stderr_exceeded.json",
+        ] {
+            assert_eq!(
+                run_outcome(&fixture(name), LIMITS),
+                RunOutcome::Final(JudgeStatus::OLE),
+                "{name}"
+            );
+        }
+        // fileError が無い OLE も OLE
+        assert_eq!(
+            run_outcome(&status("Output Limit Exceeded"), LIMITS),
+            RunOutcome::Final(JudgeStatus::OLE)
+        );
     }
 
     #[test]

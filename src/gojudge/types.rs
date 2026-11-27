@@ -76,8 +76,15 @@ pub enum CmdFile {
         #[serde(rename = "fileId")]
         file_id: String,
     },
-    /// Collector（stdout / stderr を集める）
-    Collector { name: String, max: u64 },
+    /// Collector（stdout / stderr を集める）。`max` を超えると status は Output Limit Exceeded
+    /// になる（プロセスは止めない）。`pipe` が true ならパイプで読み、`max` を超えたぶんは捨てる。
+    /// false ならサンドボックスの中のファイルに全部書かれ、その量はメモリにも数えられる。
+    Collector {
+        name: String,
+        max: u64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pipe: bool,
+    },
 }
 
 impl CmdFile {
@@ -94,6 +101,15 @@ impl CmdFile {
         Self::Collector {
             name: name.into(),
             max,
+            pipe: false,
+        }
+    }
+    /// パイプで読む collector（`max` を超えたぶんは捨てる）。
+    pub fn pipe_collector(name: impl Into<String>, max: u64) -> Self {
+        Self::Collector {
+            name: name.into(),
+            max,
+            pipe: true,
         }
     }
 }
@@ -118,13 +134,43 @@ pub struct RunResult {
     pub memory: u64,
     #[serde(default)]
     pub proc_peak: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub files: BTreeMap<String, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub file_ids: BTreeMap<String, String>,
+    /// copyOut できなかったファイルや、上限を超えた collector（null のこともある）。
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub file_error: Vec<FileError>,
+}
+
+/// `fileError` の要素。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileError {
+    pub name: String,
+    /// `CollectSizeExceeded`、`CopyOutOpen` など
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
 impl RunResult {
+    /// 上限（`max`）を超えた collector の名前。
+    pub fn exceeded_collectors(&self) -> impl Iterator<Item = &str> {
+        self.file_error
+            .iter()
+            .filter(|e| e.kind == "CollectSizeExceeded")
+            .map(|e| e.name.as_str())
+    }
+
     /// 判定と表示に使う時間（D4: max(time, runTime)）。
     pub fn judge_time(&self) -> u64 {
         self.time.max(self.run_time)
