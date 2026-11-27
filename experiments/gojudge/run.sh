@@ -20,7 +20,7 @@ post() { # name body
 }
 
 # 1. 実験用のバイナリをコンパイルし、fileId を得る
-for p in hello busy recurse alloc; do
+for p in hello busy recurse alloc interactor guess; do
   body=$(jq -n --rawfile src "src/$p.cpp" --arg p "$p" '{cmd:[{
     args:["/usr/bin/g++","-O2","-std=c++20","-o",$p,"a.cpp"], env:["PATH=/usr/bin:/bin"],
     files:[{content:""},{name:"stdout",max:65536},{name:"stderr",max:65536}],
@@ -29,14 +29,14 @@ for p in hello busy recurse alloc; do
   post "compile_$p" "$body"
 done
 id() { jq -r ".[0].fileIds.\"$1\"" "$OUT/compile_$1.json"; }
-HELLO=$(id hello); BUSY=$(id busy); RECURSE=$(id recurse); ALLOC=$(id alloc)
+HELLO=$(id hello); BUSY=$(id busy); RECURSE=$(id recurse); ALLOC=$(id alloc); INTERACTOR=$(id interactor); GUESS=$(id guess)
 
-req() { sed -e "s/@HELLO@/$HELLO/; s/@BUSY@/$BUSY/; s/@RECURSE@/$RECURSE/; s/@ALLOC@/$ALLOC/; s/@CACHED@/${CACHED:-}/" "requests/$1.json"; }
+req() { sed -e "s/@HELLO@/$HELLO/; s/@BUSY@/$BUSY/; s/@RECURSE@/$RECURSE/; s/@ALLOC@/$ALLOC/; s/@INTERACTOR@/$INTERACTOR/; s/@GUESS@/$GUESS/; s/@CACHED@/${CACHED:-}/" "requests/$1.json"; }
 
 # 2. 1件ずつ動かす項目
 for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0 collector_cached output_67108864 output_67108865 \
          stack_default stack_eq_mem ulimit_default ulimit_eq_mem mem_800 mem_800_limit512 time_hello time_busy time_sleep tle_busy \
-         cache_localfile re_exit1 nonexistent; do
+         cache_localfile re_exit1 nonexistent interactive_pipe interactive_pipe_tle interactive_pipe_re; do
   post "$n" "$(req $n)"
 done
 for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0; do

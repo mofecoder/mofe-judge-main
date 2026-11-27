@@ -10,6 +10,34 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub cmd: Vec<Cmd>,
+    /// cmd 同士の fd をパイプでつなぐ（インタラクティブ。詳細設計 ②-8）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pipe_mapping: Vec<PipeMap>,
+}
+
+/// `pipeMapping` の要素。`in` の cmd の fd に書いたものが、`out` の cmd の fd から読める。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipeMap {
+    pub r#in: PipeIndex,
+    pub out: PipeIndex,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipeIndex {
+    /// cmd の添字
+    pub index: usize,
+    pub fd: u32,
+}
+
+impl PipeMap {
+    /// `from` の stdout を `to` の stdin につなぐ。
+    pub fn stdout_to_stdin(from: usize, to: usize) -> Self {
+        Self {
+            r#in: PipeIndex { index: from, fd: 1 },
+            out: PipeIndex { index: to, fd: 0 },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,8 +46,8 @@ pub struct Cmd {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
-    /// stdin, stdout, stderr の順。
-    pub files: Vec<CmdFile>,
+    /// stdin, stdout, stderr の順。パイプにつなぐ fd は None（null）。
+    pub files: Vec<Option<CmdFile>>,
     pub cpu_limit: u64,
     pub clock_limit: u64,
     pub memory_limit: u64,
@@ -112,6 +140,7 @@ pub enum Status {
     FileError,
     NonzeroExitStatus,
     Signalled,
+    DangerousSyscall,
     InternalError,
     Unknown(String),
 }
@@ -126,6 +155,7 @@ impl Status {
             Self::FileError => "File Error",
             Self::NonzeroExitStatus => "Nonzero Exit Status",
             Self::Signalled => "Signalled",
+            Self::DangerousSyscall => "Dangerous Syscall",
             Self::InternalError => "Internal Error",
             Self::Unknown(s) => s,
         }
@@ -142,6 +172,7 @@ impl From<&str> for Status {
             "File Error" => Self::FileError,
             "Nonzero Exit Status" => Self::NonzeroExitStatus,
             "Signalled" => Self::Signalled,
+            "Dangerous Syscall" => Self::DangerousSyscall,
             "Internal Error" => Self::InternalError,
             other => Self::Unknown(other.to_string()),
         }

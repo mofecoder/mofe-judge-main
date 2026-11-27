@@ -115,9 +115,50 @@ fn version() {
 
 #[test]
 fn unknown_status_is_kept() {
+    let r: RunResult = serde_json::from_str(r#"{"status":"Something New"}"#).unwrap();
+    assert_eq!(r.status, Status::Unknown("Something New".into()));
+    assert_eq!(r.status.to_string(), "Something New");
+}
+
+#[test]
+fn dangerous_syscall() {
     let r: RunResult = serde_json::from_str(r#"{"status":"Dangerous Syscall"}"#).unwrap();
-    assert_eq!(r.status, Status::Unknown("Dangerous Syscall".into()));
+    assert_eq!(r.status, Status::DangerousSyscall);
     assert_eq!(r.status.to_string(), "Dangerous Syscall");
+}
+
+fn two(name: &str) -> (RunResult, RunResult) {
+    let mut v: Vec<RunResult> = serde_json::from_str(&load(name)).unwrap();
+    assert_eq!(v.len(), 2, "{name}");
+    let b = v.pop().unwrap();
+    (v.pop().unwrap(), b)
+}
+
+/// 結果は cmd の順（0 が提出、1 が interactor）。
+#[test]
+fn interactive_pipe_accepted() {
+    let (sub, inter) = two("interactive_pipe_accepted.json");
+    assert_eq!(sub.status, Status::Accepted);
+    assert_eq!(inter.status, Status::Accepted);
+    assert_eq!(inter.files["stderr"], "ok 8 queries\n");
+}
+
+/// 提出が TLE になると、interactor は EOF を読んで WA（終了コード 1）で終わる。
+#[test]
+fn interactive_pipe_tle() {
+    let (sub, inter) = two("interactive_pipe_tle.json");
+    assert_eq!(sub.status, Status::TimeLimitExceeded);
+    assert_eq!(inter.status, Status::NonzeroExitStatus);
+    assert_eq!(inter.exit_status, 1);
+    assert_eq!(inter.files["stderr"], "wrong answer unexpected EOF\n");
+}
+
+#[test]
+fn interactive_pipe_re() {
+    let (sub, inter) = two("interactive_pipe_re.json");
+    assert_eq!(sub.status, Status::NonzeroExitStatus);
+    assert_eq!(inter.status, Status::NonzeroExitStatus);
+    assert_eq!(inter.files["stderr"], "wrong answer unexpected EOF\n");
 }
 
 #[test]
@@ -128,5 +169,31 @@ fn every_fixture_is_covered() {
     ))
     .unwrap()
     .count();
-    assert_eq!(n, 12);
+    assert_eq!(n, 15);
+}
+
+/// experiments/gojudge/requests/interactive_pipe.json と同じ形にシリアライズできる。
+#[test]
+fn pipe_request_round_trip() {
+    use mofe_judge_worker::gojudge::{PipeMap, Request};
+    let text = std::fs::read_to_string(format!(
+        "{}/experiments/gojudge/requests/interactive_pipe.json",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let req: Request = serde_json::from_str(&text).unwrap();
+    assert_eq!(req.cmd.len(), 2);
+    assert_eq!(req.cmd[0].files[0], None);
+    assert_eq!(req.cmd[0].files[1], None);
+    assert!(req.cmd[0].files[2].is_some());
+    assert_eq!(
+        req.pipe_mapping,
+        vec![
+            PipeMap::stdout_to_stdin(0, 1),
+            PipeMap::stdout_to_stdin(1, 0)
+        ]
+    );
+    let back: serde_json::Value = serde_json::to_value(&req).unwrap();
+    let orig: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, orig);
 }

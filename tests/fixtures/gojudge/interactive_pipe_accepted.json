@@ -1,0 +1,1 @@
+[{"status":"Accepted","exitOrder":1,"exitStatus":0,"time":613000,"memory":262144,"runTime":886666,"procPeak":1,"files":{"stderr":""}},{"status":"Accepted","exitOrder":2,"exitStatus":0,"time":530000,"memory":262144,"runTime":680625,"procPeak":1,"files":{"stderr":"ok 8 queries\n"}}]

@@ -64,9 +64,9 @@ pub fn compile(lang: &Language, source: &str, cpu_set: Option<&str>) -> Option<R
             args,
             env: env(lang),
             files: vec![
-                CmdFile::content(""),
-                CmdFile::collector("stdout", COMPILE_OUTPUT_MAX),
-                CmdFile::collector("stderr", COMPILE_OUTPUT_MAX),
+                Some(CmdFile::content("")),
+                Some(CmdFile::collector("stdout", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::collector("stderr", COMPILE_OUTPUT_MAX)),
             ],
             cpu_limit: COMPILE_TIME_LIMIT,
             clock_limit: COMPILE_TIME_LIMIT,
@@ -78,6 +78,7 @@ pub fn compile(lang: &Language, source: &str, cpu_set: Option<&str>) -> Option<R
             copy_out: vec!["stdout".into(), "stderr".into()],
             copy_out_cached: lang.artifacts.clone(),
         }],
+        ..Default::default()
     })
 }
 
@@ -120,9 +121,9 @@ pub fn run(
             args: lang.run.clone().unwrap_or_default(),
             env: env(lang),
             files: vec![
-                stdin,
-                CmdFile::collector("stdout", RUN_STDOUT_MAX),
-                CmdFile::collector("stderr", RUN_STDERR_MAX),
+                Some(stdin),
+                Some(CmdFile::collector("stdout", RUN_STDOUT_MAX)),
+                Some(CmdFile::collector("stderr", RUN_STDERR_MAX)),
             ],
             cpu_limit: tl + RUN_CPU_EXTRA,
             clock_limit: tl + RUN_CLOCK_EXTRA,
@@ -134,5 +135,6 @@ pub fn run(
             copy_out: vec!["stderr".into()],
             copy_out_cached: vec!["stdout".into()],
         }],
+        ..Default::default()
     }
 }

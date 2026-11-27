@@ -19,9 +19,11 @@
 | 再起動後の fileId | 消える。`/run` は **HTTP 404** で、本文は JSON 文字列 `"file does not exist with id \"…\": file not found"`（配列ではない）。ファイルの置き場所は `/dev/shm/go-judge`（`/config` の `fileStorePath`）なのでコンテナの再起動で消える | Mac | — |
 | /cache の LocalFile | 読み取り専用マウントの `{"src":"/cache/in.txt"}` を stdin（`files[0]`）と copyIn の両方に使える。`-src-prefix` の既定は `[]`（制限なし）。本番では `-src-prefix=/cache` で絞るのがよい | Mac | — |
 | Docker Desktop で動くか | 動く。cgroup v2 で memory（MLE）、cpu（TLE）、cpuset（Cpus_allowed_list）、pids が効く | Mac | — |
+| インタラクティブ（pipeMapping）（S7） | 書式は `"pipeMapping":[{"in":{"index":0,"fd":1},"out":{"index":1,"fd":0}}, …]`（`in` の cmd の fd に書いたものが `out` の cmd の fd から読める）。パイプにつなぐ fd の `files` は `null`。結果の配列は渡した cmd の順（0 が提出、1 が interactor）。提出が TLE（`Time Limit Exceeded` / exitStatus 9）になると、interactor は EOF を読んで自分の判断で終わる（この実験の interactor は WA として終了コード 1、`Nonzero Exit Status`）。提出が途中で終了コード 1 で終わったときも同じく interactor は EOF。fixture: `interactive_pipe_{accepted,tle,re}.json`、リクエスト: `experiments/gojudge/requests/interactive_pipe*.json`（interactor と提出は `src/interactor.cpp`、`src/guess.cpp`） | Mac | — |
 
 ## その他に分かったこと
 - 存在しないコマンドは `Internal Error`（`error: "execve: start: …: no such file or directory"`、runTime 0）。
 - 終了コード非 0 は `Nonzero Exit Status`、`exitStatus` に終了コード。シグナルは `Signalled`、`exitStatus` にシグナル番号。
 - 公式イメージ（Debian 13 trixie）には g++ も python3 も入っていない。`/opt` には `go-judge` と `mount.yaml` だけ。既定の mount.yaml では `/w` と `/tmp` が tmpfs 128 MiB、uid/gid 1536。
 - `/version` は `buildVersion`、`platform` などの機能フラグを返す。
+- `Dangerous Syscall` は v1.14 の status の1つ（seccomp で止められたとき）。S7 で enum に足した（実機ではまだ出していない）。
