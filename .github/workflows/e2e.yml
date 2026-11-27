@@ -1,0 +1,48 @@
+# e2e（S7）: 本番の sandbox イメージ（x86_64）で worker を動かし、tests/e2e/cases.toml の全ケースを確かめる。
+# TLE の境目など、時間の値はこの結果で判断する（Mac の値は使わない）。bench_ms を Summary に出す。
+name: e2e
+on:
+  push:
+    branches: [feature/go-judge, main]
+    paths:
+      - src/**
+      - tests/e2e/**
+      - tests/schema/**
+      - languages.toml
+      - Cargo.toml
+      - Cargo.lock
+      - .sqlx/**
+      - images/worker/**
+      - compose.e2e.yaml
+      - tools/e2e.*
+      - .github/workflows/e2e.yml
+  workflow_dispatch:
+    inputs:
+      sandbox_image:
+        description: sandbox のイメージ
+        default: ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42
+permissions:
+  contents: read
+  packages: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Host info
+        run: uname -m; nproc; grep -m1 'model name' /proc/cpuinfo
+      - name: e2e
+        env:
+          SANDBOX: prod
+          SANDBOX_IMAGE: ${{ inputs.sandbox_image || 'ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42' }}
+        run: tools/e2e.sh

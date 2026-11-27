@@ -1,0 +1,7 @@
+# images/worker/Dockerfile が使うのは Cargo.toml、Cargo.lock、.sqlx/、src/、languages.toml だけ。
+*
+!Cargo.toml
+!Cargo.lock
+!.sqlx
+!src
+!languages.toml

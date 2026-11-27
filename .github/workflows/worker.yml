@@ -26,7 +26,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: docker compose -f compose.test.yaml up -d --wait
-      - run: cargo test --test db_lease --test storage_gcs
+      - run: cargo test --test db_lease --test db_judge --test storage_gcs
         env:
           MOFE_TEST_DB_URL: mysql://root:root@127.0.0.1:3307/mofe_test
           MOFE_TEST_GCS_ENDPOINT: http://127.0.0.1:4443

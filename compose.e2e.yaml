@@ -1,0 +1,53 @@
+# e2e 用（tools/e2e.sh から使う）。SANDBOX_IMAGE で go-judge のイメージを選ぶ。
+# キャッシュは名前付きボリュームで、worker は読み書き、go-judge は /cache として読み取り専用。
+name: mofe-e2e
+services:
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: mofe
+    volumes:
+      - ./tests/schema/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 30
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.52
+    command: ["-scheme", "http", "-port", "4443", "-backend", "memory", "-public-host", "fake-gcs:4443"]
+    ports: ["127.0.0.1:${E2E_GCS_PORT:-4453}:4443"]
+  gojudge:
+    image: ${SANDBOX_IMAGE:-mofe-judge-dev-sandbox:local}
+    privileged: true
+    shm_size: 2gb
+    volumes:
+      - cache:/cache:ro
+    command: ["-src-prefix=/cache"]
+    # verify で GET /file（fileId が残っていないこと）を見るためだけに公開する。
+    ports: ["127.0.0.1:${E2E_GOJUDGE_PORT:-5051}:5050"]
+  worker:
+    profiles: ["worker"]
+    build:
+      context: .
+      dockerfile: images/worker/Dockerfile
+    image: mofe-judge-worker:e2e
+    depends_on:
+      mariadb: { condition: service_healthy }
+      fake-gcs: { condition: service_started }
+      gojudge: { condition: service_started }
+    environment:
+      MOFE_DB_URL: mysql://root:root@mariadb:3306/mofe
+      MOFE_DB_WORKER_ID: e2e-worker
+      MOFE_GOJUDGE_URL: http://gojudge:5050
+      MOFE_GCS_ENDPOINT: http://fake-gcs:4443
+      MOFE_GCS_SOURCE_BUCKET: e2e-source
+      MOFE_GCS_TESTCASE_BUCKET: e2e-testcase
+      MOFE_CACHE_DIR: /var/lib/mofe-judge/cache
+      MOFE_SLOTS: "1,2"
+      MOFE_WORKER_IMAGE_TAG: e2e
+      RUST_LOG: info
+    volumes:
+      - cache:/var/lib/mofe-judge/cache
+volumes:
+  cache: {}
