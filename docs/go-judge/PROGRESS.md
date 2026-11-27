@@ -129,7 +129,10 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
 - 4 のテスト: `concurrent_workers_get_distinct_jobs` を WJ / WR 60 件 × 24 worker に増やした。`taking_wj_does_not_wait_for_locked_wr`（WR の行を別のトランザクションがロックしていても WJ を取れる）は、直す前のコードでは 10 秒のタイムアウトで失敗し、直した後は通る。並行のテストは直す前のコードでも通った（1つの UPDATE はすぐ終わるので、ロック待ちがすぐ解ける）。
 - 本番の DB は **MariaDB 10.0.19**（`10.0.19-MariaDB-log`）。10.0.19 のイメージは今の Docker で pull できない（manifest v1）。10.0.38 で、db_lease 12 件、db_judge 5 件、storage_gcs、e2e が通った。
 - 確認（Mac、MariaDB 10.0.38）: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（DB と fake-gcs ありで 133 件）、`cargo sqlx prepare --check -- --all-targets`、`SANDBOX=dev tools/e2e.sh` は 14 件すべて期待どおり（足した ac_many_warnings、ac_stderr_1m を含む。go-judge に残った fileId 0 件、bench_ms 261）。MariaDB 11.8 のときの e2e（1・2 の後）も 14 件 OK だった。
-- 未確認: e2e.yml（`SANDBOX=prod`）と worker.yml は push していないので Actions では動かしていない。
+- x86_64（Actions、620286d まで push）: すべて success。
+  - e2e.yml（`SANDBOX=prod`、`mofe-judge-sandbox:sha-d184f42`、AMD EPYC 7763、MariaDB 10.0）: https://github.com/mofecoder/mofe-judge-main/actions/runs/46040805810 。14 件すべて期待どおり（ac_many_warnings、ac_stderr_1m を含む。ac_stderr_1m のメモリは 568 KB）、go-judge に残った fileId 0 件、bench_ms 276。
+  - worker.yml: https://github.com/mofecoder/mofe-judge-main/actions/runs/46040805920 。integration は mariadb:10.0 で db_lease 12 件、db_judge 5 件、storage_gcs 3 件、`cargo sqlx prepare --check -- --all-targets` が通った。
+  - images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46040806018 （sandbox と smoke が success、gcc は skip）、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46040806072 。
 
 ## S7b と S7c を足した経緯（2026-11-28）
 - ユーザーの要望で、S8 の前に2つの段階を足した（作業計画 第4版、詳細設計 第4版、decisions.md の S7b と S7c の項目）。S8〜S12 の番号は変えない。
@@ -145,5 +148,4 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
 - S7c: IE と判定待ちの詰まりの通知（Discord）、停止の検知（Healthchecks.io）。
 - S8: 言語一覧の移管（judge、backend、frontend。frontend のブランチは S7b で作る）。
 - S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
-- レビュー修正を push したら、e2e.yml（`SANDBOX=prod`）と worker.yml（integration の `sqlx prepare --check` と MariaDB 10.0）が通ることを確かめる（push はユーザーの許可を取ってから）。
 - S9: 本番の MariaDB 10.0.19 で、S5 の migration（`judge_workers` など）が通るかと、TLS（sqlx は PREFERRED で TLS 1.2 以上が必要。だめなら `ssl-mode=disabled`）を確かめる（decisions.md）。
