@@ -110,6 +110,27 @@
 - 同じ push で worker.yml（integration に db_judge を追加）run 45963364555、gojudge-facts.yml run 45963364559、images.yml run 45963364366（languages.toml の変更で sandbox を作り直し、smoke --all も success。gcc は skip）がすべて success。
 - Artifact の版: 詳細設計 第3版（version 3）、作業計画 第3版（version 6。S7 完了を反映）、再設計方針 version 6。
 
+## S7 の後のレビュー修正（2026-11-27〜28）
+S0〜S7 をレビューして見つけたものを、S8 の前に直した（push はまだ）。決めたことは decisions.md の「S7 の後のレビュー」の項目。
+
+| | 直したこと | コミット |
+|---|---|---|
+| 3 | コンパイルの cpuLimit を `30 s × 使うコアの数` に（compile_cores = 2 の Kotlin、C#、Rust が wall 約 15 s で CE になっていた） | 1507570 |
+| 4 | 確保の UPDATE を回収 → WJ → WR に分け、index `[status, updated_at]` を使うように。1213 / 1205 と確保直後の LostLease はやり直す。IE にする UPDATE に `deleted_at IS NULL` | 9c35c22 |
+| 1・2 | collector の上限を超えても CE・OLE にしない（コンパイルの警告が 64 KiB 超、実行の stderr が 4 KiB 超）。コンパイルの stdout / stderr と実行の stderr を `pipe: true` に | c2597be |
+| 6 | Config の Debug で auth_token と DB のパスワードを `***` に | 254cdce |
+| 6 | テストケースの古い generation は sync では消さず、evict（書き込みロック）で消す | 3557d83 |
+| 6 | worker.yml の integration に `cargo sqlx prepare --check -- --all-targets`（sqlx-cli 0.9.1） | 406cbb2 |
+| 5 | テスト DB を本番に合わせて MariaDB 10.0（10.0.38）に。schema の utf8mb4 のテーブルは ROW_FORMAT=DYNAMIC、`.sqlx/` を作り直した | 63d2e6f |
+
+- 実験（Mac、`experiments/gojudge/run.sh` の 2b。5050 番を dev-sandbox が使っていたので `GOJUDGE_PORT=5060`）: collector の `max` を超えてもプロセスは最後まで動き、出力は `max` + 1 バイトで切れる。OLE になるのは終了コード 0 のときだけで、成果物の fileId は返る。`pipe` の無い collector はサンドボックスの中のファイルに書かれ、書いた量が memory に数えられ、約 128 MiB で書けなくなる。`pipe: true` なら超えたぶんを捨てる（stderr に 300 MiB 書いても memory 約 0.7 MB）。fixture を 5 件足した（計 20 件）。gojudge-facts.md に表の行を足した。
+- 4 のテスト: `concurrent_workers_get_distinct_jobs` を WJ / WR 60 件 × 24 worker に増やした。`taking_wj_does_not_wait_for_locked_wr`（WR の行を別のトランザクションがロックしていても WJ を取れる）は、直す前のコードでは 10 秒のタイムアウトで失敗し、直した後は通る。並行のテストは直す前のコードでも通った（1つの UPDATE はすぐ終わるので、ロック待ちがすぐ解ける）。
+- 本番の DB は **MariaDB 10.0.19**（`10.0.19-MariaDB-log`）。10.0.19 のイメージは今の Docker で pull できない（manifest v1）。10.0.38 で、db_lease 12 件、db_judge 5 件、storage_gcs、e2e が通った。
+- 確認（Mac、MariaDB 10.0.38）: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（DB と fake-gcs ありで 133 件）、`cargo sqlx prepare --check -- --all-targets`、`SANDBOX=dev tools/e2e.sh` は 14 件すべて期待どおり（足した ac_many_warnings、ac_stderr_1m を含む。go-judge に残った fileId 0 件、bench_ms 261）。MariaDB 11.8 のときの e2e（1・2 の後）も 14 件 OK だった。
+- 未確認: e2e.yml（`SANDBOX=prod`）と worker.yml は push していないので Actions では動かしていない。
+
 ## 次にやること
 - S8: 言語一覧の移管（judge、backend、frontend）。
 - S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
+- レビュー修正を push したら、e2e.yml（`SANDBOX=prod`）と worker.yml（integration の `sqlx prepare --check` と MariaDB 10.0）が通ることを確かめる（push はユーザーの許可を取ってから）。
+- S9: 本番の MariaDB 10.0.19 で、S5 の migration（`judge_workers` など）が通るかと、TLS（sqlx は PREFERRED で TLS 1.2 以上が必要。だめなら `ssl-mode=disabled`）を確かめる（decisions.md）。
