@@ -30,3 +30,9 @@ jobs:
         env:
           MOFE_TEST_DB_URL: mysql://root:root@127.0.0.1:3307/mofe_test
           MOFE_TEST_GCS_ENDPOINT: http://127.0.0.1:4443
+      # .sqlx/ がクエリと合っているか（計画のリスク表の対策）。
+      - run: cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features mysql,rustls
+      - run: cargo sqlx prepare --check -- --all-targets
+        env:
+          DATABASE_URL: mysql://root:root@127.0.0.1:3307/mofe_test
+          SQLX_OFFLINE: false
