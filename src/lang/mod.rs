@@ -13,6 +13,26 @@ use serde::{Deserialize, Serialize};
 pub struct LanguagesFile {
     #[serde(rename = "language", default)]
     pub languages: Vec<Language>,
+    /// 判定用プログラム（checker、S12 の interactor）のコンパイル。worker の `run` では必須。
+    pub testlib: Option<Testlib>,
+}
+
+/// `[testlib]`: 判定用プログラムを testlib でコンパイルする方法（詳細設計 ②-8）。
+/// パスはサンドボックスのイメージに合わせる（worker のコードに `/opt/…` を書かないため）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Testlib {
+    /// ソースのファイル名（例: `checker.cpp`）
+    pub source: String,
+    /// コンパイルの args
+    pub compile: Vec<String>,
+    /// 成果物のファイル名（例: `checker`）
+    pub artifact: String,
+    /// 既定の env に足す・上書きする `KEY=VALUE`
+    #[serde(default)]
+    pub env: Vec<String>,
+    /// コンパイラの版を出す args。出力をキャッシュのキーに混ぜる（版が変われば作り直す）
+    pub version: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -159,6 +179,24 @@ impl LanguagesFile {
             for e in &l.env {
                 if !e.contains('=') {
                     errors.push(format!("{}: env `{e}` は KEY=VALUE の形", l.key));
+                }
+            }
+        }
+        if let Some(t) = &self.testlib {
+            if t.compile.is_empty() {
+                errors.push("testlib: compile が空です".into());
+            }
+            if t.version.is_empty() {
+                errors.push("testlib: version が空です".into());
+            }
+            for (field, name) in [("source", &t.source), ("artifact", &t.artifact)] {
+                if name.is_empty() || name.contains('/') {
+                    errors.push(format!("testlib: {field} はファイル名（`/` を含まない）"));
+                }
+            }
+            for e in &t.env {
+                if !e.contains('=') {
+                    errors.push(format!("testlib: env `{e}` は KEY=VALUE の形"));
                 }
             }
         }

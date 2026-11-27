@@ -89,3 +89,7 @@
 - 2026-11-27（S7）**実行の結果の順番**: go-judge が Nonzero Exit Status / Signalled / Dangerous Syscall を返しても、`max(time, runTime) > TL` なら TLE、メモリ超過なら MLE を先に見る（旧ジャッジの judging と同じ順。TLE → MLE → RE）。
 - 2026-11-27（S7）**コンパイルの Output Limit Exceeded**: CE（「コンパイルの出力が上限を超えました」と出力を続ける）。Dangerous Syscall は CE（実行では RE、判定用プログラムでは IE）。
 - 2026-11-27（S7）**採点の端の扱い**: 旧 scoring.rs と同じ。集計 None はケースの無い集合を満点とみなす。Sum / Max / Min は結果が初期値（Min は i64::MAX、ほかは 0）のままなら 0。結果の無いケースは「AC でない・score 無し」として扱う（旧ジャッジは panic）。
+- 2026-11-27（S7）**lease を失ったときの止め方**: 計画の「`select!` で判定を打ち切る」ではなく、`/run` を呼ぶ前に中断の印を確かめる協調的な中断にした（`judge::runner::Cancel`）。`select!` で実行中の `/run` を捨てると、go-judge がその後に作った fileId（ユーザーの出力など）を知らないまま残し、`/dev/shm` を使い続けるため。打ち切りまでの遅れは実行中の `/run` 1回分（最長でコンパイルの 30 秒）。DB への書き込みはトークンで守られているので、遅れても結果は書かれない。worker を止めるとき（SIGTERM / Ctrl-C）も同じ印で中断し、やり直しに回す（abandon）。
+- 2026-11-27（S7）**languages.toml の `[testlib]`**: 判定用プログラムのコンパイル（`source`、`compile`、`artifact`、`env`、`version`）。`version` の出力の1行目（`g++ (GCC) 15.3.0` など）を起動時に go-judge で取り、`checker_key` に混ぜる。worker のコードに `/opt/…` を書かないため。checker の実行は `./checker in.txt out.txt ans.txt`、制限は CPU 10 s、wall 20 s、メモリ 1 GiB、procLimit 1、stdout と stderr は 64 KB。
+- 2026-11-27（S7）**compile_error**: stdout と stderr をつなげ、65,535 バイト（TEXT の上限）以内に文字の境目で切る。submissions は utf8mb3 なので、BMP の外の文字（絵文字など）は U+FFFD に置き換える。
+- 2026-11-27（S7）**IE の提出の point**: IE と CE の最終結果は point 0（旧 scoring と同じ）。判定の途中で `Fatal`（言語が無い、checker の CE、GCS に無いなど）になったときは status だけ IE にし、point などは NULL のまま（S6 の IE と同じ）。

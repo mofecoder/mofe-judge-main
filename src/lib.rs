@@ -5,5 +5,6 @@ pub mod db;
 pub mod gojudge;
 pub mod judge;
 pub mod lang;
+pub mod slot;
 pub mod smoke;
 pub mod storage;

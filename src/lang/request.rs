@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::Language;
+use super::{Language, Testlib};
 use crate::gojudge::{Cmd, CmdFile, Request};
 
 const MS: u64 = 1_000_000;
@@ -27,8 +27,13 @@ const BASE_ENV: [&str; 2] = ["PATH=/usr/bin:/bin", "HOME=/w"];
 
 /// 既定の env に言語の env を重ねる（同じ KEY は言語側が勝つ）。
 pub fn env(lang: &Language) -> Vec<String> {
+    merge_env(&lang.env)
+}
+
+/// 既定の env に `extra` を重ねる（同じ KEY は `extra` が勝つ）。
+pub fn merge_env(extra: &[String]) -> Vec<String> {
     let mut out: Vec<String> = BASE_ENV.iter().map(|s| s.to_string()).collect();
-    for e in &lang.env {
+    for e in extra {
         let key = e.split('=').next().unwrap_or_default();
         match out.iter_mut().find(|o| o.split('=').next() == Some(key)) {
             Some(slot) => *slot = e.clone(),
@@ -137,4 +142,83 @@ pub fn run(
         }],
         ..Default::default()
     }
+}
+
+pub const PROGRAM_CPU_LIMIT: u64 = 10 * SEC;
+pub const PROGRAM_CLOCK_LIMIT: u64 = 20 * SEC;
+pub const PROGRAM_MEMORY_LIMIT: u64 = GIB;
+pub const PROGRAM_PROC_LIMIT: u64 = 1;
+/// checker の stdout（`MofeJudge::Score` を確実に読むため 64 KB）と stderr。
+pub const PROGRAM_OUTPUT_MAX: u64 = 64 * KIB;
+
+/// 判定用プログラム（checker）を `./<name> in.txt out.txt ans.txt` で動かすリクエスト。
+/// `copy_in` には判定用プログラム本体と in.txt、out.txt、ans.txt を入れる。
+pub fn program_run(
+    name: &str,
+    copy_in: BTreeMap<String, CmdFile>,
+    cpu_set: Option<&str>,
+) -> Request {
+    Request {
+        cmd: vec![Cmd {
+            args: vec![
+                format!("./{name}"),
+                "in.txt".into(),
+                "out.txt".into(),
+                "ans.txt".into(),
+            ],
+            env: merge_env(&[]),
+            files: vec![
+                Some(CmdFile::content("")),
+                Some(CmdFile::collector("stdout", PROGRAM_OUTPUT_MAX)),
+                Some(CmdFile::collector("stderr", PROGRAM_OUTPUT_MAX)),
+            ],
+            cpu_limit: PROGRAM_CPU_LIMIT,
+            clock_limit: PROGRAM_CLOCK_LIMIT,
+            memory_limit: PROGRAM_MEMORY_LIMIT,
+            stack_limit: PROGRAM_MEMORY_LIMIT,
+            proc_limit: PROGRAM_PROC_LIMIT,
+            cpu_set_limit: cpu_set.map(str::to_string),
+            copy_in,
+            copy_out: vec!["stdout".into(), "stderr".into()],
+            copy_out_cached: vec![],
+        }],
+        ..Default::default()
+    }
+}
+
+/// 判定用プログラムのコンパイル（languages.toml の `[testlib]`）。成果物は copyOutCached。
+pub fn program_compile(testlib: &Testlib, source: &str, cpu_set: Option<&str>) -> Request {
+    Request {
+        cmd: vec![Cmd {
+            args: testlib.compile.clone(),
+            env: merge_env(&testlib.env),
+            files: vec![
+                Some(CmdFile::content("")),
+                Some(CmdFile::collector("stdout", COMPILE_OUTPUT_MAX)),
+                Some(CmdFile::collector("stderr", COMPILE_OUTPUT_MAX)),
+            ],
+            cpu_limit: COMPILE_TIME_LIMIT,
+            clock_limit: COMPILE_TIME_LIMIT,
+            memory_limit: COMPILE_MEMORY_LIMIT,
+            stack_limit: COMPILE_MEMORY_LIMIT,
+            proc_limit: COMPILE_PROC_LIMIT,
+            cpu_set_limit: cpu_set.map(str::to_string),
+            copy_in: BTreeMap::from([(testlib.source.clone(), CmdFile::content(source))]),
+            copy_out: vec!["stdout".into(), "stderr".into()],
+            copy_out_cached: vec![testlib.artifact.clone()],
+        }],
+        ..Default::default()
+    }
+}
+
+/// コンパイラの版を出すリクエスト（`[testlib] version`）。
+pub fn program_version(testlib: &Testlib, cpu_set: Option<&str>) -> Request {
+    let mut req = program_compile(testlib, "", cpu_set);
+    let cmd = &mut req.cmd[0];
+    cmd.args = testlib.version.clone();
+    cmd.copy_in.clear();
+    cmd.copy_out_cached.clear();
+    cmd.cpu_limit = 10 * SEC;
+    cmd.clock_limit = 10 * SEC;
+    req
 }

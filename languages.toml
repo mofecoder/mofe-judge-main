@@ -2,6 +2,15 @@
 # 検証: cargo run -- languages check languages.toml
 # パス（/opt/...）はサンドボックスのイメージ（images/sandbox）に合わせる。
 
+# 判定用プログラム（checker、interactor）を testlib でコンパイルする方法（詳細設計 ②-8）。
+# version の出力（1行目）を checker のキャッシュのキーに混ぜる。
+[testlib]
+source = "checker.cpp"
+compile = ["/opt/gcc/bin/g++", "checker.cpp", "-O2", "-std=gnu++20", "-I/opt/testlib", "-o", "checker"]
+artifact = "checker"
+env = ["PATH=/opt/gcc/bin:/usr/bin:/bin"]
+version = ["/opt/gcc/bin/g++", "--version"]
+
 [[language]]
 key = "cpp23"
 name = "C++23 (g++ 15.3.0)"

@@ -34,7 +34,7 @@ async fn concurrent_workers_get_distinct_jobs() {
     let got: Vec<_> = outcomes
         .iter()
         .filter_map(|o| match o {
-            AcquireOutcome::Acquired(j) => Some(j.lease.submission_id),
+            AcquireOutcome::Acquired(j) => Some(j.lease.id),
             _ => None,
         })
         .collect();
@@ -56,7 +56,7 @@ async fn concurrent_workers_get_distinct_jobs() {
         .await
         .into_iter()
         .filter_map(|r| match r.unwrap() {
-            AcquireOutcome::Acquired(j) => Some(j.lease.submission_id),
+            AcquireOutcome::Acquired(j) => Some(j.lease.id),
             _ => None,
         })
         .collect();
@@ -71,7 +71,7 @@ async fn acquire_sets_lease_and_reads_columns() {
     let p = t.insert_problem("u", None).await;
     let s = t.insert_submission(p, "WJ", 1).await;
     let job = acquired(t.db("w1").acquire().await.unwrap());
-    assert_eq!(job.lease.submission_id, s);
+    assert_eq!(job.lease.id, s);
     assert_eq!(job.problem_id, p);
     assert_eq!(job.user_id, 1);
     assert_eq!(job.path, "src/x.cpp");
@@ -97,8 +97,8 @@ async fn wj_before_wr() {
     let db = t.db("w");
     let first = acquired(db.acquire().await.unwrap());
     let second = acquired(db.acquire().await.unwrap());
-    assert_eq!(first.lease.submission_id, wj);
-    assert_eq!(second.lease.submission_id, wr);
+    assert_eq!(first.lease.id, wj);
+    assert_eq!(second.lease.id, wr);
     assert_eq!(second.lease.requeue_status, "WR");
     t.drop_db().await;
 }
@@ -120,7 +120,7 @@ async fn reclaims_expired_lease() {
     t.exec("UPDATE submissions SET lease_until = NOW(6) - INTERVAL 1 SECOND")
         .await;
     let second = acquired(t.db("w2").acquire().await.unwrap());
-    assert_eq!(second.lease.submission_id, s);
+    assert_eq!(second.lease.id, s);
     assert_eq!(second.judge_attempts, 2);
     assert_ne!(second.lease.token, first.lease.token);
     assert_eq!(second.lease.requeue_status, "WJ");

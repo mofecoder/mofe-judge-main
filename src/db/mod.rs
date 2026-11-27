@@ -56,10 +56,18 @@ impl fmt::Display for JudgeToken {
     }
 }
 
-/// 確保した提出。以後の UPDATE はすべてこれを条件にする。
+/// lease を持つテーブル（詳細設計 ②-8 のジョブの種類）。S10 で `CodeTests` を足す。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LeaseTarget {
+    Submissions,
+}
+
+/// 確保したジョブ。以後の UPDATE はすべてこれを条件にする。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
-    pub submission_id: i64,
+    pub target: LeaseTarget,
+    /// target の行の id
+    pub id: i64,
     pub token: JudgeToken,
     /// [`Db::abandon`] で戻す status（`WJ` か `WR`）。
     pub requeue_status: String,

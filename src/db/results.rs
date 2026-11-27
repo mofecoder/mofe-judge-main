@@ -1,6 +1,6 @@
 //! testcase_results の書き込み。
 
-use super::{Db, DbError, Lease, Result};
+use super::{Db, DbError, Lease, LeaseTarget, Result};
 
 impl Db {
     /// 提出の行をロックしてトークンを確かめてから INSERT する。
@@ -14,11 +14,12 @@ impl Db {
         execution_time: i32,
         execution_memory: i32,
     ) -> Result<()> {
+        debug_assert_eq!(lease.target, LeaseTarget::Submissions);
         let mut tx = self.pool.begin().await?;
         let r = sqlx::query!(
             "UPDATE submissions SET updated_at = updated_at
              WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
-            lease.submission_id,
+            lease.id,
             lease.token.as_str(),
         )
         .execute(&mut *tx)
@@ -32,7 +33,7 @@ impl Db {
                (submission_id, testcase_id, status, score, execution_time, execution_memory,
                 created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, NOW(6), NOW(6))",
-            lease.submission_id,
+            lease.id,
             testcase_id,
             status,
             score,

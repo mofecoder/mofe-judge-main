@@ -1,6 +1,6 @@
 //! ①-3 ジョブの確保。
 
-use super::{Db, DbError, JudgeToken, Lease, MAX_ATTEMPTS, Result};
+use super::{Db, DbError, JudgeToken, Lease, LeaseTarget, MAX_ATTEMPTS, Result};
 
 /// 確保した提出と、判定に使う列。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +122,8 @@ impl Db {
         let requeue_status = if row.status == "WR" { "WR" } else { "WJ" }.to_string();
         Ok(AcquireOutcome::Acquired(Job {
             lease: Lease {
-                submission_id: row.id,
+                target: LeaseTarget::Submissions,
+                id: row.id,
                 token,
                 requeue_status,
             },

@@ -1,0 +1,241 @@
+//! ジョブの種類と結果の書き先（詳細設計 ②-8）。
+//!
+//! S7 は提出（submissions）だけ。S10 でコードテスト（code_tests）の `CodeTestReporter` を足す。
+
+use std::collections::HashMap;
+
+use super::method::{Case, CaseResult};
+use super::runner::JudgeError;
+use super::scoring::{CaseScore, TestcaseSet, total_score};
+use super::status::JudgeStatus;
+use crate::db::{Db, Lease, Verdict};
+
+/// compile_error の上限（MySQL の TEXT は 65,535 バイト）。
+pub const COMPILE_ERROR_MAX: usize = 65_535;
+
+/// 判定の途中の段階。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// 準備とコンパイル（CP）
+    Compiling,
+    /// テストケースを実行中（WIP）
+    Running,
+}
+
+/// 結果の書き先。どの書き込みも、lease を失っていれば [`JudgeError::LostLease`]。
+#[allow(async_fn_in_trait)]
+pub trait Reporter {
+    /// 判定の段階（CP、WIP）。
+    async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
+    /// ケース1件の結果。
+    async fn testcase(&mut self, case: &Case, result: &CaseResult) -> Result<(), JudgeError>;
+    /// 暫定結果（D1）。それまでで最も悪い結果が AC 以外になった・変わったときに呼ばれる。
+    async fn provisional(&mut self, worst: JudgeStatus) -> Result<(), JudgeError>;
+    /// コンパイルエラーで終わる（lease を手放す）。
+    async fn compile_error(&mut self, message: &str) -> Result<(), JudgeError>;
+    /// すべてのケースが終わった（採点して lease を手放す）。
+    async fn finish(&mut self, results: &[(Case, CaseResult)]) -> Result<(), JudgeError>;
+}
+
+/// submissions と testcase_results に書く。
+pub struct SubmissionReporter<'a> {
+    db: &'a Db,
+    lease: &'a Lease,
+    sets: Vec<TestcaseSet>,
+}
+
+impl<'a> SubmissionReporter<'a> {
+    pub fn new(db: &'a Db, lease: &'a Lease, sets: Vec<TestcaseSet>) -> Self {
+        Self { db, lease, sets }
+    }
+}
+
+/// 最終結果（提出の status、point、時間、メモリ）。
+pub fn summarize(sets: &[TestcaseSet], results: &[(Case, CaseResult)]) -> Verdict {
+    let worst = results
+        .iter()
+        .fold(JudgeStatus::AC, |w, (_, r)| w.worse(r.status));
+    let scores: HashMap<i64, CaseScore> = results
+        .iter()
+        .map(|(c, r)| {
+            (
+                c.testcase_id,
+                CaseScore {
+                    status: r.status,
+                    score: r.score,
+                },
+            )
+        })
+        .collect();
+    let point = if matches!(worst, JudgeStatus::IE | JudgeStatus::CE) {
+        0
+    } else {
+        total_score(sets, &scores)
+    };
+    Verdict {
+        status: worst.as_str().into(),
+        point: Some(i32::try_from(point.clamp(i32::MIN.into(), i32::MAX.into())).unwrap_or(0)),
+        execution_time: results.iter().map(|(_, r)| r.time_ms).max(),
+        execution_memory: results.iter().map(|(_, r)| r.memory_kb).max(),
+        compile_error: None,
+    }
+}
+
+impl Reporter for SubmissionReporter<'_> {
+    async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError> {
+        let s = match stage {
+            Stage::Compiling => "CP",
+            Stage::Running => "WIP",
+        };
+        Ok(self.db.set_status(self.lease, &Verdict::status(s)).await?)
+    }
+
+    async fn testcase(&mut self, case: &Case, r: &CaseResult) -> Result<(), JudgeError> {
+        Ok(self
+            .db
+            .insert_testcase_result(
+                self.lease,
+                case.testcase_id,
+                r.status.as_str(),
+                r.score,
+                r.time_ms,
+                r.memory_kb,
+            )
+            .await?)
+    }
+
+    async fn provisional(&mut self, worst: JudgeStatus) -> Result<(), JudgeError> {
+        Ok(self
+            .db
+            .set_status(self.lease, &Verdict::status(worst.as_str()))
+            .await?)
+    }
+
+    async fn compile_error(&mut self, message: &str) -> Result<(), JudgeError> {
+        let v = Verdict {
+            status: JudgeStatus::CE.as_str().into(),
+            point: Some(0),
+            execution_time: None,
+            execution_memory: None,
+            compile_error: Some(sanitize_text(message, COMPILE_ERROR_MAX)),
+        };
+        Ok(self.db.release(self.lease, &v).await?)
+    }
+
+    async fn finish(&mut self, results: &[(Case, CaseResult)]) -> Result<(), JudgeError> {
+        let v = summarize(&self.sets, results);
+        Ok(self.db.release(self.lease, &v).await?)
+    }
+}
+
+/// DB（utf8mb3 の列を含む）に書けるようにする: BMP の外の文字を U+FFFD にし、
+/// `max_bytes` バイト以内に文字の境目で切る。
+pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
+    let mut out = String::with_capacity(s.len().min(max_bytes));
+    for c in s.chars() {
+        let c = if (c as u32) > 0xFFFF { '\u{FFFD}' } else { c };
+        if out.len() + c.len_utf8() > max_bytes {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::judge::scoring::AggregateType;
+    use JudgeStatus::*;
+
+    fn case(id: i64) -> Case {
+        Case {
+            testcase_id: id,
+            name: format!("{id:02}"),
+            input: PathBuf::new(),
+            answer: PathBuf::new(),
+        }
+    }
+
+    fn res(status: JudgeStatus, score: Option<i64>, time_ms: i32, memory_kb: i32) -> CaseResult {
+        CaseResult {
+            status,
+            score,
+            time_ms,
+            memory_kb,
+        }
+    }
+
+    fn sets() -> Vec<TestcaseSet> {
+        vec![
+            TestcaseSet {
+                id: 1,
+                points: 0,
+                aggregate: AggregateType::None,
+                testcase_ids: vec![1],
+            },
+            TestcaseSet {
+                id: 2,
+                points: 100,
+                aggregate: AggregateType::None,
+                testcase_ids: vec![1, 2, 3],
+            },
+        ]
+    }
+
+    #[test]
+    fn summarize_all_ac() {
+        let r = vec![
+            (case(1), res(AC, None, 5, 300)),
+            (case(2), res(AC, None, 12, 900)),
+            (case(3), res(AC, None, 7, 400)),
+        ];
+        let v = summarize(&sets(), &r);
+        assert_eq!(v.status, "AC");
+        assert_eq!(v.point, Some(100));
+        assert_eq!(v.execution_time, Some(12));
+        assert_eq!(v.execution_memory, Some(900));
+        assert_eq!(v.compile_error, None);
+    }
+
+    #[test]
+    fn summarize_worst_and_time_includes_tle() {
+        let r = vec![
+            (case(1), res(AC, None, 5, 300)),
+            (case(2), res(TLE, Some(0), 1100, 200)),
+            (case(3), res(WA, None, 7, 400)),
+        ];
+        let v = summarize(&sets(), &r);
+        assert_eq!(v.status, "WA");
+        assert_eq!(v.point, Some(0));
+        assert_eq!(v.execution_time, Some(1100));
+    }
+
+    #[test]
+    fn summarize_ie_is_zero_points() {
+        let s = vec![TestcaseSet {
+            id: 1,
+            points: 0,
+            aggregate: AggregateType::Sum,
+            testcase_ids: vec![1, 2],
+        }];
+        let r = vec![
+            (case(1), res(AC, Some(50), 1, 1)),
+            (case(2), res(IE, None, 1, 1)),
+        ];
+        let v = summarize(&s, &r);
+        assert_eq!(v.status, "IE");
+        assert_eq!(v.point, Some(0));
+    }
+
+    #[test]
+    fn sanitize() {
+        assert_eq!(sanitize_text("abc", 10), "abc");
+        assert_eq!(sanitize_text("a😀b", 10), "a\u{FFFD}b");
+        // 文字の境目で切る（「あ」は 3 バイト）。
+        assert_eq!(sanitize_text("ああ", 5), "あ");
+        assert_eq!(sanitize_text("ああ", 6), "ああ");
+    }
+}

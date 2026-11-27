@@ -1,0 +1,287 @@
+//! 判定の共通の流れ（詳細設計 ②-1、②-8）。
+//!
+//! 準備 → コンパイル → 判定方式ごとの実行 → 書き先へ記録 → 後片付け。
+//! ジョブの種類ごとに違うのは「準備」（[`Plan`] と [`Reporter`] を作る）だけ。
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::watch;
+
+use super::job::{Reporter, Stage, SubmissionReporter};
+use super::method::{Batch, Case, CaseContext, CaseResult, JudgeMethod};
+use super::program;
+use super::runner::{Cancel, CancelReason, JudgeError, Runner};
+use super::status::{CompileOutcome, JudgeStatus, compile_outcome};
+use crate::db::{Db, DbError, Job, Lease, Problem, Verdict};
+use crate::gojudge::Client;
+use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
+use crate::lang::{Language, LanguagesFile, Testlib};
+use crate::slot::{CorePool, cpu_set};
+use crate::storage::{Cache, Gcs, sync_testcases};
+
+/// lease を延ばす間隔。
+pub const EXTEND_INTERVAL: Duration = Duration::from_secs(30);
+
+/// 判定に使うもの（worker 全体で共有する）。
+pub struct Judge {
+    pub client: Client,
+    pub db: Db,
+    pub gcs: Gcs,
+    pub cache: Cache,
+    pub languages: LanguagesFile,
+    pub testlib: Testlib,
+    /// 判定用プログラムのコンパイラの版（キャッシュのキーに混ぜる）
+    pub toolchain: String,
+    pub source_bucket: String,
+    pub testcase_bucket: String,
+}
+
+/// 判定する slot（自分のコアと、コンパイルのときに借りるコアのプール）。
+pub struct Slot<'a> {
+    pub core: u32,
+    pub pool: &'a Arc<CorePool>,
+}
+
+/// ジョブの種類が準備するもの。
+pub struct Plan<'a> {
+    pub lang: &'a Language,
+    pub source: String,
+    pub limits: RunLimits,
+    pub cases: Vec<Case>,
+    pub method: JudgeMethod,
+}
+
+/// 1件の判定がどう終わったか（ログとテスト用）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobOutcome {
+    /// 最終結果か CE を書いて解放した。
+    Released,
+    /// lease を失ったので何もしなかった。
+    LostLease,
+    /// やり直しに回した（abandon）。
+    Abandoned(String),
+    /// IE で解放した。
+    InternalError(String),
+}
+
+/// 提出1件を判定する。lease の延長、エラーの分類、後片付けまで行う。
+pub async fn judge_submission(
+    judge: &Judge,
+    slot: Slot<'_>,
+    job: Job,
+    shutdown: watch::Receiver<bool>,
+) -> JobOutcome {
+    let cancel = Cancel::default();
+    let extender = tokio::spawn(extend_lease(
+        judge.db.clone(),
+        job.lease.clone(),
+        cancel.clone(),
+        shutdown,
+    ));
+    let runner = Runner::new(judge.client.clone(), cancel.clone());
+    let result = run_submission(judge, &slot, &job, &runner).await;
+    extender.abort();
+    runner.cleanup().await;
+    finish(&judge.db, &job.lease, result).await
+}
+
+/// 判定の結果を lease に反映する（Retry は abandon、Fatal は IE で解放）。
+pub async fn finish(db: &Db, lease: &Lease, result: Result<(), JudgeError>) -> JobOutcome {
+    match result {
+        Ok(()) => JobOutcome::Released,
+        Err(JudgeError::LostLease) => {
+            tracing::info!(id = lease.id, "lease を失ったので判定をやめた");
+            JobOutcome::LostLease
+        }
+        Err(JudgeError::Retry(m)) => {
+            tracing::warn!(id = lease.id, "やり直しに回す: {m}");
+            match db.abandon(lease).await {
+                Ok(()) | Err(DbError::LostLease) => {}
+                Err(e) => tracing::error!(
+                    id = lease.id,
+                    "abandon できない（lease 切れで回収される）: {e}"
+                ),
+            }
+            JobOutcome::Abandoned(m)
+        }
+        Err(JudgeError::Fatal(m)) => {
+            tracing::error!(id = lease.id, "IE にする: {m}");
+            match db
+                .release(lease, &Verdict::status(JudgeStatus::IE.as_str()))
+                .await
+            {
+                Ok(()) | Err(DbError::LostLease) => {}
+                Err(e) => tracing::error!(id = lease.id, "IE を書けない: {e}"),
+            }
+            JobOutcome::InternalError(m)
+        }
+    }
+}
+
+/// 30 秒ごとに lease を延ばす。0行なら判定を中断させる。worker を止めるときも中断させる。
+async fn extend_lease(db: Db, lease: Lease, cancel: Cancel, mut shutdown: watch::Receiver<bool>) {
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(EXTEND_INTERVAL) => {}
+            r = shutdown.changed() => {
+                if r.is_err() || *shutdown.borrow() {
+                    cancel.cancel(CancelReason::Shutdown);
+                    return;
+                }
+                continue;
+            }
+        }
+        match db.extend(&lease).await {
+            Ok(()) => {}
+            Err(DbError::LostLease) => {
+                cancel.cancel(CancelReason::LostLease);
+                return;
+            }
+            Err(e) => tracing::warn!(id = lease.id, "lease を延ばせない（次で試す）: {e}"),
+        }
+    }
+}
+
+async fn run_submission(
+    judge: &Judge,
+    slot: &Slot<'_>,
+    job: &Job,
+    runner: &Runner,
+) -> Result<(), JudgeError> {
+    let db = &judge.db;
+    let lease = &job.lease;
+    let sets = db.testcase_sets(job.problem_id).await?;
+    let mut reporter = SubmissionReporter::new(db, lease, sets);
+    reporter.stage(Stage::Compiling).await?;
+
+    let lang = judge
+        .languages
+        .find(&job.lang)
+        .filter(|l| l.active)
+        .ok_or_else(|| JudgeError::Fatal(format!("言語 `{}` が無いか、使えない", job.lang)))?;
+    let problem = db.problem(job.problem_id).await?;
+    let testcases = db.testcases(job.problem_id).await?;
+    if testcases.is_empty() {
+        return Err(JudgeError::Fatal(format!(
+            "問題 {} にテストケースが無い",
+            job.problem_id
+        )));
+    }
+
+    let source = judge.gcs.get(&judge.source_bucket, &job.path, None).await?;
+    let source = String::from_utf8_lossy(&source).into_owned();
+    let names: Vec<String> = testcases.iter().map(|t| t.name.clone()).collect();
+    let files = sync_testcases(
+        &judge.gcs,
+        &judge.cache,
+        &judge.testcase_bucket,
+        &problem.uuid,
+        &names,
+    )
+    .await?;
+    let cases = testcases
+        .iter()
+        .zip(files)
+        .map(|(t, f)| Case {
+            testcase_id: t.id,
+            name: t.name.clone(),
+            input: f.input,
+            answer: f.output,
+        })
+        .collect();
+    let method = method_for(judge, runner, &problem, &cpu_set(&[slot.core])).await?;
+
+    let plan = Plan {
+        lang,
+        source,
+        limits: RunLimits {
+            time_limit_ms: u64::try_from(problem.execution_time_limit).unwrap_or(0),
+            memory_limit: DEFAULT_MEMORY_LIMIT,
+        },
+        cases,
+        method,
+    };
+    execute(runner, slot, &plan, &mut reporter).await
+}
+
+/// 問題から判定方式を作る。S7 ではすべて Batch（S12 で judge_type を見る）。
+async fn method_for(
+    judge: &Judge,
+    runner: &Runner,
+    problem: &Problem,
+    cpu: &str,
+) -> Result<JudgeMethod, JudgeError> {
+    let source = judge
+        .gcs
+        .get(&judge.source_bucket, &problem.checker_path, None)
+        .await?;
+    let checker = program::ensure_program(
+        runner,
+        &judge.cache,
+        &judge.testlib,
+        &judge.toolchain,
+        &source,
+        Some(cpu),
+    )
+    .await?;
+    Ok(JudgeMethod::Batch(Batch { checker }))
+}
+
+/// コンパイル → ケースごとの実行と記録 → finish。ジョブの種類によらない。
+pub async fn execute<R: Reporter>(
+    runner: &Runner,
+    slot: &Slot<'_>,
+    plan: &Plan<'_>,
+    reporter: &mut R,
+) -> Result<(), JudgeError> {
+    let lang = plan.lang;
+    let core_set = cpu_set(&[slot.core]);
+
+    let copy_in = if lang.compile.is_some() {
+        // compile_cores が 2 以上なら、空いているコアを待たずに借りる。
+        let extra: Vec<_> = (1..lang.compile_cores())
+            .map_while(|_| slot.pool.try_acquire())
+            .collect();
+        let mut cores = vec![slot.core];
+        cores.extend(extra.iter().map(|c| c.core()));
+        let req = request::compile(lang, &plan.source, Some(&cpu_set(&cores)))
+            .expect("compile があるのでリクエストがある");
+        let results = runner.run(&req).await;
+        drop(extra);
+        let r = results?
+            .into_iter()
+            .next()
+            .ok_or_else(|| JudgeError::Retry("go-judge の結果が空".into()))?;
+        match compile_outcome(&r, &lang.artifacts) {
+            CompileOutcome::Ok(ids) => request::run_copy_in(lang, &plan.source, &ids),
+            CompileOutcome::CE(m) => return reporter.compile_error(&m).await,
+            CompileOutcome::Retry(m) => return Err(JudgeError::Retry(m)),
+        }
+    } else {
+        request::run_copy_in(lang, &plan.source, &BTreeMap::new())
+    };
+
+    reporter.stage(Stage::Running).await?;
+    let cx = CaseContext {
+        runner,
+        lang,
+        copy_in: &copy_in,
+        limits: plan.limits,
+        cpu_set: &core_set,
+    };
+    let mut results: Vec<(Case, CaseResult)> = Vec::with_capacity(plan.cases.len());
+    let mut worst = JudgeStatus::AC;
+    for case in &plan.cases {
+        let r = plan.method.execute(&cx, case).await?;
+        reporter.testcase(case, &r).await?;
+        let next = worst.worse(r.status);
+        if next != worst {
+            worst = next;
+            reporter.provisional(worst).await?;
+        }
+        results.push((case.clone(), r));
+    }
+    reporter.finish(&results).await
+}
