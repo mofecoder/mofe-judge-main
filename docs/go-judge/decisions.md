@@ -133,6 +133,12 @@
   - copyOut（JSON の文字列）で受け取る `user_stderr`、`checker_stdout`、`checker_stderr` は、UTF-8 でないバイトが U+FFFD に置き換わったもの。`user_stdout` だけは `GET /file` でバイトのまま。画面で見る用途なので、このまま受け入れる（バイトのまま要るようになったら、stderr も copyOutCached にして `GET /file` で読む）。
 - 2026-11-28（S7b）**変更: testcase_results.outputs は text**: 設計では json 型としていたが、本番の DB（MariaDB 10.0.19）には json 型が無い（MariaDB 10.2.7 から。それより前の版では migration が失敗する）。`text`（NULL 可）に JSON の文字列を入れる。Rails は読むときに `JSON.parse` する。backend の migration は `db/migrate/20261128120000_add_output_capture.rb`。
 - 2026-11-28（S7b）**outputs の error の値**: 設計の `"upload"`（保存できなかった）に加えて、`"capture"`（go-judge から取り出せなかった。`GET /file` の失敗など）を足した。どちらも `saved` は null で、画面では「保存できなかった」と出す。
+- 2026-11-28（S7b）**backend と frontend で計画から変えたこと・補ったこと**:
+  - GCS のクライアントの関数名は `get_judge_output(name)`（計画では `get_output`。テストケースの出力を読む `get_output(uuid, name)` が既にあるため）。出力のバケットは `skip_lookup: true` で開き、起動時に GCS を見ない。
+  - API の `outputs` は `{ expired, streams: [{ stream, size, saved, truncated, error }] }` で、ストリームは配列にした（frontend がレスポンスのキーを camelCase に変えるので、`user_stdout` をキーにすると `userStdout` になる）。`prefix` は返さない。
+  - デバッグ提出のチェックボックスは、frontend の runtimeConfig `debugSubmission`（`NUXT_PUBLIC_DEBUG_SUBMISSION`、既定 false）が true のときだけ出す。S9 で新しい worker に切り替えるときに true にする（旧ジャッジは出力を保存しないため。S5 の先行デプロイの注記のとおり）。
+  - チェックボックスを出す条件（frontend）は「その課題が writtenTasks にある（role を問わない）か contest.isAdmin」。writtenTasks には未承認の tester も入るが、その人の提出は backend が 403 にして、フォームにメッセージを出す。
+  - backend に開発用の `MOFE_GCS_ENDPOINT` を足した（あれば認証なしでそこにつなぐ。fake-gcs-server で手元の提出から表示まで確かめるため）。開発環境の backend は本番と同じ credentials で本番のバケットにつながるので、手元で提出を試すときは必ず使う。
 - 2026-11-28（S7c）**通知**（ユーザーの要望）: 新しい段階 **S7c**（S7b の後、S8 の前。judge だけ）。提出が IE になったとき、判定待ちが詰まったとき、judge が落ちた・固まったときに Discord で知らせる。詳細設計 ②-9（第4版）。
   - **検討した方式と結論**:
 

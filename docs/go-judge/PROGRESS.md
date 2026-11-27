@@ -11,7 +11,7 @@
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 完了     | 2026-11-27 | judge 20f662f..284bd45（e2e.yml run 45963364584） |
-| S7b  | 未着手   |            |                                   |
+| S7b  | 完了（Actions 未確認） | 2026-11-28 | judge 22369ba..a0ef768 / backend eb4252b..cfdee44 / frontend 7c53f4a..3355c82 |
 | S7c  | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
@@ -143,9 +143,21 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
   - ユーザーの回答: 通知先は Discord（webhook に直接。外部のライブラリやサービスは使わない）、停止の検知は Healthchecks.io、通知する出来事は IE と判定待ちの詰まりだけ（起動・停止とやり直しは通知しない）。Sentry、backend の定期処理、Uptime Kuma などと比べた表は decisions.md。
   - S7c の手元の確認には、テスト用の Discord のチャンネルと webhook（ユーザーが用意）を使う。本番用は S9 で用意する。
 
+## S7b のメモ
+- go-judge の実機確認（Mac、`experiments/gojudge/run.sh` の 2c）: stderr の collector（`pipe: true`）の max を 1 MiB にして 2 MiB 書くと、受け取るのは max + 1 バイトで `CollectSizeExceeded`。TLE、RE（終了コードとシグナル）、MLE、OLE のどれでも stdout の fileId と stderr が返る。`GET /file` には Content-Length が付く（OLE のときは max + 1 なので `size` は null にする）。UTF-8 でないバイトは copyOut（JSON）では U+FFFD、`GET /file` ではバイトのまま。fixture を 6 件足した（計 26 件）。
+- backend の migration: `db/migrate/20261128120000_add_output_capture.rb`（eb4252b）。**`testcase_results.outputs` は json ではなく text**（本番の MariaDB 10.0 に json 型が無い。decisions.md）。`tests/schema/schema.sql` は eb4252b の開発 DB から作り直した。
+- worker: `src/judge/capture.rs`（Capture、Captured、outputs の JSON）、`Client::get_file_head`、`Gcs::upload`（scope は read_write）、`src/storage/outputs.rs`（OutputStore）、`[gcs] output_bucket`、`[output] max_bytes`。Reporter の `testcase` に出力を渡し、保存してから同じトランザクションで INSERT。`insert_testcase_result` の引数は `NewTestcaseResult` にまとめた。outputs の error に `capture`（取り出せなかった）を足した。
+- テスト（Mac、MariaDB 10.0.38 と fake-gcs あり）: 147 件すべて成功（追加は capture の単体 6 件、get_file_head、upload の再試行、fake-gcs の upload、db_judge の output_capture と outputs の保存・ロールバック、judge_pipeline の all と NULL）。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`SQLX_OFFLINE=true cargo build`、`cargo sqlx prepare --check -- --all-targets` も通る。
+- e2e（Mac、`SANDBOX=dev tools/e2e.sh`）: 17 件すべて期待どおり（既存 14 件＋debug_wa、debug_tle、debug_stderr_big）。go-judge に残った fileId 0 件、bench_ms 253。既存 14 件は outputs が NULL であることも確かめた。debug_wa は 4 ストリーム、debug_tle は user の 2 ストリーム、debug_stderr_big は user_stderr が 1,048,576 バイトで truncated。GCS の中身の長さが saved と一致。
+- backend: 提出の `?debug=1`（admin_or_writer? でなければ 403）、`Api::SubmissionPolicy#output_streams`、出力の API `GET /api/contests/:slug/submissions/:id/testcase_results/:testcase_result_id/outputs/:stream`（403 / 404 / 410 / 200）、シリアライザの `debug` と `outputs`、順位表からデバッグ提出を除く、`docs/api-docs.yaml`。`bin/rails test` 514 件成功、migrate → rollback → migrate で schema.rb が戻る。
+- frontend（`feature/go-judge` を master から作った）: 提出フォームのチェックボックス（`NUXT_PUBLIC_DEBUG_SUBMISSION` が true のときだけ）、一覧と詳細の「デバッグ」の印、ジャッジ結果の表で出力を開閉（開いたときだけ取得、途中まで・期限切れ・保存失敗の表示、ダウンロード）。`pnpm lint`（警告は既存の 10 件だけ）と `pnpm build` が通る。`.vue` の型チェック（vue-tsc）は入っていないのでしていない。
+- 手元の画面（2026-11-28）: 開発 DB の写し（mofe_s7b）、確認専用の fake-gcs、`MOFE_GCS_ENDPOINT` を付けた backend（3001 番）、手元の worker（dev-sandbox）、frontend のビルドと同一オリジンのプロキシで確かめた。writer で練習コンテストの課題にデバッグ提出 → 一覧と詳細に「デバッグ」の印 → 詳細でケースを開くと 4 ストリーム（提出の stdout「Hello Wrold」、stderr、checker の stdout（空）、checker の stderr「wrong answer word 2 differs …」）が見える。stderr に 2 MiB 書いた提出は「先頭 1.0 MiB まで」「途中まで」と出る。member は API で確かめた（デバッグ提出は 403、出力の API は 403、詳細に outputs のキーが無い。member のブラウザでのログインは、手元の 8000 番の開発サーバと cookie を共有してしまうのでしていない）。1回目の画面で、出力を開くとジャッジ結果の表が横にはみ出したので直した（3355c82）。確認に使った DB の写しとコンテナは消した。
+- 未確認: e2e.yml（`SANDBOX=prod`）と worker.yml を Actions で動かすこと（push の許可を取ってから）。
+
 ## 次にやること
-- S7b: デバッグ提出と出力の保存（judge、backend、frontend）。最初に experiments/gojudge で、stderr の collector の max を 1 MiB にしたときと、TLE / RE / MLE / OLE のときに stdout の fileId と stderr が返るかを確かめる。
+- S7b の残り: push して e2e.yml（`SANDBOX=prod`、17 件）と worker.yml（integration に db_judge の outputs のテスト）が通ることを確かめる（push はユーザーの許可を取ってから）。
 - S7c: IE と判定待ちの詰まりの通知（Discord）、停止の検知（Healthchecks.io）。
-- S8: 言語一覧の移管（judge、backend、frontend。frontend のブランチは S7b で作る）。
+- S8: 言語一覧の移管（judge、backend、frontend。frontend の `feature/go-judge` は S7b で作った）。
+- S9: 出力のバケット（`mofe-judge-output`、lifecycle 3日、IAM）の作成コマンドを deploy.md に書く。frontend の `NUXT_PUBLIC_DEBUG_SUBMISSION=true` と backend / worker の `MOFE_GCS_OUTPUT_BUCKET` を本番に設定する。
 - S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
 - S9: 本番の MariaDB 10.0.19 で、S5 の migration（`judge_workers` など）が通るかと、TLS（sqlx は PREFERRED で TLS 1.2 以上が必要。だめなら `ssl-mode=disabled`）を確かめる（decisions.md）。
