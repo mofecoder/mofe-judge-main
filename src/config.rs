@@ -1,6 +1,7 @@
 //! worker の設定。`/etc/mofe-judge/worker.toml`（`--config` で変更可）を読み、
 //! 環境変数 `MOFE_*` で上書きする。ファイルが無ければ既定値を使う。
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -42,20 +43,61 @@ impl Default for WorkerConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GoJudgeConfig {
     pub url: String,
     pub auth_token: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+/// auth_token は `***` に伏せる。
+impl fmt::Debug for GoJudgeConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GoJudgeConfig")
+            .field("url", &self.url)
+            .field("auth_token", &self.auth_token.as_ref().map(|_| "***"))
+            .finish()
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DbConfig {
     pub url: Option<String>,
     /// `submissions.judge_worker` と `judge_workers.id` に書く値（64文字まで）。
     /// 無ければ [`DbConfig::resolve_worker_id`] が `<hostname>-<ULID>` を作る。
     pub worker_id: Option<String>,
+}
+
+/// url のパスワードは `***` に伏せる。
+impl fmt::Debug for DbConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DbConfig")
+            .field("url", &self.url.as_deref().map(mask_password))
+            .field("worker_id", &self.worker_id)
+            .finish()
+    }
+}
+
+/// `scheme://user:password@host/…` のパスワードを `***` にする。
+fn mask_password(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(authority_end);
+    match authority.rsplit_once('@') {
+        Some((userinfo, host)) => {
+            let user = userinfo.split_once(':').map_or(userinfo, |(u, _)| u);
+            let masked = if userinfo.contains(':') {
+                format!("{user}:***")
+            } else {
+                user.to_string()
+            };
+            format!("{scheme}://{masked}@{host}{tail}")
+        }
+        None => url.to_string(),
+    }
 }
 
 impl DbConfig {
@@ -199,6 +241,23 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn debug_hides_secrets() {
+        let mut c = Config::default();
+        c.gojudge.auth_token = Some("tok-secret".into());
+        c.db.url = Some("mysql://judge:p@ss:w0rd@db.example:3306/mofe?ssl-mode=required".into());
+        let s = format!("{c:?}");
+        assert!(!s.contains("tok-secret"), "{s}");
+        assert!(!s.contains("w0rd"), "{s}");
+        assert!(
+            s.contains("mysql://judge:***@db.example:3306/mofe?ssl-mode=required"),
+            "{s}"
+        );
+        assert!(s.contains(r#"auth_token: Some("***")"#), "{s}");
+        assert_eq!(mask_password("mysql://root@h/db"), "mysql://root@h/db");
+        assert_eq!(mask_password("not a url"), "not a url");
     }
 
     #[test]
