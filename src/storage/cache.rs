@@ -4,7 +4,8 @@
 //! - `checker/<sha256>`（checker の実行ファイル。S7 で使う）
 //!
 //! 書き込みは同じディレクトリの一時ファイルに書いてから rename する。使ったら mtime を
-//! 更新し、[`Cache::evict`] で mtime の古い順に消す（LRU）。
+//! 更新し、[`Cache::evict`] で mtime の古い順に消す（LRU）。テストケースの古い generation も
+//! [`Cache::evict`] で消す（判定が無いときに呼ぶ）。
 
 use std::collections::HashMap;
 use std::fs::{self, File, FileTimes};
@@ -129,16 +130,17 @@ impl Cache {
         }
     }
 
-    /// 合計が `max_bytes` を超えていれば、mtime の古い順に消す。消したバイト数を返す。
+    /// テストケースの古い generation を消し、合計が `max_bytes` を超えていれば mtime の古い順に
+    /// 消す。消したバイト数を返す。判定中のファイルを消さないよう、判定が無いときに呼ぶ。
     pub fn evict(&self, max_bytes: u64) -> io::Result<u64> {
+        let mut removed = self.remove_stale_generations()?;
         let mut files = Vec::new();
         collect_files(&self.dir, &mut files)?;
         let mut total: u64 = files.iter().map(|(_, _, len)| len).sum();
         if total <= max_bytes {
-            return Ok(0);
+            return Ok(removed);
         }
         files.sort_by_key(|(_, mtime, _)| *mtime);
-        let mut removed = 0;
         for (path, _, len) in files {
             if total <= max_bytes {
                 break;
@@ -150,6 +152,62 @@ impl Cache {
             }
             total -= len;
             removed += len;
+        }
+        Ok(removed)
+    }
+}
+
+/// テストケースのファイルの1つの版: (generation, パス, バイト数)。`(name, ext)` ごとに集める。
+type Version = (i64, PathBuf, u64);
+
+impl Cache {
+    /// `tc/<uuid>/<name>.<generation>.<ext>` のうち、同じ `<name>.<ext>` でいちばん大きい
+    /// generation 以外を消す（GCS の generation は上書きのたびに大きくなる）。
+    fn remove_stale_generations(&self) -> io::Result<u64> {
+        let root = self.dir.join("tc");
+        let dirs = match fs::read_dir(&root) {
+            Ok(d) => d,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        let mut removed = 0;
+        for dir in dirs {
+            let dir = dir?;
+            if !dir.file_type()?.is_dir() {
+                continue;
+            }
+            let mut files: HashMap<(String, String), Vec<Version>> = HashMap::new();
+            for entry in fs::read_dir(dir.path())? {
+                let entry = entry?;
+                let file = entry.file_name();
+                let Some(file) = file.to_str() else { continue };
+                if file.starts_with(TMP_PREFIX) {
+                    continue;
+                }
+                let Some((stem, ext)) = file.rsplit_once('.') else {
+                    continue;
+                };
+                let Some((name, g)) = stem.rsplit_once('.') else {
+                    continue;
+                };
+                let Ok(g) = g.parse::<i64>() else { continue };
+                let len = entry.metadata()?.len();
+                files
+                    .entry((name.to_string(), ext.to_string()))
+                    .or_default()
+                    .push((g, entry.path(), len));
+            }
+            for (_, mut versions) in files {
+                versions.sort_by_key(|(g, _, _)| *g);
+                versions.pop(); // いちばん新しいものは残す
+                for (_, path, len) in versions {
+                    match fs::remove_file(&path) {
+                        Ok(()) => removed += len,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
         }
         Ok(removed)
     }
@@ -212,6 +270,23 @@ mod tests {
         assert_eq!(cache.evict(100).unwrap(), 100);
         assert!(!b.exists() && c.exists());
         assert!(!Cache::touch(&b).unwrap());
+    }
+
+    #[test]
+    fn evict_removes_stale_generations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = Cache::new(tmp.path(), "/cache");
+        let old_in = cache.testcase_path("u1", "01.txt", 5, Kind::Input);
+        let new_in = cache.testcase_path("u1", "01.txt", 12, Kind::Input);
+        let out = cache.testcase_path("u1", "01.txt", 5, Kind::Output);
+        let other = cache.testcase_path("u2", "01.txt", 3, Kind::Input);
+        for p in [&old_in, &new_in, &out, &other] {
+            Cache::write_atomic(p, &[0u8; 10]).unwrap();
+        }
+        // 上限に余裕があっても、古い generation だけは消す。
+        assert_eq!(cache.evict(u64::MAX).unwrap(), 10);
+        assert!(!old_in.exists());
+        assert!(new_in.exists() && out.exists() && other.exists());
     }
 
     #[test]

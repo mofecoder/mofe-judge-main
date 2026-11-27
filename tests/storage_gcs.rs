@@ -122,7 +122,8 @@ async fn sync_fetches_only_changed_generations() {
     assert_eq!(again, files);
     assert_eq!(gcs.download_count(), 4);
 
-    // 上書き（generation が変わる）したものだけ取り直し、古い版は消す。
+    // 上書き（generation が変わる）したものだけ取り直す。古い版は判定中の別の slot が
+    // 使っているかもしれないので残し、evict（判定が無いとき）で消す。
     f.put("u1/input/01.txt", b"new").await;
     let updated = sync_testcases(&gcs, &cache, &f.bucket, "u1", &names)
         .await
@@ -131,6 +132,12 @@ async fn sync_fetches_only_changed_generations() {
     assert_ne!(updated[0].input, files[0].input);
     assert_eq!(updated[0].output, files[0].output);
     assert_eq!(std::fs::read(local(&updated[0].input)).unwrap(), b"new");
+    assert!(local(&files[0].input).exists());
+    assert_eq!(
+        std::fs::read_dir(tmp.path().join("tc/u1")).unwrap().count(),
+        5
+    );
+    cache.evict(u64::MAX).unwrap();
     assert!(!local(&files[0].input).exists());
     assert_eq!(
         std::fs::read_dir(tmp.path().join("tc/u1")).unwrap().count(),

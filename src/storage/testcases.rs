@@ -1,7 +1,6 @@
 //! テストケースをキャッシュにそろえる。
 
 use std::collections::HashMap;
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -31,7 +30,11 @@ pub struct TestcaseFiles {
 /// `names` の入力と出力をキャッシュにそろえる。
 ///
 /// `input/` と `output/` を1回ずつ一覧し、generation が手元と違うものだけ取得する。
-/// 古い generation のファイルは消す。同じ uuid は同時に1つしか動かない。
+/// 同じ uuid は同時に1つしか動かない。
+///
+/// 古い generation のファイルはここでは消さない。同じ問題を判定中の別の slot が使っている
+/// ことがあるため（判定中にテストケースを差し替えたとき）。判定が無いときに [`Cache::evict`]
+/// が消す。
 pub async fn sync_testcases(
     gcs: &Gcs,
     cache: &Cache,
@@ -76,7 +79,6 @@ pub async fn sync_testcases(
                     .await?;
                 Cache::write_atomic(&path, &data)?;
             }
-            remove_other_generations(cache, uuid, &tc.name, generation, kind)?;
             let sandbox = cache.to_sandbox(&path);
             match kind {
                 Kind::Input => tc.input = sandbox,
@@ -85,32 +87,4 @@ pub async fn sync_testcases(
         }
     }
     Ok(out)
-}
-
-fn remove_other_generations(
-    cache: &Cache,
-    uuid: &str,
-    name: &str,
-    keep: i64,
-    kind: Kind,
-) -> io::Result<()> {
-    let suffix = format!(".{}", kind.ext());
-    for entry in fs::read_dir(cache.testcase_dir(uuid))? {
-        let entry = entry?;
-        let file = entry.file_name();
-        let Some(stem) = file.to_str().and_then(|f| f.strip_suffix(&suffix)) else {
-            continue;
-        };
-        let Some((n, g)) = stem.rsplit_once('.') else {
-            continue;
-        };
-        if n == name && g.parse::<i64>().is_ok_and(|g| g != keep) {
-            match fs::remove_file(entry.path()) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    Ok(())
 }
