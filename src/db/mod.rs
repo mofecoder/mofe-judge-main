@@ -8,6 +8,7 @@ mod acquire;
 mod lease;
 mod problem;
 mod results;
+mod worker;
 
 use std::fmt;
 use std::str::FromStr;
@@ -18,6 +19,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 pub use acquire::{AcquireOutcome, Job};
 pub use lease::Verdict;
 pub use problem::{DEFAULT_CHECKER_PATH, Problem, Testcase};
+pub use worker::WorkerInfo;
 
 /// lease の長さ（秒）。SQL の `INTERVAL 90 SECOND` と同じ値。
 pub const LEASE_SECONDS: u64 = 90;

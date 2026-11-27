@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE judge_workers SET heartbeat_at = NOW(6) WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7fcab107beecdf857f09cd459180cf07f9432c97e4977baa8688c97bdd52041c"
+}

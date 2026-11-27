@@ -8,15 +8,38 @@ use serde::Deserialize;
 
 pub const DEFAULT_PATH: &str = "/etc/mofe-judge/worker.toml";
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub gojudge: GoJudgeConfig,
     pub db: DbConfig,
     pub gcs: GcsConfig,
     pub cache: CacheConfig,
+    pub worker: WorkerConfig,
     /// 判定に使う CPU コア（cpuSetLimit に渡す番号）。slot 1 つにつき 1 コア。
+    /// 空なら thread_siblings_list から物理コアごとに1つ選ぶ（コア 0 の物理コアは除く）。
     pub slots: Vec<u32>,
+}
+
+/// worker のイメージに同梱する languages.toml の場所。
+pub const DEFAULT_LANGUAGES: &str = "/usr/local/share/mofe-judge/languages.toml";
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkerConfig {
+    /// judge_workers.image_tag に書く値（worker と sandbox のイメージのタグ）。
+    pub image_tag: String,
+    /// languages.toml
+    pub languages: PathBuf,
+}
+
+impl Default for WorkerConfig {
+    fn default() -> Self {
+        Self {
+            image_tag: "dev".into(),
+            languages: DEFAULT_LANGUAGES.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,18 +112,6 @@ pub struct CacheConfig {
     pub max_bytes: u64,
 }
 
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            gojudge: GoJudgeConfig::default(),
-            db: DbConfig::default(),
-            gcs: GcsConfig::default(),
-            cache: CacheConfig::default(),
-            slots: vec![1],
-        }
-    }
-}
-
 impl Default for GoJudgeConfig {
     fn default() -> Self {
         Self {
@@ -162,6 +173,9 @@ impl Config {
                 "MOFE_CACHE_MAX_BYTES" => {
                     self.cache.max_bytes = value.parse().context("MOFE_CACHE_MAX_BYTES は整数")?
                 }
+                "MOFE_WORKER_IMAGE_TAG" => self.worker.image_tag = value,
+                "MOFE_WORKER_LANGUAGES" => self.worker.languages = value.into(),
+                "MOFE_SLOTS" if value.trim().is_empty() => self.slots = vec![],
                 "MOFE_SLOTS" => {
                     self.slots = value
                         .split(',')
@@ -214,6 +228,9 @@ credentials = "/etc/mofe-judge/gcs.json"
 dir = "/c"
 sandbox_dir = "/sc"
 max_bytes = 100
+[worker]
+image_tag = "2611"
+languages = "/l.toml"
 "#,
         )
         .unwrap();
@@ -227,6 +244,8 @@ max_bytes = 100
         assert_eq!(c.gcs.credentials, Some("/etc/mofe-judge/gcs.json".into()));
         assert_eq!(c.cache.sandbox_dir, PathBuf::from("/sc"));
         assert_eq!(c.cache.max_bytes, 100);
+        assert_eq!(c.worker.image_tag, "2611");
+        assert_eq!(c.worker.languages, PathBuf::from("/l.toml"));
     }
 
     #[test]
@@ -252,6 +271,8 @@ max_bytes = 100
             ("MOFE_SLOTS", "1, 2,3"),
             ("MOFE_GCS_SOURCE_BUCKET", "src"),
             ("MOFE_GCS_TESTCASE_BUCKET", "tc"),
+            ("MOFE_WORKER_IMAGE_TAG", "sha-1"),
+            ("MOFE_WORKER_LANGUAGES", "/x.toml"),
             ("MOFE_UNKNOWN", "ignored"),
             ("PATH", "/bin"),
         ]))
@@ -263,6 +284,10 @@ max_bytes = 100
         assert_eq!(c.slots, vec![1, 2, 3]);
         assert_eq!(c.gcs.source_bucket, "src");
         assert_eq!(c.gcs.testcase_bucket, "tc");
+        assert_eq!(c.worker.image_tag, "sha-1");
+        assert_eq!(c.worker.languages, PathBuf::from("/x.toml"));
+        c.apply_env(env(&[("MOFE_SLOTS", "")])).unwrap();
+        assert!(c.slots.is_empty());
     }
 
     #[test]

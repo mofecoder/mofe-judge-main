@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT accepting FROM judge_workers WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "accepting",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.judge_workers",
+            "name": "accepting"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f9f89dcb263572687af00988c02826a216f6d025b75eeb4a9add80c2b591cded"
+}

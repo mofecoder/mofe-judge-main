@@ -18,6 +18,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// worker を常駐させる（DB からジョブを取って判定する）
+    Run,
     /// languages.toml の検証と languages.json の出力
     Languages {
         #[command(subcommand)]
@@ -78,6 +80,10 @@ fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     match cli.command {
+        Some(Command::Run) => {
+            let config = Config::load(&cli.config)?;
+            tokio::runtime::Runtime::new()?.block_on(mofe_judge_worker::worker::run(config))
+        }
         Some(Command::Languages { command }) => languages(command),
         Some(Command::Smoke(a)) => {
             let opts = smoke::Options {
@@ -96,7 +102,6 @@ fn main() -> Result<()> {
             Ok(())
         }
         None => {
-            // ワーカー本体のループは S7。今はヘルプを出す。
             let _ = Config::load(&cli.config)?;
             use clap::CommandFactory;
             Cli::command().print_help()?;

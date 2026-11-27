@@ -18,7 +18,7 @@ pub struct LanguagesFile {
 }
 
 /// `[testlib]`: 判定用プログラムを testlib でコンパイルする方法（詳細設計 ②-8）。
-/// パスはサンドボックスのイメージに合わせる（worker のコードに `/opt/…` を書かないため）。
+/// パスはサンドボックスのイメージに合わせる（worker のコードにツールチェーンのパスを書かないため）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Testlib {

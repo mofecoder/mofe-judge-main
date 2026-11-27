@@ -93,3 +93,8 @@
 - 2026-11-27（S7）**languages.toml の `[testlib]`**: 判定用プログラムのコンパイル（`source`、`compile`、`artifact`、`env`、`version`）。`version` の出力の1行目（`g++ (GCC) 15.3.0` など）を起動時に go-judge で取り、`checker_key` に混ぜる。worker のコードに `/opt/…` を書かないため。checker の実行は `./checker in.txt out.txt ans.txt`、制限は CPU 10 s、wall 20 s、メモリ 1 GiB、procLimit 1、stdout と stderr は 64 KB。
 - 2026-11-27（S7）**compile_error**: stdout と stderr をつなげ、65,535 バイト（TEXT の上限）以内に文字の境目で切る。submissions は utf8mb3 なので、BMP の外の文字（絵文字など）は U+FFFD に置き換える。
 - 2026-11-27（S7）**IE の提出の point**: IE と CE の最終結果は point 0（旧 scoring と同じ）。判定の途中で `Fatal`（言語が無い、checker の CE、GCS に無いなど）になったときは status だけ IE にし、point などは NULL のまま（S6 の IE と同じ）。
+- 2026-11-27（S7）**worker の設定**: `[worker] image_tag`（`MOFE_WORKER_IMAGE_TAG`、既定 `dev`）と `languages`（`MOFE_WORKER_LANGUAGES`、既定 `/usr/local/share/mofe-judge/languages.toml`。worker のイメージに同梱する）。`slots` の既定は空で、そのときは `/sys/devices/system/cpu/cpu*/topology/thread_siblings_list` から物理コアごとに番号の小さい論理 CPU を1つ選び、コア 0 と同じ物理コアは除く（`MOFE_SLOTS=` の空文字も自動）。
+- 2026-11-27（S7）**accepting**: heartbeat（30 秒ごと）で読み、slot はジョブを取る前にその値を見る（切り替えが効くまで最大 30 秒）。judge_workers の行が消えていれば登録し直す。登録し直しても accepting は残す（手で止めた worker を再起動しても止まったまま）。bench_ms は起動ごとに NULL に戻してから書く。
+- 2026-11-27（S7）**キャッシュの evict**: 判定は読み取りロック、evict は書き込みロックを持つ。判定の後に他の slot が判定していなければ evict する（最短 60 秒おき）。判定が続いて合間が無いときは、10 分おきに書き込みロックを待って行う（そのあいだ新しい判定は始まらない）。
+- 2026-11-27（S7）**起動時ベンチマーク**: `src/bench.cpp`（2×10^7 までのふるいと 10^8 回の xorshift）を cpp23 で1回コンパイルし、各 slot のコアで1回ずつ動かして、最大の `max(time, runTime)`（ms）を bench_ms に書く。失敗しても worker は止めない（NULL のまま）。中身を変えると過去の bench_ms と比べられなくなる。
+- 2026-11-27（S7）**止め方**: SIGTERM か Ctrl-C で、新しいジョブを取らなくなり、判定中の提出は次の `/run` の前で中断してやり直しに回す（abandon。judge_attempts は数え続ける）。

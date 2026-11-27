@@ -3,7 +3,7 @@
 mod common;
 
 use common::TestDb;
-use mofe_judge_worker::db::{AcquireOutcome, Job};
+use mofe_judge_worker::db::{AcquireOutcome, DbError, Job, WorkerInfo};
 use mofe_judge_worker::judge::job::{Reporter, Stage, SubmissionReporter};
 use mofe_judge_worker::judge::method::{Case, CaseResult};
 use mofe_judge_worker::judge::pipeline::{JobOutcome, finish};
@@ -232,6 +232,74 @@ async fn finish_maps_errors_to_lease_actions() {
     assert_eq!(
         finish(&db, &job.lease, Err(JudgeError::LostLease)).await,
         JobOutcome::LostLease
+    );
+    t.drop_db().await;
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct WorkerRow {
+    hostname: String,
+    image_tag: String,
+    cpu_model: Option<String>,
+    slots: i32,
+    bench_ms: Option<i32>,
+    accepting: i8,
+    fresh: i64,
+}
+
+async fn worker_row(t: &TestDb, id: &str) -> WorkerRow {
+    sqlx::query_as(
+        "SELECT hostname, image_tag, cpu_model, slots, bench_ms, accepting,
+                heartbeat_at > NOW(6) - INTERVAL 5 SECOND AS fresh
+         FROM judge_workers WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(&t.pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn register_heartbeat_and_bench() {
+    let t = test_db!();
+    let db = t.db("judge-1-abc");
+    let info = WorkerInfo {
+        hostname: "judge-1".into(),
+        image_tag: "2611".into(),
+        cpu_model: Some("AMD EPYC".into()),
+        slots: 3,
+    };
+    // 行が無ければ heartbeat は Data（登録し直す合図）。
+    assert!(matches!(db.heartbeat().await, Err(DbError::Data(_))));
+    db.register_worker(&info).await.unwrap();
+    db.set_bench_ms(321).await.unwrap();
+    let r = worker_row(&t, "judge-1-abc").await;
+    assert_eq!(
+        (r.hostname.as_str(), r.image_tag.as_str()),
+        ("judge-1", "2611")
+    );
+    assert_eq!(r.cpu_model.as_deref(), Some("AMD EPYC"));
+    assert_eq!(
+        (r.slots, r.bench_ms, r.accepting, r.fresh),
+        (3, Some(321), 1, 1)
+    );
+    assert!(db.heartbeat().await.unwrap());
+
+    // 手で accepting を切ると heartbeat が false を返す。登録し直しても accepting は残す。
+    t.exec("UPDATE judge_workers SET accepting = 0, heartbeat_at = NOW(6) - INTERVAL 1 HOUR")
+        .await;
+    assert!(!db.heartbeat().await.unwrap());
+    assert_eq!(worker_row(&t, "judge-1-abc").await.fresh, 1);
+    db.register_worker(&WorkerInfo {
+        image_tag: "2612".into(),
+        ..info
+    })
+    .await
+    .unwrap();
+    let r = worker_row(&t, "judge-1-abc").await;
+    assert_eq!(
+        (r.image_tag.as_str(), r.accepting, r.bench_ms),
+        ("2612", 0, None)
     );
     t.drop_db().await;
 }
