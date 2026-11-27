@@ -4,12 +4,15 @@
   seed    問題・テストケース・checker・提出を DB と fake-gcs に入れる
   wait    全提出の判定が終わるまで待つ（rejudge のケースは途中でリジャッジする）
   verify  期待値と比べて表を出す（GITHUB_STEP_SUMMARY があればそこにも書く）
+  webhook Discord の webhook と Healthchecks.io の代わり（compose の webhook サービスで動く。S7c）
 
-DB は `docker compose exec mariadb` で、GCS は 127.0.0.1:$E2E_GCS_PORT で触る。
+DB は `docker compose exec mariadb` で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
+127.0.0.1:$E2E_WEBHOOK_PORT で触る。
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -17,12 +20,15 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 E2E = ROOT / "tests" / "e2e"
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "compose.e2e.yaml")]
 GCS = f"http://127.0.0.1:{os.environ.get('E2E_GCS_PORT', '4453')}"
+WEBHOOK = f"http://127.0.0.1:{os.environ.get('E2E_WEBHOOK_PORT', '4460')}"
+SITE_URL = "https://mofe.example"  # compose.e2e.yaml の MOFE_NOTIFY_SITE_URL
 SOURCE_BUCKET = "e2e-source"
 TESTCASE_BUCKET = "e2e-testcase"
 OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（S7b。compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
@@ -88,14 +94,21 @@ def seed():
     stmts = ["SET FOREIGN_KEY_CHECKS = 0;"]
     tc_id = 0
     set_id = 0
+    contests = {}
     for p in problems.values():
+        if "contest" in p and p["contest"] not in contests:
+            contests[p["contest"]] = len(contests) + 1
+            stmts.append(
+                "INSERT INTO contests (id, slug, name, start_at, end_at, created_at, updated_at) VALUES"
+                f" ({contests[p['contest']]}, {q(p['contest'])}, 'e2e', NOW(6), NOW(6), NOW(6), NOW(6));"
+            )
         checker_path = p.get("checker_path")
         upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
         stmts.append(
-            "INSERT INTO problems (id, uuid, difficulty, statement, `constraints`, input_format, output_format,"
-            " checker_path, execution_time_limit, created_at, updated_at) VALUES"
-            f" ({p['id']}, {q(p['uuid'])}, 'e2e', '', '', '', '', {q(checker_path) if checker_path else 'NULL'},"
-            f" {p['time_limit']}, NOW(6), NOW(6));"
+            "INSERT INTO problems (id, uuid, contest_id, difficulty, statement, `constraints`, input_format,"
+            " output_format, checker_path, execution_time_limit, created_at, updated_at) VALUES"
+            f" ({p['id']}, {q(p['uuid'])}, {contests.get(p.get('contest'), 'NULL')}, 'e2e', '', '', '', '',"
+            f" {q(checker_path) if checker_path else 'NULL'}, {p['time_limit']}, NOW(6), NOW(6));"
         )
         ids = {}
         for name in p["testcases"]:
@@ -224,8 +237,47 @@ def check_outputs(c):
     return problems
 
 
+def notifications():
+    with urllib.request.urlopen(WEBHOOK + "/received", timeout=10) as resp:
+        return json.loads(resp.read())
+
+
+def check_notifications(problems, cases):
+    """IE の通知（S7c）: notify = true の提出がちょうど1回ずつ出てきて、ほかの提出は出てこない。
+    (問題点のリスト, 表に出す行) を返す。通知は判定の後に送られるので、少し待つ。"""
+    want = {c["id"]: c for c in cases if c.get("notify")}
+    deadline = time.time() + 20
+    while True:
+        got = notifications()
+        seen = [int(m) for msg in got["discord"] for m in re.findall(r"提出 (\d+)", msg["content"])]
+        if set(want) <= set(seen) or time.time() > deadline:
+            break
+        time.sleep(0.5)
+    problems_found = []
+    for sid, c in want.items():
+        n = seen.count(sid)
+        if n != 1:
+            problems_found.append(f"{c['name']}: 通知 {n} 回")
+        contest = problems[c["problem"]].get("contest")
+        link = f"<{SITE_URL}/contests/{contest}/submissions/{sid}>"
+        if contest and not any(link in msg["content"] for msg in got["discord"]):
+            problems_found.append(f"{c['name']}: リンク {link} が無い")
+    for sid in sorted(set(seen) - set(want)):
+        problems_found.append(f"提出 {sid} の通知が届いた")
+    for msg in got["discord"]:
+        if "判定待ち" in msg["content"]:
+            problems_found.append("判定待ちの詰まりの通知が届いた")
+        if msg.get("allowed_mentions") != {"parse": []}:
+            problems_found.append(f"allowed_mentions: {msg.get('allowed_mentions')}")
+    lines = [f"Discord の通知: {len(got['discord'])} 通、Healthchecks.io の ping: {got['pings']} 回"]
+    for msg in got["discord"]:
+        lines.append("")
+        lines.extend("> " + line for line in msg["content"].splitlines())
+    return problems_found, lines
+
+
 def verify():
-    _, cases = load()
+    problems, cases = load()
     state = json.loads(STATE.read_text()) if STATE.exists() else {"rejudged": []}
     rs = rows()
     lines = [
@@ -259,6 +311,14 @@ def verify():
     lines.append("")
     for w in bench:
         lines.append(f"judge_workers: id={w[0]} image_tag={w[1]} cpu_model={w[2]!r} slots={w[3]} **bench_ms={w[4]}**")
+    notify_problems, notify_lines = check_notifications(problems, cases)
+    lines.append("")
+    lines.extend(notify_lines)
+    if notify_problems:
+        ok_all = False
+        lines.append("")
+        lines.append("通知が期待と違う: " + "、".join(notify_problems))
+    lines.append("")
     gojudge = f"http://127.0.0.1:{os.environ.get('E2E_GOJUDGE_PORT', '5051')}"
     with urllib.request.urlopen(gojudge + "/file", timeout=10) as resp:
         left = json.loads(resp.read() or b"{}")
@@ -276,6 +336,45 @@ def verify():
     print("verify: すべて期待値と一致")
 
 
+def webhook(port):
+    """Discord の webhook（POST /hook）と Healthchecks.io（GET /ping/…）の代わり。
+    受け取ったものは GET /received で返す。"""
+    received = {"discord": [], "pings": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path != "/hook":
+                self.send_response(404)
+                self.end_headers()
+                return
+            received["discord"].append(json.loads(body))
+            print("webhook:", json.loads(body)["content"].replace("\n", " | "), flush=True)
+            self.send_response(204)
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path.startswith("/ping/"):
+                received["pings"] += 1
+                data = b"OK"
+            elif self.path == "/received":
+                data = json.dumps(received).encode()
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    print(f"webhook: {port} 番で待つ", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "seed":
@@ -284,5 +383,7 @@ if __name__ == "__main__":
         wait(float(os.environ.get("E2E_TIMEOUT", "600")))
     elif cmd == "verify":
         verify()
+    elif cmd == "webhook":
+        webhook(int(os.environ.get("WEBHOOK_PORT", "8080")))
     else:
-        sys.exit("usage: e2e.py seed|wait|verify")
+        sys.exit("usage: e2e.py seed|wait|verify|webhook")

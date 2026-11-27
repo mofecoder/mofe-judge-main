@@ -8,6 +8,7 @@
 #   checker_path  problems.checker_path。省くと NULL（既定の checker_sources/wcmp.cpp）
 #   testcases   テストケースの名前（id 順）
 #   sets        testcase_sets（aggregate: 0 None、1 Sum、2 Max、3 Min）
+#   contest     コンテストの slug（省くとコンテストに属さない）。IE の通知のリンクに使う（S7c）
 #   （S12 で judge_type と interactor を足す）
 #
 # [[case]]
@@ -23,6 +24,8 @@
 #     truncated  途中まで（truncated: true）のストリーム。ほかは false
 #     saved      { stream = バイト数 }。保存したバイト数
 #     contains   { "<testcase>" = { stream = "文字列" } }。保存した中身に含まれる文字列
+#   notify   true なら IE の通知が Discord（e2e では webhook サービス）にちょうど1回届くこと（S7c）。
+#            ほかのケースの提出は通知に出てこないこと
 
 [[problem]]
 name = "aplusb"
@@ -44,6 +47,19 @@ checker_path = "checker_sources/e2e-partial.cpp"
 testcases = ["01", "02"]
 sets = [
   { name = "all", points = 0, aggregate = 1, sample = false, testcases = ["01", "02"] },
+]
+
+# checker がコンパイルできない問題（S7c）。提出は IE になり、通知が届く。
+[[problem]]
+name = "broken_checker"
+uuid = "e2e-broken-checker"
+time_limit = 1000
+checker = "broken.cpp"
+checker_path = "checker_sources/e2e-broken.cpp"
+contest = "e2e-contest"
+testcases = ["01"]
+sets = [
+  { name = "all", points = 100, aggregate = 0, sample = false, testcases = ["01"] },
 ]
 
 # 判定中のリジャッジは最初に置く（すぐ確保され、途中でリジャッジできるように）。
@@ -221,3 +237,14 @@ streams = ["checker_stderr", "checker_stdout", "user_stderr", "user_stdout"]
 truncated = ["user_stderr"]
 saved = { user_stderr = 1048576 }
 contains = { "03" = { user_stdout = "2000000000" } }
+
+# checker の CE で IE（S7c）。Discord に1通届き、リンクはコンテストの提出の画面。
+[[case]]
+name = "ie_checker_ce"
+problem = "broken_checker"
+lang = "cpp23"
+source = "ac.cpp"
+status = "IE"
+point = "NULL"
+results = 0
+notify = true

@@ -32,6 +32,20 @@ services:
     command: ["-src-prefix=/cache"]
     # verify で GET /file（fileId が残っていないこと）を見るためだけに公開する。
     ports: ["127.0.0.1:${E2E_GOJUDGE_PORT:-5051}:5050"]
+  # Discord の webhook と Healthchecks.io の代わり（S7c。tools/e2e.py webhook）。verify が受け取ったものを読む。
+  webhook:
+    image: python:3.13-alpine
+    command: ["python3", "/e2e.py", "webhook"]
+    environment:
+      WEBHOOK_PORT: "8080"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./tools/e2e.py:/e2e.py:ro
+    ports: ["127.0.0.1:${E2E_WEBHOOK_PORT:-4460}:8080"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/received')"]
+      interval: 1s
+      retries: 30
   worker:
     profiles: ["worker"]
     build:
@@ -42,6 +56,7 @@ services:
       mariadb: { condition: service_healthy }
       fake-gcs: { condition: service_started }
       gojudge: { condition: service_started }
+      webhook: { condition: service_healthy }
     environment:
       MOFE_DB_URL: mysql://root:root@mariadb:3306/mofe
       MOFE_DB_WORKER_ID: e2e-worker
@@ -53,6 +68,9 @@ services:
       MOFE_CACHE_DIR: /var/lib/mofe-judge/cache
       MOFE_SLOTS: "1,2"
       MOFE_WORKER_IMAGE_TAG: e2e
+      MOFE_NOTIFY_DISCORD_WEBHOOK: http://webhook:8080/hook
+      MOFE_NOTIFY_HEALTHCHECK_URL: http://webhook:8080/ping/e2e
+      MOFE_NOTIFY_SITE_URL: https://mofe.example
       RUST_LOG: info
     volumes:
       - cache:/var/lib/mofe-judge/cache

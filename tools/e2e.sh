@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: MariaDB、fake-gcs、go-judge、worker を compose で起動し、tests/e2e/cases.toml の提出を
+# e2e: MariaDB、fake-gcs、go-judge、webhook（Discord と Healthchecks.io の代わり）、worker を compose で起動し、tests/e2e/cases.toml の提出を
 # 判定させて、DB の最終状態を期待値と比べる。
 #
 #   SANDBOX=dev  tools/e2e.sh   # Mac など: dev-sandbox（images/dev-sandbox）をビルドして使う
@@ -21,7 +21,7 @@ case "$SANDBOX" in
     ;;
   *) echo "SANDBOX は dev か prod" >&2; exit 2 ;;
 esac
-export SANDBOX E2E_GCS_PORT=${E2E_GCS_PORT:-4453} E2E_GOJUDGE_PORT=${E2E_GOJUDGE_PORT:-5051}
+export SANDBOX E2E_GCS_PORT=${E2E_GCS_PORT:-4453} E2E_GOJUDGE_PORT=${E2E_GOJUDGE_PORT:-5051} E2E_WEBHOOK_PORT=${E2E_WEBHOOK_PORT:-4460}
 
 compose() { docker compose -f compose.e2e.yaml "$@"; }
 cleanup() {
@@ -38,7 +38,7 @@ trap cleanup EXIT
 
 compose --profile worker down -v --remove-orphans >/dev/null 2>&1 || true
 compose build worker
-compose up -d --wait mariadb fake-gcs gojudge
+compose up -d --wait mariadb fake-gcs gojudge webhook
 python3 tools/e2e.py seed
 compose --profile worker up -d worker
 python3 tools/e2e.py wait
