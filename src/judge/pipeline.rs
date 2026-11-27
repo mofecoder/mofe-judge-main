@@ -240,13 +240,14 @@ pub async fn execute<R: Reporter>(
     let core_set = cpu_set(&[slot.core]);
 
     let copy_in = if lang.compile.is_some() {
-        // compile_cores が 2 以上なら、空いているコアを待たずに借りる。
+        // compile_cores が 2 以上なら、空いているコアを待たずに借りる（借りられた分だけ使う）。
         let extra: Vec<_> = (1..lang.compile_cores())
             .map_while(|_| slot.pool.try_acquire())
             .collect();
         let mut cores = vec![slot.core];
         cores.extend(extra.iter().map(|c| c.core()));
-        let req = request::compile(lang, &plan.source, Some(&cpu_set(&cores)))
+        let n = u32::try_from(cores.len()).unwrap_or(1);
+        let req = request::compile(lang, &plan.source, Some(&cpu_set(&cores)), n)
             .expect("compile があるのでリクエストがある");
         let results = runner.run(&req).await;
         drop(extra);

@@ -350,7 +350,7 @@ pub async fn bench(judge: &Judge, slots: &[u32]) -> Result<i32> {
         .with_context(|| format!("言語 {BENCH_LANG} が無い"))?;
     let runner = Runner::new(judge.client.clone(), Cancel::default());
     let result = async {
-        let req = request::compile(lang, BENCH_SOURCE, Some(&cpu_set(&slots[..1])))
+        let req = request::compile(lang, BENCH_SOURCE, Some(&cpu_set(&slots[..1])), 1)
             .context("ベンチマークの言語にコンパイルが無い")?;
         let compiled = runner
             .run(&req)

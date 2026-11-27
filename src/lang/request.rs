@@ -62,7 +62,15 @@ pub fn compile_args(lang: &Language) -> Option<Vec<String>> {
 }
 
 /// コンパイルのリクエスト。インタプリタ言語（compile が無い）は None。
-pub fn compile(lang: &Language, source: &str, cpu_set: Option<&str>) -> Option<Request> {
+///
+/// `cores` は実際に使えるコアの数（`cpu_set` のコア数）。CPU 時間は全コアの合計なので、
+/// cpuLimit を `COMPILE_TIME_LIMIT × cores` にする。wall 時間（clockLimit）は cores によらない。
+pub fn compile(
+    lang: &Language,
+    source: &str,
+    cpu_set: Option<&str>,
+    cores: u32,
+) -> Option<Request> {
     let args = compile_args(lang)?;
     Some(Request {
         cmd: vec![Cmd {
@@ -73,7 +81,7 @@ pub fn compile(lang: &Language, source: &str, cpu_set: Option<&str>) -> Option<R
                 Some(CmdFile::collector("stdout", COMPILE_OUTPUT_MAX)),
                 Some(CmdFile::collector("stderr", COMPILE_OUTPUT_MAX)),
             ],
-            cpu_limit: COMPILE_TIME_LIMIT,
+            cpu_limit: COMPILE_TIME_LIMIT * u64::from(cores.max(1)),
             clock_limit: COMPILE_TIME_LIMIT,
             memory_limit: COMPILE_MEMORY_LIMIT,
             stack_limit: COMPILE_MEMORY_LIMIT,

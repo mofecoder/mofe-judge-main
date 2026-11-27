@@ -95,7 +95,7 @@ fn export_json() {
 #[test]
 fn cpp23_compile_request() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
-    let req = request::compile(f.find("cpp23").unwrap(), "int main(){}", Some("3")).unwrap();
+    let req = request::compile(f.find("cpp23").unwrap(), "int main(){}", Some("3"), 1).unwrap();
     assert_eq!(
         serde_json::to_value(&req).unwrap(),
         json!({"cmd": [{
@@ -111,6 +111,23 @@ fn cpp23_compile_request() {
             "copyOutCached": ["Main"],
         }]})
     );
+}
+
+/// compile_cores が 2 の言語は、使うコアの数だけ cpuLimit を延ばす（clockLimit は 30 s のまま）。
+#[test]
+fn rust_compile_request_with_two_cores() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("rust").unwrap();
+    assert_eq!(lang.compile_cores(), 2);
+    let v = serde_json::to_value(request::compile(lang, "fn main(){}", Some("3,5"), 2).unwrap())
+        .unwrap();
+    assert_eq!(v["cmd"][0]["cpuSetLimit"], "3,5");
+    assert_eq!(v["cmd"][0]["cpuLimit"], 60_000_000_000u64);
+    assert_eq!(v["cmd"][0]["clockLimit"], 30_000_000_000u64);
+    // 借りられずに1コアになったときは 30 s
+    let v =
+        serde_json::to_value(request::compile(lang, "fn main(){}", Some("3"), 1).unwrap()).unwrap();
+    assert_eq!(v["cmd"][0]["cpuLimit"], 30_000_000_000u64);
 }
 
 #[test]
@@ -148,7 +165,7 @@ fn cpp23_run_request() {
 fn python_has_no_compile_and_copies_source() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
     let lang = f.find("python").unwrap();
-    assert!(request::compile(lang, "print(1)", None).is_none());
+    assert!(request::compile(lang, "print(1)", None, 1).is_none());
     let req = request::run(
         lang,
         CmdFile::content(""),
@@ -173,7 +190,7 @@ fn python_has_no_compile_and_copies_source() {
 fn template_is_copied_before_compile() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
     let lang = f.find("csharp").unwrap();
-    let req = request::compile(lang, "class A {}", None).unwrap();
+    let req = request::compile(lang, "class A {}", None, 1).unwrap();
     let v = serde_json::to_value(&req).unwrap();
     let args: Vec<&str> = v["cmd"][0]["args"]
         .as_array()

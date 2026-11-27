@@ -117,7 +117,7 @@ async fn smoke_language(
 
         // compile
         let mut artifact_ids = BTreeMap::new();
-        if let Some(req) = request::compile(lang, &source, cpu) {
+        if let Some(req) = request::compile(lang, &source, cpu, lang.compile_cores()) {
             let r = client.run(&req).await?.remove(0);
             created.extend(r.file_ids.values().cloned());
             if opts.available_only && is_missing_command(&r) {

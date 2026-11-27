@@ -255,6 +255,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
     let reqs = server.received_requests().await.unwrap();
     let compile: Value = serde_json::from_slice(&reqs[0].body).unwrap();
     assert_eq!(compile["cmd"][0]["cpuSetLimit"], "3,5");
+    assert_eq!(compile["cmd"][0]["cpuLimit"], 60_000_000_000u64);
     let run: Value = serde_json::from_slice(&reqs[1].body).unwrap();
     assert_eq!(run["cmd"][0]["cpuSetLimit"], "3");
     assert_eq!(run["cmd"][0]["copyIn"]["Main"]["fileId"], "BIN1");
