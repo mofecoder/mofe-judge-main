@@ -10,11 +10,12 @@
 | S4   | 完了     | 2026-11-27 | judge 95861d4..d184f42（images.yml run 45946334781） |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
-| S7   | 未着手   |            |                                   |
+| S7   | 作業中（Actions の e2e 待ち） |            | judge 20f662f..284bd45 |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
 | S10  | 未着手   |            |                                   |
 | S11  | 未着手   |            |                                   |
+| S12  | 未着手   |            |                                   |
 
 ## S0 のメモ
 - wip/v4-draft: 40c36a8（サブモジュール cafecoder-docker-rs feature/improve-dockerfile: 0ae76dc）
@@ -79,5 +80,32 @@
 - checker の既定パスは `checker_sources/wcmp.cpp`（decisions.md）。
 - S7 への申し送り: evict は使用中のファイルも消しうる。判定中の問題は evict の対象から外すか、判定の合間に呼ぶこと。
 
+## S7 のメモ
+- 設計の更新（ユーザーの要望: 判定方式とジョブの種類を足せる形にする）: 詳細設計 第3版（②-8 判定方式とジョブの種類、要決定 D5）、作業計画 第3版（S7 の書き換え、S10 への追記、**S12 インタラクティブ問題**を追加。前提 S9）、再設計方針 版6（S12 への参照を1行）。decisions.md の S7 の項目。
+- インタラクティブの実機確認（Mac）: pipeMapping の書式、結果は cmd の順、提出が TLE だと interactor は EOF で WA（`interactive_pipe_{accepted,tle,re}.json`）。このため D5 の推奨を計画の案から変えた（**S12 の前にユーザーが決める**）。
+- 構成: `src/judge/{status,testlib,scoring,program,runner,job,pipeline}.rs`、`src/judge/method/{mod,batch}.rs`、`src/slot.rs`、`src/worker.rs`、`src/db/worker.rs`、`src/bench.cpp`。`run` サブコマンド。languages.toml に `[testlib]`。
+- 計画から変えたこと（decisions.md）: lease を失ったときは `select!` で打ち切らず、`/run` の前で止める協調的な中断にした（fileId を残さないため）。testcase の score が TLE などで 0 なので、Min の集計は旧ジャッジと結果が変わりうる。
+- テスト: 単体と結合で 124 件（db_judge 5 件、judge_runner 7 件、judge_pipeline 3 件などを追加）。worker.yml の integration に db_judge を足した。
+- e2e（Mac、`SANDBOX=dev tools/e2e.sh`）: 12 件すべて期待どおり。go-judge に残った fileId 0 件。
+
+  | ケース | 言語 | 期待（status point 件数） | 結果 |
+  |---|---|---|---|
+  | rejudge（判定中にリジャッジ） | python | AC 100 3 | OK |
+  | ac_cpp | cpp23 | AC 100 3 | OK |
+  | ac_python | python | AC 100 3 | OK |
+  | wa | cpp23 | WA 0 3 | OK |
+  | tle_busy | cpp23 | TLE 0 3 | OK |
+  | tle_sleep | cpp23 | TLE 0 3 | OK |
+  | mle | cpp23 | MLE 0 3 | OK |
+  | re | cpp23 | RE 0 3 | OK |
+  | ce | cpp23 | CE 0 0 | OK |
+  | ole（70 MiB） | cpp23 | OLE 0 3 | OK |
+  | partial（Score 30 × 2、Sum） | cpp23 | WA 60 2 | OK |
+  | partial_full | cpp23 | AC 200 2 | OK |
+- 1回目の e2e では mle が WA だった（GCC が malloc と memset を最適化で消していた。テストのソースを volatile で触る形に直した。worker の問題ではない）。
+- Mac の bench_ms は 252〜280（判断には使わない）。
+- **未確認**: Actions の e2e.yml（`SANDBOX=prod`、x86_64）と、CI ランナーでの bench_ms。push の許可を待っている。
+
 ## 次にやること
-- S7: 判定パイプライン（src/db と src/storage を使う）。sandbox は `mofe-judge-sandbox:2611`（sha-d184f42）。
+- S7: push して Actions の e2e.yml（SANDBOX=prod）を確かめ、TLE の境目と bench_ms を記録して完了にする。
+- S8: 言語一覧の移管。
