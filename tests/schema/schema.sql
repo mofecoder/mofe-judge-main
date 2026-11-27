@@ -242,6 +242,7 @@ CREATE TABLE `submissions` (
   `judge_worker` varchar(64) DEFAULT NULL,
   `lease_until` datetime(6) DEFAULT NULL,
   `judge_attempts` tinyint NOT NULL DEFAULT '0',
+  `output_capture` varchar(16) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `index_submissions_on_judge_token` (`judge_token`),
   KEY `index_submissions_on_problem_id` (`problem_id`),
@@ -297,6 +298,7 @@ CREATE TABLE `testcase_results` (
   `created_at` datetime(6) NOT NULL,
   `updated_at` datetime(6) NOT NULL,
   `deleted_at` datetime(6) DEFAULT NULL,
+  `outputs` text,
   PRIMARY KEY (`id`),
   KEY `index_testcase_results_on_submission_id` (`submission_id`),
   KEY `index_testcase_results_on_testcase_id` (`testcase_id`)

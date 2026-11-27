@@ -1,4 +1,4 @@
-//! GCS の JSON API を reqwest で呼ぶ薄いクライアント（list と get だけ）。
+//! GCS の JSON API を reqwest で呼ぶ薄いクライアント（list、get と、出力の保存の upload）。
 //! endpoint が既定（本物の GCS）のときだけ gcp_auth でトークンを付ける。
 
 use std::sync::Arc;
@@ -12,7 +12,8 @@ use serde::Deserialize;
 
 use crate::config::{GCS_DEFAULT_ENDPOINT, GcsConfig};
 
-const SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_only";
+/// 出力の保存（S7b）で書き込むので read_write。
+const SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_write";
 /// 失敗したときの再試行の回数（初回を除く）。
 const RETRIES: u32 = 3;
 const BACKOFF_BASE: Duration = Duration::from_millis(200);
@@ -189,6 +190,27 @@ impl Gcs {
                 _ => return Ok(out),
             }
         }
+    }
+
+    /// オブジェクトを作る（同じ名前があれば置き換える）。
+    pub async fn upload(&self, bucket: &str, name: &str, data: Bytes) -> Result<(), GcsError> {
+        let mut url = self.url(&["upload", "storage", "v1", "b", bucket, "o"]);
+        url.query_pairs_mut()
+            .append_pair("uploadType", "media")
+            .append_pair("name", name);
+        let what = format!("gs://{bucket}/{name}");
+        self.retry(|| async {
+            self.send(
+                self.http
+                    .post(url.clone())
+                    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .body(data.clone()),
+                &what,
+            )
+            .await?;
+            Ok(())
+        })
+        .await
     }
 
     /// オブジェクトの中身。`generation` を指定すればその版を取る。

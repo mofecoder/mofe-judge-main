@@ -3,7 +3,7 @@
 mod common;
 
 use mofe_judge_worker::config::GcsConfig;
-use mofe_judge_worker::storage::{Cache, Gcs, GcsError, StorageError, sync_testcases};
+use mofe_judge_worker::storage::{Cache, Gcs, GcsError, OutputStore, StorageError, sync_testcases};
 
 struct Fake {
     endpoint: String,
@@ -166,4 +166,27 @@ async fn concurrent_sync_downloads_once() {
     );
     assert_eq!(x.unwrap(), y.unwrap());
     assert_eq!(gcs.download_count(), 2);
+}
+
+/// 出力の保存（S7b）: 書いたものを読み戻せる。出力のバケットが空なら保存先を作らない。
+#[tokio::test]
+async fn output_store_uploads() {
+    let none = OutputStore::new(&GcsConfig::default()).await.unwrap();
+    assert!(none.is_none());
+
+    let Some(f) = Fake::new().await else { return };
+    let store = OutputStore::new(&GcsConfig {
+        endpoint: f.endpoint.clone(),
+        output_bucket: f.bucket.clone(),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .expect("保存先がある");
+    let name = "12/01JTOKEN/34/user_stdout";
+    store.put(name, b"c\xffd".to_vec().into()).await.unwrap();
+    // 同じ名前は置き換える。
+    store.put(name, b"c\xffd\n".to_vec().into()).await.unwrap();
+    let body = f.gcs().await.get(&f.bucket, name, None).await.unwrap();
+    assert_eq!(&body[..], b"c\xffd\n");
 }

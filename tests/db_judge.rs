@@ -3,13 +3,16 @@
 mod common;
 
 use common::TestDb;
+use mofe_judge_worker::config::GcsConfig;
 use mofe_judge_worker::db::{AcquireOutcome, DbError, Job, WorkerInfo};
+use mofe_judge_worker::judge::capture::{Captured, Stream};
 use mofe_judge_worker::judge::job::{Reporter, Stage, SubmissionReporter};
 use mofe_judge_worker::judge::method::{Case, CaseResult};
 use mofe_judge_worker::judge::pipeline::{JobOutcome, finish};
 use mofe_judge_worker::judge::runner::JudgeError;
 use mofe_judge_worker::judge::scoring::{AggregateType, TestcaseSet};
 use mofe_judge_worker::judge::status::JudgeStatus;
+use mofe_judge_worker::storage::{Gcs, OutputStore};
 
 macro_rules! test_db {
     () => {
@@ -131,7 +134,7 @@ async fn submission_reporter_writes_progress_and_result() {
         aggregate: AggregateType::None,
         testcase_ids: vec![1, 2],
     }];
-    let mut rep = SubmissionReporter::new(&db, &job.lease, sets);
+    let mut rep = SubmissionReporter::new(&db, &job.lease, sets, None);
     rep.stage(Stage::Compiling).await.unwrap();
     assert_eq!(row(&t, s).await.status, "CP");
     rep.stage(Stage::Running).await.unwrap();
@@ -149,8 +152,8 @@ async fn submission_reporter_writes_progress_and_result() {
         time_ms: 1100,
         memory_kb: 50,
     };
-    rep.testcase(&case(1), &r1).await.unwrap();
-    rep.testcase(&case(2), &r2).await.unwrap();
+    rep.testcase(&case(1), &r1, &[]).await.unwrap();
+    rep.testcase(&case(2), &r2, &[]).await.unwrap();
     rep.provisional(JudgeStatus::TLE).await.unwrap();
     let mid = row(&t, s).await;
     assert_eq!(mid.status, "TLE");
@@ -182,7 +185,7 @@ async fn compile_error_is_released_with_message() {
     let s = t.insert_submission(p, "WJ", 10).await;
     let db = t.db("w");
     let job = acquired(db.acquire().await.unwrap());
-    let mut rep = SubmissionReporter::new(&db, &job.lease, vec![]);
+    let mut rep = SubmissionReporter::new(&db, &job.lease, vec![], None);
     // utf8mb3 の列に入らない文字（絵文字）も書ける。
     rep.compile_error("error: 😀 expected ';'").await.unwrap();
     let r = row(&t, s).await;
@@ -301,5 +304,151 @@ async fn register_heartbeat_and_bench() {
         (r.image_tag.as_str(), r.accepting, r.bench_ms),
         ("2612", 0, None)
     );
+    t.drop_db().await;
+}
+
+/// 確保した提出の output_capture を読む（S7b）。
+#[tokio::test]
+async fn acquire_reads_output_capture() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let plain = t.insert_submission(p, "WJ", 20).await;
+    let debug = t.insert_submission(p, "WJ", 10).await;
+    t.exec(&format!(
+        "UPDATE submissions SET output_capture = 'all' WHERE id = {debug}"
+    ))
+    .await;
+    let db = t.db("w");
+    let a = acquired(db.acquire().await.unwrap());
+    let b = acquired(db.acquire().await.unwrap());
+    assert_eq!((a.lease.id, a.output_capture), (plain, None));
+    assert_eq!(
+        (b.lease.id, b.output_capture.as_deref()),
+        (debug, Some("all"))
+    );
+    t.drop_db().await;
+}
+
+/// fake-gcs にバケットを作る。
+async fn create_bucket(endpoint: &str) -> String {
+    let bucket = format!("o-{}", ulid::Ulid::generate().to_string().to_lowercase());
+    let r = reqwest::Client::new()
+        .post(format!("{endpoint}/storage/v1/b"))
+        .json(&serde_json::json!({ "name": bucket }))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success());
+    bucket
+}
+
+async fn outputs_of(t: &TestDb, submission_id: i64) -> Vec<(i64, Option<String>)> {
+    sqlx::query_as(
+        "SELECT testcase_id, outputs FROM testcase_results WHERE submission_id = ? ORDER BY testcase_id",
+    )
+    .bind(submission_id)
+    .fetch_all(&t.pool)
+    .await
+    .unwrap()
+}
+
+/// 出力を保存してから、outputs の JSON 付きで INSERT する。保存できなかったストリームは
+/// error を書いて続ける。lease を失っていれば INSERT しない（S7b）。
+#[tokio::test]
+async fn submission_reporter_saves_outputs() {
+    let t = test_db!();
+    let Some(endpoint) = common::env_or_skip("MOFE_TEST_GCS_ENDPOINT") else {
+        t.drop_db().await;
+        return;
+    };
+    let bucket = create_bucket(&endpoint).await;
+    let config = |bucket: &str| GcsConfig {
+        endpoint: endpoint.clone(),
+        output_bucket: bucket.into(),
+        ..Default::default()
+    };
+    let store = OutputStore::new(&config(&bucket)).await.unwrap().unwrap();
+    let missing = OutputStore::new(&config("no-such-bucket"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let p = t.insert_problem("u", None).await;
+    let s = t.insert_submission(p, "WJ", 10).await;
+    let db = t.db("w");
+    let job = acquired(db.acquire().await.unwrap());
+    let token = job.lease.token.as_str().to_string();
+    let r = CaseResult {
+        status: JudgeStatus::WA,
+        score: None,
+        time_ms: 5,
+        memory_kb: 100,
+    };
+    let outputs = [
+        Captured {
+            stream: Stream::UserStdout,
+            data: Some("out\n".into()),
+            size: Some(4),
+            truncated: false,
+        },
+        Captured {
+            stream: Stream::UserStderr,
+            data: Some("xxxx".into()),
+            size: None,
+            truncated: true,
+        },
+        Captured::failed(Stream::CheckerStdout),
+    ];
+
+    let mut rep = SubmissionReporter::new(&db, &job.lease, vec![], Some(&store));
+    rep.testcase(&case(1), &r, &outputs).await.unwrap();
+    // 出力が無いケース（通常の提出と同じ）は NULL。
+    rep.testcase(&case(2), &r, &[]).await.unwrap();
+    let mut rep = SubmissionReporter::new(&db, &job.lease, vec![], Some(&missing));
+    rep.testcase(&case(3), &r, &outputs[..1]).await.unwrap();
+
+    let rows = outputs_of(&t, s).await;
+    assert_eq!(rows.len(), 3);
+    let meta: serde_json::Value = serde_json::from_str(rows[0].1.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        meta,
+        serde_json::json!({
+            "prefix": format!("{s}/{token}/1/"),
+            "streams": {
+                "user_stdout": {"size": 4, "saved": 4, "truncated": false},
+                "user_stderr": {"size": null, "saved": 4, "truncated": true},
+                "checker_stdout": {"size": null, "saved": null, "truncated": false, "error": "capture"},
+            }
+        })
+    );
+    assert_eq!(rows[1], (2, None));
+    let meta: serde_json::Value = serde_json::from_str(rows[2].1.as_deref().unwrap()).unwrap();
+    assert_eq!(meta["streams"]["user_stdout"]["error"], "upload");
+    assert_eq!(
+        meta["streams"]["user_stdout"]["saved"],
+        serde_json::Value::Null
+    );
+
+    let gcs = Gcs::new(&config(&bucket)).await.unwrap();
+    let body = gcs
+        .get(&bucket, &format!("{s}/{token}/1/user_stdout"), None)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"out\n");
+    let body = gcs
+        .get(&bucket, &format!("{s}/{token}/1/user_stderr"), None)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"xxxx");
+
+    // リジャッジされたら（トークンが変わったら）INSERT しない。
+    t.exec(&format!(
+        "UPDATE submissions SET status = 'WR', judge_token = NULL, lease_until = NULL WHERE id = {s}"
+    ))
+    .await;
+    let mut rep = SubmissionReporter::new(&db, &job.lease, vec![], Some(&store));
+    let e = rep.testcase(&case(4), &r, &outputs).await.unwrap_err();
+    assert!(matches!(e, JudgeError::LostLease), "{e:?}");
+    assert_eq!(outputs_of(&t, s).await.len(), 3);
     t.drop_db().await;
 }

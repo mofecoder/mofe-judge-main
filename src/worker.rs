@@ -21,7 +21,7 @@ use crate::judge::runner::{Cancel, Runner};
 use crate::lang::LanguagesFile;
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::slot::{CorePool, cpu_set, detect_slots};
-use crate::storage::{Cache, Gcs};
+use crate::storage::{Cache, Gcs, OutputStore};
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 /// 取れるジョブが無いときの待ち（今と同じ 1 秒）。
@@ -63,6 +63,15 @@ pub async fn run(config: Config) -> Result<()> {
     let worker_id = config.db.resolve_worker_id();
     let db = Db::connect(&db_url, worker_id.clone(), slots.len() as u32 * 2 + 4).await?;
     let gcs = Gcs::new(&config.gcs).await?;
+    let outputs = OutputStore::new(&config.gcs).await?;
+    match &outputs {
+        Some(o) => tracing::info!(
+            bucket = o.bucket(),
+            max_bytes = config.output.max_bytes,
+            "デバッグ提出の出力を保存する"
+        ),
+        None => tracing::info!("出力のバケットが無いので、デバッグ提出の出力は保存しない"),
+    }
     let cache = Cache::new(&config.cache.dir, &config.cache.sandbox_dir);
     let client = Client::new(&config.gojudge.url, config.gojudge.auth_token.clone());
     wait_for_gojudge(&client).await?;
@@ -98,6 +107,8 @@ pub async fn run(config: Config) -> Result<()> {
         toolchain,
         source_bucket: config.gcs.source_bucket.clone(),
         testcase_bucket: config.gcs.testcase_bucket.clone(),
+        outputs,
+        output_max_bytes: config.output.max_bytes,
     });
 
     match bench(&judge, &slots).await {

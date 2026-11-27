@@ -86,3 +86,32 @@ async fn follows_pages() {
         .collect();
     assert_eq!(names, [("p/a", 1, 10), ("p/b", 2, 20)]);
 }
+
+/// 出力の保存（S7b）も同じ再試行をする。
+#[tokio::test]
+async fn upload_retries_server_errors() {
+    use wiremock::matchers::query_param;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/upload/storage/v1/b/out/o"))
+        .and(query_param("uploadType", "media"))
+        .and(query_param("name", "1/TOKEN/2/user_stdout"))
+        .respond_with(ResponseTemplate::new(503))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/upload/storage/v1/b/out/o"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    gcs(&server)
+        .await
+        .upload("out", "1/TOKEN/2/user_stdout", "abc".into())
+        .await
+        .unwrap();
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.last().unwrap().body, b"abc");
+}

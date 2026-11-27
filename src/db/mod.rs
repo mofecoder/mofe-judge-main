@@ -19,6 +19,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 pub use acquire::{AcquireOutcome, Job};
 pub use lease::Verdict;
 pub use problem::{DEFAULT_CHECKER_PATH, Problem, Testcase};
+pub use results::NewTestcaseResult;
 pub use worker::WorkerInfo;
 
 /// lease の長さ（秒）。SQL の `INTERVAL 90 SECOND` と同じ値。

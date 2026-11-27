@@ -2,13 +2,17 @@
 //!
 //! S7 は提出（submissions）だけ。S10 でコードテスト（code_tests）の `CodeTestReporter` を足す。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use super::capture::{
+    Captured, ERROR_CAPTURE, ERROR_UPLOAD, OutputsMeta, StreamMeta, object_prefix,
+};
 use super::method::{Case, CaseResult};
 use super::runner::JudgeError;
 use super::scoring::{CaseScore, TestcaseSet, total_score};
 use super::status::JudgeStatus;
-use crate::db::{Db, Lease, Verdict};
+use crate::db::{Db, Lease, NewTestcaseResult, Verdict};
+use crate::storage::OutputStore;
 
 /// compile_error の上限（MySQL の TEXT は 65,535 バイト）。
 pub const COMPILE_ERROR_MAX: usize = 65_535;
@@ -27,8 +31,13 @@ pub enum Stage {
 pub trait Reporter {
     /// 判定の段階（CP、WIP）。
     async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
-    /// ケース1件の結果。
-    async fn testcase(&mut self, case: &Case, result: &CaseResult) -> Result<(), JudgeError>;
+    /// ケース1件の結果と、保存する出力（デバッグ提出のときだけ。S7b）。
+    async fn testcase(
+        &mut self,
+        case: &Case,
+        result: &CaseResult,
+        outputs: &[Captured],
+    ) -> Result<(), JudgeError>;
     /// 暫定結果（D1）。それまでで最も悪い結果が AC 以外になった・変わったときに呼ばれる。
     async fn provisional(&mut self, worst: JudgeStatus) -> Result<(), JudgeError>;
     /// コンパイルエラーで終わる（lease を手放す）。
@@ -37,16 +46,70 @@ pub trait Reporter {
     async fn finish(&mut self, results: &[(Case, CaseResult)]) -> Result<(), JudgeError>;
 }
 
-/// submissions と testcase_results に書く。
+/// submissions と testcase_results に書く。出力は [`OutputStore`] に保存する。
 pub struct SubmissionReporter<'a> {
     db: &'a Db,
     lease: &'a Lease,
     sets: Vec<TestcaseSet>,
+    outputs: Option<&'a OutputStore>,
 }
 
 impl<'a> SubmissionReporter<'a> {
-    pub fn new(db: &'a Db, lease: &'a Lease, sets: Vec<TestcaseSet>) -> Self {
-        Self { db, lease, sets }
+    pub fn new(
+        db: &'a Db,
+        lease: &'a Lease,
+        sets: Vec<TestcaseSet>,
+        outputs: Option<&'a OutputStore>,
+    ) -> Self {
+        Self {
+            db,
+            lease,
+            sets,
+            outputs,
+        }
+    }
+
+    /// 出力を保存し、`testcase_results.outputs` の JSON を返す。保存できなかったストリームは
+    /// `error` を書いて続ける（判定には影響させない）。保存先が無いか、出力が無ければ None。
+    async fn save_outputs(&self, testcase_id: i64, outputs: &[Captured]) -> Option<String> {
+        if outputs.is_empty() {
+            return None;
+        }
+        let Some(store) = self.outputs else {
+            tracing::warn!("出力の保存先が無いのに出力を取り出した（保存しない）");
+            return None;
+        };
+        let prefix = object_prefix(self.lease.id, self.lease.token.as_str(), testcase_id);
+        let mut streams = BTreeMap::new();
+        for c in outputs {
+            let name = c.stream.as_str();
+            let (saved, error) = match &c.data {
+                None => (None, Some(ERROR_CAPTURE)),
+                Some(data) => match store.put(&format!("{prefix}{name}"), data.clone()).await {
+                    Ok(()) => (Some(data.len() as u64), None),
+                    Err(e) => {
+                        tracing::warn!(
+                            submission_id = self.lease.id,
+                            testcase_id,
+                            stream = name,
+                            "出力を保存できない: {e}"
+                        );
+                        (None, Some(ERROR_UPLOAD))
+                    }
+                },
+            };
+            streams.insert(
+                name,
+                StreamMeta {
+                    size: c.size,
+                    saved,
+                    truncated: c.truncated,
+                    error,
+                },
+            );
+        }
+        let meta = OutputsMeta { prefix, streams };
+        Some(serde_json::to_string(&meta).expect("OutputsMeta は JSON にできる"))
     }
 }
 
@@ -90,16 +153,26 @@ impl Reporter for SubmissionReporter<'_> {
         Ok(self.db.set_status(self.lease, &Verdict::status(s)).await?)
     }
 
-    async fn testcase(&mut self, case: &Case, r: &CaseResult) -> Result<(), JudgeError> {
+    async fn testcase(
+        &mut self,
+        case: &Case,
+        r: &CaseResult,
+        outputs: &[Captured],
+    ) -> Result<(), JudgeError> {
+        // 保存してから、トークンを確かめる UPDATE と同じトランザクションで INSERT する。
+        let meta = self.save_outputs(case.testcase_id, outputs).await;
         Ok(self
             .db
             .insert_testcase_result(
                 self.lease,
-                case.testcase_id,
-                r.status.as_str(),
-                r.score,
-                r.time_ms,
-                r.memory_kb,
+                &NewTestcaseResult {
+                    testcase_id: case.testcase_id,
+                    status: r.status.as_str(),
+                    score: r.score,
+                    execution_time: r.time_ms,
+                    execution_memory: r.memory_kb,
+                    outputs: meta.as_deref(),
+                },
             )
             .await?)
     }

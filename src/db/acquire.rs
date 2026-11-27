@@ -11,6 +11,8 @@ pub struct Job {
     pub path: String,
     pub lang: String,
     pub judge_attempts: i8,
+    /// 何を保存するか（NULL は保存しない、`all` はデバッグ提出。S7b）
+    pub output_capture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,7 +132,7 @@ impl Db {
     async fn load_acquired(&self, token: JudgeToken) -> Result<AcquireOutcome> {
         let mut tx = self.pool.begin().await?;
         let row = sqlx::query!(
-            "SELECT id, user_id, problem_id, path, lang, status, judge_attempts
+            "SELECT id, user_id, problem_id, path, lang, status, judge_attempts, output_capture
              FROM submissions
              WHERE judge_token = ? AND deleted_at IS NULL
              FOR UPDATE",
@@ -183,6 +185,7 @@ impl Db {
             path: row.path,
             lang: row.lang,
             judge_attempts: row.judge_attempts,
+            output_capture: row.output_capture,
         }))
     }
 }

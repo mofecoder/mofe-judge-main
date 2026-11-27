@@ -136,3 +136,50 @@ async fn connection_refused_is_transport() {
     let c = Client::new("http://127.0.0.1:1", None);
     assert!(matches!(c.version().await, Err(Error::Transport(_))));
 }
+
+/// デバッグ提出（S7b）: 先頭だけ読み、Content-Length を元の大きさにする。
+#[tokio::test]
+async fn get_file_head_truncates() {
+    let server = MockServer::start().await;
+    let body = vec![b'x'; 100_000];
+    Mock::given(method("GET"))
+        .and(path("/file/BIG"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/file/SMALL"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"c\xffd".to_vec()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/file/GONE"))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_raw(fixture("file_not_found_http404.json"), "application/json"),
+        )
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+
+    let h = c.get_file_head("BIG", 1000).await.unwrap();
+    assert_eq!(h.data.len(), 1000);
+    assert_eq!(h.size, Some(100_000));
+    assert!(h.truncated);
+
+    // UTF-8 でないバイトもそのまま。
+    let h = c.get_file_head("SMALL", 1000).await.unwrap();
+    assert_eq!(&h.data[..], b"c\xffd");
+    assert_eq!(h.size, Some(3));
+    assert!(!h.truncated);
+
+    // ちょうど上限の大きさは途中までではない。
+    let h = c.get_file_head("SMALL", 3).await.unwrap();
+    assert_eq!(&h.data[..], b"c\xffd");
+    assert!(!h.truncated);
+
+    assert!(matches!(
+        c.get_file_head("GONE", 10).await,
+        Err(Error::FileNotFound(_))
+    ));
+}

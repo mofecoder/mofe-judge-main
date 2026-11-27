@@ -3,5 +3,5 @@
 pub mod client;
 pub mod types;
 
-pub use client::{Client, Error};
+pub use client::{Client, Error, FileHead};
 pub use types::*;

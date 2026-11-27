@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use super::capture::Capture;
 use super::job::{Reporter, Stage, SubmissionReporter};
 use super::method::{Batch, Case, CaseContext, CaseResult, JudgeMethod};
 use super::program;
@@ -19,7 +20,7 @@ use crate::gojudge::Client;
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
 use crate::slot::{CorePool, cpu_set};
-use crate::storage::{Cache, Gcs, sync_testcases};
+use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
 
 /// lease を延ばす間隔。
 pub const EXTEND_INTERVAL: Duration = Duration::from_secs(30);
@@ -36,6 +37,10 @@ pub struct Judge {
     pub toolchain: String,
     pub source_bucket: String,
     pub testcase_bucket: String,
+    /// デバッグ提出の出力の保存先（無ければ保存しない。S7b）
+    pub outputs: Option<OutputStore>,
+    /// ストリーム1つにつき保存する上限
+    pub output_max_bytes: u64,
 }
 
 /// 判定する slot（自分のコアと、コンパイルのときに借りるコアのプール）。
@@ -51,6 +56,8 @@ pub struct Plan<'a> {
     pub limits: RunLimits,
     pub cases: Vec<Case>,
     pub method: JudgeMethod,
+    /// 何を保存するか（S7b）
+    pub capture: Capture,
 }
 
 /// 1件の判定がどう終わったか（ログとテスト用）。
@@ -153,7 +160,7 @@ async fn run_submission(
     let db = &judge.db;
     let lease = &job.lease;
     let sets = db.testcase_sets(job.problem_id).await?;
-    let mut reporter = SubmissionReporter::new(db, lease, sets);
+    let mut reporter = SubmissionReporter::new(db, lease, sets, judge.outputs.as_ref());
     reporter.stage(Stage::Compiling).await?;
 
     let lang = judge
@@ -202,6 +209,11 @@ async fn run_submission(
         },
         cases,
         method,
+        // 保存先が無ければ、列の値によらず保存しない。
+        capture: match judge.outputs {
+            Some(_) => Capture::from_column(job.output_capture.as_deref(), judge.output_max_bytes),
+            None => Capture::none(),
+        },
     };
     execute(runner, slot, &plan, &mut reporter).await
 }
@@ -271,12 +283,14 @@ pub async fn execute<R: Reporter>(
         copy_in: &copy_in,
         limits: plan.limits,
         cpu_set: &core_set,
+        capture: &plan.capture,
     };
     let mut results: Vec<(Case, CaseResult)> = Vec::with_capacity(plan.cases.len());
     let mut worst = JudgeStatus::AC;
     for case in &plan.cases {
-        let r = plan.method.execute(&cx, case).await?;
-        reporter.testcase(case, &r).await?;
+        let outcome = plan.method.execute(&cx, case).await?;
+        let r = outcome.result;
+        reporter.testcase(case, &r, &outcome.outputs).await?;
         let next = worst.worse(r.status);
         if next != worst {
             worst = next;

@@ -154,6 +154,20 @@ pub fn run(
     }
 }
 
+/// 実行のリクエストの stderr の上限を変える（デバッグ提出で `user_stderr` を保存するとき）。
+pub fn with_stderr_max(mut req: Request, max: u64) -> Request {
+    for cmd in &mut req.cmd {
+        for f in cmd.files.iter_mut().flatten() {
+            if let CmdFile::Collector { name, max: m, .. } = f
+                && name == "stderr"
+            {
+                *m = max;
+            }
+        }
+    }
+    req
+}
+
 pub const PROGRAM_CPU_LIMIT: u64 = 10 * SEC;
 pub const PROGRAM_CLOCK_LIMIT: u64 = 20 * SEC;
 pub const PROGRAM_MEMORY_LIMIT: u64 = GIB;

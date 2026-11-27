@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 pub use batch::Batch;
 
+use super::capture::{Capture, Captured};
 use super::runner::{JudgeError, Runner};
 use super::status::JudgeStatus;
 use crate::gojudge::{CmdFile, RunResult};
@@ -49,6 +50,13 @@ impl CaseResult {
     }
 }
 
+/// ケース1件の結果と、保存するために取り出した出力（デバッグ提出のときだけ）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaseOutcome {
+    pub result: CaseResult,
+    pub outputs: Vec<Captured>,
+}
+
 /// 判定方式が使う、提出ごとに共通のもの。
 pub struct CaseContext<'a> {
     pub runner: &'a Runner,
@@ -57,6 +65,8 @@ pub struct CaseContext<'a> {
     pub copy_in: &'a BTreeMap<String, CmdFile>,
     pub limits: RunLimits,
     pub cpu_set: &'a str,
+    /// 何を保存するか（S7b）
+    pub capture: &'a Capture,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +79,7 @@ impl JudgeMethod {
         &self,
         cx: &CaseContext<'_>,
         case: &Case,
-    ) -> Result<CaseResult, JudgeError> {
+    ) -> Result<CaseOutcome, JudgeError> {
         match self {
             Self::Batch(b) => b.execute(cx, case).await,
         }

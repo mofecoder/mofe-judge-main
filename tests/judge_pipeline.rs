@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mofe_judge_worker::gojudge::Client;
+use mofe_judge_worker::judge::capture::{Capture, Captured};
 use mofe_judge_worker::judge::job::{Reporter, Stage};
 use mofe_judge_worker::judge::method::{Batch, Case, CaseResult, JudgeMethod};
 use mofe_judge_worker::judge::pipeline::{Plan, Slot, execute};
@@ -25,11 +26,25 @@ impl Reporter for Recorder {
         self.0.push(format!("stage {stage:?}"));
         Ok(())
     }
-    async fn testcase(&mut self, case: &Case, r: &CaseResult) -> Result<(), JudgeError> {
+    async fn testcase(
+        &mut self,
+        case: &Case,
+        r: &CaseResult,
+        outputs: &[Captured],
+    ) -> Result<(), JudgeError> {
         self.0.push(format!(
             "testcase {} {} {:?} {}ms {}KB",
             case.name, r.status, r.score, r.time_ms, r.memory_kb
         ));
+        for c in outputs {
+            self.0.push(format!(
+                "  {} {:?} size={:?} truncated={}",
+                c.stream.as_str(),
+                c.data.as_deref().map(String::from_utf8_lossy),
+                c.size,
+                c.truncated
+            ));
+        }
         Ok(())
     }
     async fn provisional(&mut self, worst: JudgeStatus) -> Result<(), JudgeError> {
@@ -96,7 +111,8 @@ fn fake_gojudge(compile: Value) -> impl Fn(&wiremock::Request) -> ResponseTempla
             let mut n = n.lock().unwrap();
             *n += 1;
             json!([{"status":"Accepted","exitStatus":0,"time":3_000_000,"runTime":5_500_000,
-                    "memory":2_048_000,"fileIds":{"stdout":format!("OUT{n}")}}])
+                    "memory":2_048_000,"files":{"stderr":format!("err{n}")},
+                    "fileIds":{"stdout":format!("OUT{n}")}}])
         } else {
             compile.clone()
         };
@@ -115,7 +131,44 @@ async fn server(compile: Value) -> MockServer {
         .respond_with(ResponseTemplate::new(200))
         .mount(&server)
         .await;
+    // 提出の stdout（デバッグ提出で先頭を読む）。
+    Mock::given(method("GET"))
+        .respond_with(|req: &wiremock::Request| {
+            let id = req.url.path().trim_start_matches("/file/");
+            ResponseTemplate::new(200).set_body_string(format!("stdout of {id}"))
+        })
+        .mount(&server)
+        .await;
     server
+}
+
+fn batch_plan<'a>(langs: &'a LanguagesFile, capture: Capture) -> Plan<'a> {
+    Plan {
+        lang: langs.find("python").unwrap(),
+        source: "print(1)".into(),
+        limits: RunLimits {
+            time_limit_ms: 1000,
+            memory_limit: 1_024_000 * 1024,
+        },
+        cases: cases(),
+        method: JudgeMethod::Batch(Batch {
+            checker: "/cache/checker/abc".into(),
+        }),
+        capture,
+    }
+}
+
+/// `/run` のうち提出の実行（copyOutCached が stdout）のリクエスト。
+async fn run_requests(server: &MockServer) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|q| q.url.path() == "/run")
+        .map(|q| serde_json::from_slice::<Value>(&q.body).unwrap())
+        .filter(|b| b["cmd"][0]["copyOutCached"] == json!(["stdout"]))
+        .collect()
 }
 
 async fn deleted(server: &MockServer) -> Vec<String> {
@@ -144,6 +197,7 @@ async fn batch_cases_are_reported_in_order() {
         method: JudgeMethod::Batch(Batch {
             checker: "/cache/checker/abc".into(),
         }),
+        capture: Capture::none(),
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
@@ -192,6 +246,7 @@ async fn compile_error_stops_before_running() {
         method: JudgeMethod::Batch(Batch {
             checker: "/cache/checker/abc".into(),
         }),
+        capture: Capture::none(),
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default())
@@ -235,6 +290,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
         method: JudgeMethod::Batch(Batch {
             checker: "/cache/checker/abc".into(),
         }),
+        capture: Capture::none(),
     };
     let pool = CorePool::new([5]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
@@ -262,4 +318,80 @@ async fn compile_artifacts_are_kept_until_cleanup() {
     assert!(!deleted(&server).await.contains(&"BIN1".to_string()));
     runner.cleanup().await;
     assert!(deleted(&server).await.contains(&"BIN1".to_string()));
+}
+
+/// デバッグ提出（S7b）: 方針 all なら、ケースごとに提出と checker のストリームが Reporter に渡る。
+/// stderr の上限は保存の上限まで上がり、stdout は fileId を消す前に読む。
+#[tokio::test]
+async fn capture_all_passes_streams() {
+    let server = server(json!(null)).await;
+    let langs = languages();
+    let plan = batch_plan(&langs, Capture::all(6));
+    let pool = CorePool::new([]);
+    let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+    let mut rec = Recorder::default();
+    execute(
+        &runner,
+        &Slot {
+            core: 3,
+            pool: &pool,
+        },
+        &plan,
+        &mut rec,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        rec.0[..7],
+        [
+            "stage Running",
+            "testcase 01 AC Some(10) 5ms 2000KB",
+            // 「stdout of OUT1」の先頭 6 バイト。大きさは Content-Length。
+            r#"  user_stdout Some("stdout") size=Some(14) truncated=true"#,
+            r#"  user_stderr Some("err1") size=Some(4) truncated=false"#,
+            r#"  checker_stdout Some("MofeJu") size=Some(21) truncated=true"#,
+            r#"  checker_stderr Some("ok 1 n") size=Some(11) truncated=true"#,
+            "testcase 02 WA None 5ms 2000KB",
+        ]
+    );
+    assert_eq!(rec.0.last().unwrap(), "finish 3");
+    for r in run_requests(&server).await {
+        assert_eq!(r["cmd"][0]["files"][2]["max"], 6, "stderr の上限");
+    }
+    assert_eq!(deleted(&server).await, ["OUT1", "OUT2", "OUT3"]);
+    assert_eq!(runner.tracked(), 0);
+}
+
+/// 通常の提出（方針 NULL）は何も取り出さない。stderr の上限は 4 KiB のまま、stdout も読まない。
+#[tokio::test]
+async fn capture_none_takes_nothing() {
+    let server = server(json!(null)).await;
+    let langs = languages();
+    let plan = batch_plan(&langs, Capture::from_column(None, 1024 * 1024));
+    let pool = CorePool::new([]);
+    let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+    let mut rec = Recorder::default();
+    execute(
+        &runner,
+        &Slot {
+            core: 3,
+            pool: &pool,
+        },
+        &plan,
+        &mut rec,
+    )
+    .await
+    .unwrap();
+    assert!(rec.0.iter().all(|l| !l.starts_with("  ")), "{:?}", rec.0);
+    for r in run_requests(&server).await {
+        assert_eq!(r["cmd"][0]["files"][2]["max"], 4096);
+    }
+    let gets = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|q| q.method.as_str() == "GET")
+        .count();
+    assert_eq!(gets, 0);
 }

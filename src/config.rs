@@ -17,9 +17,26 @@ pub struct Config {
     pub gcs: GcsConfig,
     pub cache: CacheConfig,
     pub worker: WorkerConfig,
+    pub output: OutputConfig,
     /// 判定に使う CPU コア（cpuSetLimit に渡す番号）。slot 1 つにつき 1 コア。
     /// 空なら thread_siblings_list から物理コアごとに1つ選ぶ（コア 0 の物理コアは除く）。
     pub slots: Vec<u32>,
+}
+
+/// デバッグ提出の出力の保存（S7b）。保存先のバケットは `[gcs] output_bucket`。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    /// ストリーム1つにつき保存する上限（超えたら先頭だけ）。
+    pub max_bytes: u64,
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            max_bytes: crate::judge::capture::DEFAULT_MAX_BYTES,
+        }
+    }
 }
 
 /// worker のイメージに同梱する languages.toml の場所。
@@ -127,6 +144,9 @@ pub struct GcsConfig {
     pub source_bucket: String,
     /// `<uuid>/input|output/<name>`。
     pub testcase_bucket: String,
+    /// デバッグ提出の出力（`<submission_id>/<judge_token>/<testcase_id>/<stream>`）。
+    /// 空なら出力を保存しない。
+    pub output_bucket: String,
     /// 既定以外（fake-gcs-server など）なら認証しない。
     pub endpoint: String,
     /// サービスアカウント鍵。無ければ gcp_auth の既定の探し方に任せる。
@@ -138,6 +158,7 @@ impl Default for GcsConfig {
         Self {
             source_bucket: "cafecoder-submit-source".into(),
             testcase_bucket: "cafecoder-testcase".into(),
+            output_bucket: String::new(),
             endpoint: GCS_DEFAULT_ENDPOINT.into(),
             credentials: None,
         }
@@ -208,6 +229,10 @@ impl Config {
                 "MOFE_DB_WORKER_ID" => self.db.worker_id = Some(value),
                 "MOFE_GCS_SOURCE_BUCKET" => self.gcs.source_bucket = value,
                 "MOFE_GCS_TESTCASE_BUCKET" => self.gcs.testcase_bucket = value,
+                "MOFE_GCS_OUTPUT_BUCKET" => self.gcs.output_bucket = value,
+                "MOFE_OUTPUT_MAX_BYTES" => {
+                    self.output.max_bytes = value.parse().context("MOFE_OUTPUT_MAX_BYTES は整数")?
+                }
                 "MOFE_GCS_ENDPOINT" => self.gcs.endpoint = value,
                 "MOFE_GCS_CREDENTIALS" => self.gcs.credentials = Some(value.into()),
                 "MOFE_CACHE_DIR" => self.cache.dir = value.into(),
@@ -281,6 +306,7 @@ worker_id = "w1"
 [gcs]
 source_bucket = "s"
 testcase_bucket = "t"
+output_bucket = "o"
 endpoint = "http://fake-gcs:4443"
 credentials = "/etc/mofe-judge/gcs.json"
 [cache]
@@ -290,6 +316,8 @@ max_bytes = 100
 [worker]
 image_tag = "2611"
 languages = "/l.toml"
+[output]
+max_bytes = 2048
 "#,
         )
         .unwrap();
@@ -299,6 +327,8 @@ languages = "/l.toml"
         assert_eq!(c.db.worker_id.as_deref(), Some("w1"));
         assert_eq!(c.gcs.source_bucket, "s");
         assert_eq!(c.gcs.testcase_bucket, "t");
+        assert_eq!(c.gcs.output_bucket, "o");
+        assert_eq!(c.output.max_bytes, 2048);
         assert_eq!(c.gcs.endpoint, "http://fake-gcs:4443");
         assert_eq!(c.gcs.credentials, Some("/etc/mofe-judge/gcs.json".into()));
         assert_eq!(c.cache.sandbox_dir, PathBuf::from("/sc"));
@@ -332,6 +362,8 @@ languages = "/l.toml"
             ("MOFE_GCS_TESTCASE_BUCKET", "tc"),
             ("MOFE_WORKER_IMAGE_TAG", "sha-1"),
             ("MOFE_WORKER_LANGUAGES", "/x.toml"),
+            ("MOFE_GCS_OUTPUT_BUCKET", "out"),
+            ("MOFE_OUTPUT_MAX_BYTES", "4096"),
             ("MOFE_UNKNOWN", "ignored"),
             ("PATH", "/bin"),
         ]))
@@ -345,6 +377,8 @@ languages = "/l.toml"
         assert_eq!(c.gcs.testcase_bucket, "tc");
         assert_eq!(c.worker.image_tag, "sha-1");
         assert_eq!(c.worker.languages, PathBuf::from("/x.toml"));
+        assert_eq!(c.gcs.output_bucket, "out");
+        assert_eq!(c.output.max_bytes, 4096);
         c.apply_env(env(&[("MOFE_SLOTS", "")])).unwrap();
         assert!(c.slots.is_empty());
     }
@@ -354,6 +388,8 @@ languages = "/l.toml"
         let g = GcsConfig::default();
         assert_eq!(g.source_bucket, "cafecoder-submit-source");
         assert_eq!(g.testcase_bucket, "cafecoder-testcase");
+        assert_eq!(g.output_bucket, "", "既定は保存しない");
+        assert_eq!(OutputConfig::default().max_bytes, 1024 * 1024);
         assert_eq!(g.endpoint, GCS_DEFAULT_ENDPOINT);
     }
 

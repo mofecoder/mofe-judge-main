@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, user_id, problem_id, path, lang, status, judge_attempts\n             FROM submissions\n             WHERE judge_token = ? AND deleted_at IS NULL\n             FOR UPDATE",
+  "query": "SELECT id, user_id, problem_id, path, lang, status, judge_attempts, output_capture\n             FROM submissions\n             WHERE judge_token = ? AND deleted_at IS NULL\n             FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -114,6 +114,22 @@
             "name": "judge_attempts"
           }
         }
+      },
+      {
+        "ordinal": 7,
+        "name": "output_capture",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 45,
+          "max_size": 64
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.submissions",
+            "name": "output_capture"
+          }
+        }
       }
     ],
     "parameters": {
@@ -126,8 +142,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "22eb8f50c56344d4fb1eb5d366a48c86fbb733508bb1451494b6219ea91b16c4"
+  "hash": "f7c8bfbc485a014d55a9240acd0a72478052ddf662cab9034bd24898349f492c"
 }

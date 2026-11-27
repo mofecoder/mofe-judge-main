@@ -131,6 +131,8 @@
   - 異常終了（TLE、RE、MLE、OLE）でも stdout の fileId と stderr は返るので、判定の status によらず保存する。checker を動かさなかったケースは checker のストリームを載せない（設計どおり）。
   - collector は `max` + 1 バイトまで返すので、保存は `max_bytes` で切る。stdout が上限（64 MiB）を超えた OLE のときのファイルと Content-Length は `max` + 1 なので、`user_stdout` の `size` は null にする（元の大きさは分からない）。
   - copyOut（JSON の文字列）で受け取る `user_stderr`、`checker_stdout`、`checker_stderr` は、UTF-8 でないバイトが U+FFFD に置き換わったもの。`user_stdout` だけは `GET /file` でバイトのまま。画面で見る用途なので、このまま受け入れる（バイトのまま要るようになったら、stderr も copyOutCached にして `GET /file` で読む）。
+- 2026-11-28（S7b）**変更: testcase_results.outputs は text**: 設計では json 型としていたが、本番の DB（MariaDB 10.0.19）には json 型が無い（MariaDB 10.2.7 から。それより前の版では migration が失敗する）。`text`（NULL 可）に JSON の文字列を入れる。Rails は読むときに `JSON.parse` する。backend の migration は `db/migrate/20261128120000_add_output_capture.rb`。
+- 2026-11-28（S7b）**outputs の error の値**: 設計の `"upload"`（保存できなかった）に加えて、`"capture"`（go-judge から取り出せなかった。`GET /file` の失敗など）を足した。どちらも `saved` は null で、画面では「保存できなかった」と出す。
 - 2026-11-28（S7c）**通知**（ユーザーの要望）: 新しい段階 **S7c**（S7b の後、S8 の前。judge だけ）。提出が IE になったとき、判定待ちが詰まったとき、judge が落ちた・固まったときに Discord で知らせる。詳細設計 ②-9（第4版）。
   - **検討した方式と結論**:
 

@@ -19,6 +19,17 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// [`Client::get_file_head`] の結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHead {
+    /// 先頭 `max_bytes` バイトまで
+    pub data: bytes::Bytes,
+    /// Content-Length
+    pub size: Option<u64>,
+    /// `max_bytes` より長かったか
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Client {
     http: reqwest::Client,
@@ -79,6 +90,43 @@ impl Client {
     pub async fn get_file(&self, id: &str) -> Result<Vec<u8>> {
         self.send(self.req(reqwest::Method::GET, &format!("/file/{id}")))
             .await
+    }
+
+    /// `GET /file/{id}` の先頭 `max_bytes` バイトだけを読む（残りは読まずに接続を閉じる）。
+    /// size は Content-Length（無ければ None）。
+    pub async fn get_file_head(&self, id: &str, max_bytes: u64) -> Result<FileHead> {
+        let mut resp = self
+            .req(reqwest::Method::GET, &format!("/file/{id}"))
+            .send()
+            .await
+            .map_err(Error::Transport)?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.bytes().await.map_err(Error::Transport)?;
+            let text = String::from_utf8_lossy(&body).into_owned();
+            if status == StatusCode::NOT_FOUND
+                && let Ok(msg) = serde_json::from_str::<String>(&text)
+            {
+                return Err(Error::FileNotFound(msg));
+            }
+            return Err(Error::Http { status, body: text });
+        }
+        let size = resp.content_length();
+        let max = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+        let mut data = Vec::new();
+        while data.len() < max {
+            match resp.chunk().await.map_err(Error::Transport)? {
+                Some(chunk) => data.extend_from_slice(&chunk),
+                None => break,
+            }
+        }
+        let truncated = data.len() > max || size.is_some_and(|s| s > max_bytes);
+        data.truncate(max);
+        Ok(FileHead {
+            data: data.into(),
+            size,
+            truncated,
+        })
     }
 
     /// `DELETE /file/{id}`

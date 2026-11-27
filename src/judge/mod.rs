@@ -1,5 +1,6 @@
 //! 判定（詳細設計 ②-1、②-5、②-8）。
 
+pub mod capture;
 pub mod job;
 pub mod method;
 pub mod pipeline;

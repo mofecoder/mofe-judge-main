@@ -3,7 +3,9 @@
 mod common;
 
 use common::TestDb;
-use mofe_judge_worker::db::{AcquireOutcome, DEFAULT_CHECKER_PATH, DbError, Job, Verdict};
+use mofe_judge_worker::db::{
+    AcquireOutcome, DEFAULT_CHECKER_PATH, DbError, Job, NewTestcaseResult, Verdict,
+};
 
 macro_rules! test_db {
     () => {
@@ -18,6 +20,23 @@ fn acquired(o: AcquireOutcome) -> Job {
     match o {
         AcquireOutcome::Acquired(j) => j,
         other => panic!("確保できなかった: {other:?}"),
+    }
+}
+
+fn row(
+    testcase_id: i64,
+    status: &str,
+    score: Option<i64>,
+    execution_time: i32,
+    execution_memory: i32,
+) -> NewTestcaseResult<'_> {
+    NewTestcaseResult {
+        testcase_id,
+        status,
+        score,
+        execution_time,
+        execution_memory,
+        outputs: None,
     }
 }
 
@@ -173,7 +192,7 @@ async fn rejudge_loses_lease() {
     let db = t.db("w");
     let job = acquired(db.acquire().await.unwrap());
     db.extend(&job.lease).await.unwrap();
-    db.insert_testcase_result(&job.lease, 1, "AC", Some(100), 10, 1024)
+    db.insert_testcase_result(&job.lease, &row(1, "AC", Some(100), 10, 1024))
         .await
         .unwrap();
     assert_eq!(t.count_results(s).await, 1);
@@ -203,7 +222,7 @@ async fn rejudge_loses_lease() {
     ));
     // INSERT はロールバックされる。
     assert!(matches!(
-        db.insert_testcase_result(&job.lease, 2, "WA", None, 10, 1024)
+        db.insert_testcase_result(&job.lease, &row(2, "WA", None, 10, 1024))
             .await,
         Err(DbError::LostLease)
     ));
@@ -327,7 +346,7 @@ async fn acquire_clears_previous_results() {
     let db = t.db("w");
     let job = acquired(db.acquire().await.unwrap());
     for tc in 1..=3 {
-        db.insert_testcase_result(&job.lease, tc, "AC", None, 1, 1)
+        db.insert_testcase_result(&job.lease, &row(tc, "AC", None, 1, 1))
             .await
             .unwrap();
     }
