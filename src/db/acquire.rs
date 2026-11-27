@@ -24,17 +24,65 @@ pub enum AcquireOutcome {
     Empty,
 }
 
+/// 1回の `acquire` で確保を試す回数。
+const ACQUIRE_TRIES: usize = 3;
+
+/// ロックの競合（1213 デッドロック、1205 ロック待ちのタイムアウト）か。
+/// どちらもその文は取り消されているので、やり直せばよい。
+fn is_lock_conflict(e: &DbError) -> bool {
+    let DbError::Sqlx(e) = e else { return false };
+    e.as_database_error()
+        .and_then(|d| d.try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>())
+        .is_some_and(|d| matches!(d.number(), 1205 | 1213))
+}
+
 impl Db {
-    /// lease 切れの回収 → 通常のジョブの順に試す。両方0行なら、すぐにもう1回だけ試す
-    /// （同時に同じ行を狙って負けた場合、次の行が残っているかもしれないため）。
+    /// lease 切れの回収 → WJ → WR（リジャッジ）の順に試す。
+    ///
+    /// 取れなかったら、すぐにもう1回試す（同時に同じ行を狙って負けた場合、次の行が残っている
+    /// かもしれないため）。ロックの競合と、確保した直後にリジャッジされた（`load_acquired` が
+    /// 0行）場合も、その回は取れなかったものとしてやり直す。`ACQUIRE_TRIES` 回とも取れなければ
+    /// Empty（slot はすぐに次を試す）。
     pub async fn acquire(&self) -> Result<AcquireOutcome> {
-        for _ in 0..2 {
+        for _ in 0..ACQUIRE_TRIES {
             let token = JudgeToken::generate();
-            if self.try_reclaim(&token).await? || self.try_take_new(&token).await? {
-                return self.load_acquired(token).await;
+            match self.try_take(&token).await {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) if is_lock_conflict(&e) => {
+                    tracing::debug!("確保でロックが競合した（やり直す）: {e}");
+                    continue;
+                }
+                Err(e) => return Err(e),
+            }
+            match self.load_acquired_retrying(&token).await {
+                Err(DbError::LostLease) => {
+                    tracing::debug!("確保した直後に lease を失った（やり直す）");
+                }
+                r => return r,
             }
         }
         Ok(AcquireOutcome::Empty)
+    }
+
+    async fn try_take(&self, token: &JudgeToken) -> Result<bool> {
+        Ok(self.try_reclaim(token).await?
+            || self.try_take_status(token, "WJ").await?
+            || self.try_take_status(token, "WR").await?)
+    }
+
+    /// `load_acquired` をロックの競合のときだけやり直す（行はもうこのトークンで確保している）。
+    async fn load_acquired_retrying(&self, token: &JudgeToken) -> Result<AcquireOutcome> {
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            match self.load_acquired(token.clone()).await {
+                Err(e) if tries < ACQUIRE_TRIES && is_lock_conflict(&e) => {
+                    tracing::debug!("確保した行の読み込みでロックが競合した（やり直す）: {e}");
+                }
+                r => return r,
+            }
+        }
     }
 
     /// (a) lease が切れた提出を回収する。
@@ -55,19 +103,22 @@ impl Db {
         Ok(r.rows_affected() > 0)
     }
 
-    /// (b) 判定待ちの提出を取る。WJ を WR（リジャッジ）より先に、古い順に。
+    /// (b) 判定待ちの提出（`status` は WJ か WR）を古い順に取る。
+    /// WJ と WR を1つの文で `ORDER BY (status = 'WR'), updated_at` にすると index
+    /// `[status, updated_at]` が使えず、判定待ちの行をすべて読んでロックするので、分けて呼ぶ。
     /// 新規とリジャッジ後は judge_attempts が 0 なので 1 になる。abandon の後は数え続ける。
-    async fn try_take_new(&self, token: &JudgeToken) -> Result<bool> {
+    async fn try_take_status(&self, token: &JudgeToken, status: &str) -> Result<bool> {
         let r = sqlx::query!(
             "UPDATE submissions
              SET judge_token = ?, judge_worker = ?,
                  lease_until = NOW(6) + INTERVAL 90 SECOND,
                  judge_attempts = judge_attempts + 1
-             WHERE judge_token IS NULL AND status IN ('WJ', 'WR') AND deleted_at IS NULL
-             ORDER BY (status = 'WR'), updated_at
+             WHERE status = ? AND judge_token IS NULL AND deleted_at IS NULL
+             ORDER BY updated_at
              LIMIT 1",
             token.as_str(),
             self.worker_id,
+            status,
         )
         .execute(&self.pool)
         .await?;
@@ -100,7 +151,7 @@ impl Db {
             sqlx::query!(
                 "UPDATE submissions
                  SET status = 'IE', judge_token = NULL, lease_until = NULL, updated_at = NOW(6)
-                 WHERE id = ? AND judge_token = ?",
+                 WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
                 row.id,
                 token.as_str(),
             )

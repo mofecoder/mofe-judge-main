@@ -41,26 +41,35 @@ async fn concurrent_workers_get_distinct_jobs() {
     assert_eq!(got, vec![only]);
     assert!(outcomes.contains(&AcquireOutcome::Empty));
 
-    // 8件を 12 の worker が同時に取る。どれも1回だけ取られる。
+    // WJ と WR を 30 件ずつ、24 の worker が Empty になるまで取り続ける。
+    // どれも1回だけ取られ、ロックの競合（1213 / 1205）は Err にならない。
     let mut ids = Vec::new();
-    for i in 0..8 {
-        ids.push(t.insert_submission(p, "WJ", 100 - i).await);
+    for i in 0..60 {
+        let status = if i % 2 == 0 { "WJ" } else { "WR" };
+        ids.push(t.insert_submission(p, status, 1000 - i).await);
     }
     let mut set = tokio::task::JoinSet::new();
-    for i in 0..12 {
+    for i in 0..24 {
         let db = t.db(&format!("w{i}"));
-        set.spawn(async move { db.acquire().await });
+        set.spawn(async move {
+            let mut got = Vec::new();
+            loop {
+                match db.acquire().await.unwrap() {
+                    AcquireOutcome::Acquired(j) => got.push(j.lease.id),
+                    AcquireOutcome::Empty => return got,
+                    other => panic!("{other:?}"),
+                }
+            }
+        });
     }
-    let mut got: Vec<i64> = set
-        .join_all()
-        .await
-        .into_iter()
-        .filter_map(|r| match r.unwrap() {
-            AcquireOutcome::Acquired(j) => Some(j.lease.id),
-            _ => None,
-        })
-        .collect();
+    let mut got: Vec<i64> = set.join_all().await.into_iter().flatten().collect();
+    // 競合で Empty を返した worker がいても、残りは1つの worker で取りきれる。
+    let db = t.db("w-last");
+    while let AcquireOutcome::Acquired(j) = db.acquire().await.unwrap() {
+        got.push(j.lease.id);
+    }
     got.sort();
+    ids.sort();
     assert_eq!(got, ids);
     t.drop_db().await;
 }
@@ -100,6 +109,28 @@ async fn wj_before_wr() {
     assert_eq!(first.lease.id, wj);
     assert_eq!(second.lease.id, wr);
     assert_eq!(second.lease.requeue_status, "WR");
+    t.drop_db().await;
+}
+
+/// WJ を取る UPDATE は index `[status, updated_at]` の WJ の範囲だけを読むので、
+/// 別のトランザクションが WR の行をロックしていても待たない。
+#[tokio::test]
+async fn taking_wj_does_not_wait_for_locked_wr() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let wr = t.insert_submission(p, "WR", 100).await;
+    let wj = t.insert_submission(p, "WJ", 1).await;
+    let mut tx = t.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM submissions WHERE id = ? FOR UPDATE")
+        .bind(wr)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    let got = tokio::time::timeout(std::time::Duration::from_secs(10), t.db("w").acquire())
+        .await
+        .expect("WR の行のロックを待った");
+    assert_eq!(acquired(got.unwrap()).lease.id, wj);
+    tx.rollback().await.unwrap();
     t.drop_db().await;
 }
 
