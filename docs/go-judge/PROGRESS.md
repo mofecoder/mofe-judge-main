@@ -11,7 +11,7 @@
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 完了     | 2026-11-27 | judge 20f662f..284bd45（e2e.yml run 45963364584） |
-| S7b  | 完了（Actions 未確認） | 2026-11-28 | judge 22369ba..a0ef768 / backend eb4252b..cfdee44 / frontend 7c53f4a..3355c82 |
+| S7b  | 完了     | 2026-11-28 | judge 22369ba..a0ef768（e2e.yml run 46045170011） / backend eb4252b..cfdee44 / frontend 7c53f4a..3355c82 |
 | S7c  | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
@@ -152,10 +152,13 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
 - backend: 提出の `?debug=1`（admin_or_writer? でなければ 403）、`Api::SubmissionPolicy#output_streams`、出力の API `GET /api/contests/:slug/submissions/:id/testcase_results/:testcase_result_id/outputs/:stream`（403 / 404 / 410 / 200）、シリアライザの `debug` と `outputs`、順位表からデバッグ提出を除く、`docs/api-docs.yaml`。`bin/rails test` 514 件成功、migrate → rollback → migrate で schema.rb が戻る。
 - frontend（`feature/go-judge` を master から作った）: 提出フォームのチェックボックス（`NUXT_PUBLIC_DEBUG_SUBMISSION` が true のときだけ）、一覧と詳細の「デバッグ」の印、ジャッジ結果の表で出力を開閉（開いたときだけ取得、途中まで・期限切れ・保存失敗の表示、ダウンロード）。`pnpm lint`（警告は既存の 10 件だけ）と `pnpm build` が通る。`.vue` の型チェック（vue-tsc）は入っていないのでしていない。
 - 手元の画面（2026-11-28）: 開発 DB の写し（mofe_s7b）、確認専用の fake-gcs、`MOFE_GCS_ENDPOINT` を付けた backend（3001 番）、手元の worker（dev-sandbox）、frontend のビルドと同一オリジンのプロキシで確かめた。writer で練習コンテストの課題にデバッグ提出 → 一覧と詳細に「デバッグ」の印 → 詳細でケースを開くと 4 ストリーム（提出の stdout「Hello Wrold」、stderr、checker の stdout（空）、checker の stderr「wrong answer word 2 differs …」）が見える。stderr に 2 MiB 書いた提出は「先頭 1.0 MiB まで」「途中まで」と出る。member は API で確かめた（デバッグ提出は 403、出力の API は 403、詳細に outputs のキーが無い。member のブラウザでのログインは、手元の 8000 番の開発サーバと cookie を共有してしまうのでしていない）。1回目の画面で、出力を開くとジャッジ結果の表が横にはみ出したので直した（3355c82）。確認に使った DB の写しとコンテナは消した。
-- 未確認: e2e.yml（`SANDBOX=prod`）と worker.yml を Actions で動かすこと（push の許可を取ってから）。
+- x86_64（Actions、774635c まで push）: すべて success。
+  - e2e.yml（`SANDBOX=prod`、`mofe-judge-sandbox:sha-d184f42`、AMD EPYC 7763）: https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170011 。17 件すべて期待どおり（debug_wa 4 ストリーム × 3、debug_tle 2 ストリーム × 3、debug_stderr_big 4 ストリーム × 3。ほかの 14 件は outputs が NULL）、go-judge に残った fileId 0 件、bench_ms 277。
+  - worker.yml: https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170037 （integration に db_judge の outputs のテストと `sqlx prepare --check`）。
+  - images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170092 、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170042 。
+- backend と frontend の feature/go-judge は push していない（Actions に関係しないため）。
 
 ## 次にやること
-- S7b の残り: push して e2e.yml（`SANDBOX=prod`、17 件）と worker.yml（integration に db_judge の outputs のテスト）が通ることを確かめる（push はユーザーの許可を取ってから）。
 - S7c: IE と判定待ちの詰まりの通知（Discord）、停止の検知（Healthchecks.io）。
 - S8: 言語一覧の移管（judge、backend、frontend。frontend の `feature/go-judge` は S7b で作った）。
 - S9: 出力のバケット（`mofe-judge-output`、lifecycle 3日、IAM）の作成コマンドを deploy.md に書く。frontend の `NUXT_PUBLIC_DEBUG_SUBMISSION=true` と backend / worker の `MOFE_GCS_OUTPUT_BUCKET` を本番に設定する。
