@@ -25,6 +25,7 @@ COMPOSE = ["docker", "compose", "-f", str(ROOT / "compose.e2e.yaml")]
 GCS = f"http://127.0.0.1:{os.environ.get('E2E_GCS_PORT', '4453')}"
 SOURCE_BUCKET = "e2e-source"
 TESTCASE_BUCKET = "e2e-testcase"
+OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（S7b。compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
 DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
@@ -77,7 +78,7 @@ def seed():
             break
         except OSError:
             time.sleep(1)
-    for b in (SOURCE_BUCKET, TESTCASE_BUCKET):
+    for b in (SOURCE_BUCKET, TESTCASE_BUCKET, OUTPUT_BUCKET):
         try:
             gcs("POST", "/storage/v1/b", json.dumps({"name": b}).encode())
         except urllib.error.HTTPError as e:
@@ -124,9 +125,10 @@ def seed():
         p = problems[c["problem"]]
         # 先に並べたケースほど古い（先に確保される）。
         age = n - c["id"] + 1
+        capture = q(c["output_capture"]) if "output_capture" in c else "NULL"
         stmts.append(
-            "INSERT INTO submissions (id, user_id, problem_id, path, status, lang, created_at, updated_at) VALUES"
-            f" ({c['id']}, 1, {p['id']}, {q(path)}, 'WJ', {q(c['lang'])},"
+            "INSERT INTO submissions (id, user_id, problem_id, path, status, lang, output_capture, created_at, updated_at)"
+            f" VALUES ({c['id']}, 1, {p['id']}, {q(path)}, 'WJ', {q(c['lang'])}, {capture},"
             f" NOW(6) - INTERVAL {age} SECOND, NOW(6) - INTERVAL {age} SECOND);"
         )
     sql("\n".join(stmts))
@@ -183,6 +185,45 @@ def wait(timeout):
     sys.exit("wait: 時間切れ。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items()))
 
 
+def check_outputs(c):
+    """testcase_results.outputs と、fake-gcs に保存された中身を確かめる（S7b）。問題点のリストを返す。"""
+    got = sql(
+        "SELECT t.name, IFNULL(r.outputs, 'NULL') FROM testcase_results r"
+        f" JOIN testcases t ON t.id = r.testcase_id WHERE r.submission_id = {c['id']} ORDER BY t.id"
+    )
+    want = c.get("outputs")
+    if "output_capture" not in c:
+        return [f"{name}: outputs が NULL でない" for name, o in got if o != "NULL"]
+    problems = []
+    seen = {}
+    for name, o in got:
+        if o == "NULL":
+            problems.append(f"{name}: outputs が NULL")
+            continue
+        meta = json.loads(o)
+        streams = meta["streams"]
+        if sorted(streams) != sorted(want["streams"]):
+            problems.append(f"{name}: ストリーム {sorted(streams)}")
+        for stream, m in streams.items():
+            if m.get("error"):
+                problems.append(f"{name} {stream}: error {m['error']}")
+                continue
+            if m["truncated"] != (stream in want.get("truncated", [])):
+                problems.append(f"{name} {stream}: truncated {m['truncated']}")
+            if stream in want.get("saved", {}) and m["saved"] != want["saved"][stream]:
+                problems.append(f"{name} {stream}: saved {m['saved']}")
+            obj = urllib.parse.quote(meta["prefix"] + stream, safe="")
+            body = gcs("GET", f"/storage/v1/b/{OUTPUT_BUCKET}/o/{obj}?alt=media")
+            if len(body) != m["saved"]:
+                problems.append(f"{name} {stream}: GCS の中身 {len(body)} バイト（saved {m['saved']}）")
+            seen[(name, stream)] = body.decode("utf-8", "replace")
+    for name, expect in want.get("contains", {}).items():
+        for stream, text in expect.items():
+            if text not in seen.get((name, stream), ""):
+                problems.append(f"{name} {stream}: {text!r} を含まない")
+    return problems
+
+
 def verify():
     _, cases = load()
     state = json.loads(STATE.read_text()) if STATE.exists() else {"rejudged": []}
@@ -197,6 +238,12 @@ def verify():
         status, point, results = r[1], r[2], int(r[5])
         ok = status == c["status"] and point == str(c["point"]) and results == c["results"] and r[4] != ""
         notes = []
+        output_problems = check_outputs(c)
+        if output_problems:
+            ok = False
+            notes.extend(output_problems)
+        elif "output_capture" in c:
+            notes.append(f"出力 {len(c['outputs']['streams'])} ストリーム × {results} 件")
         if c.get("rejudge"):
             if c["id"] in state["rejudged"]:
                 notes.append("判定中にリジャッジ")

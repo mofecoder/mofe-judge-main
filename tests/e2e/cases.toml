@@ -17,6 +17,12 @@
 #   source   tests/e2e/sources/ のファイル
 #   status, point, results  期待する最終結果、点、testcase_results の件数
 #   rejudge  true なら、判定中（testcase_results が1件以上できた時点）に Rails と同じリジャッジをする
+#   output_capture  submissions.output_capture（省くと NULL。S7b）。NULL のケースは outputs が NULL であることも確かめる
+#   [case.outputs]  output_capture があるときに期待する出力（S7b）
+#     streams    どの testcase_result にも保存されているストリーム（error が無く、GCS の中身の長さが saved と同じ）
+#     truncated  途中まで（truncated: true）のストリーム。ほかは false
+#     saved      { stream = バイト数 }。保存したバイト数
+#     contains   { "<testcase>" = { stream = "文字列" } }。保存した中身に含まれる文字列
 
 [[problem]]
 name = "aplusb"
@@ -169,3 +175,49 @@ source = "partial_100.cpp"
 status = "AC"
 point = 200
 results = 2
+
+# デバッグ提出（S7b）: 提出と checker の 4 ストリームを保存する。
+[[case]]
+name = "debug_wa"
+problem = "aplusb"
+lang = "cpp23"
+source = "debug_wa.cpp"
+status = "WA"
+point = 0
+results = 3
+output_capture = "all"
+[case.outputs]
+streams = ["checker_stderr", "checker_stdout", "user_stderr", "user_stdout"]
+truncated = []
+contains = { "01" = { user_stdout = "-1\n", user_stderr = "debug: a=1 b=2", checker_stderr = "expected '3', found '-1'" }, "02" = { user_stdout = "-100\n" } }
+
+# TLE は checker を動かさないので、提出のストリームだけ。
+[[case]]
+name = "debug_tle"
+problem = "aplusb"
+lang = "cpp23"
+source = "debug_tle.cpp"
+status = "TLE"
+point = 0
+results = 3
+output_capture = "all"
+[case.outputs]
+streams = ["user_stderr", "user_stdout"]
+truncated = []
+contains = { "01" = { user_stdout = "partial answer", user_stderr = "entering loop" } }
+
+# stderr に 2 MiB 書いても AC。保存は 1 MiB で途中まで。
+[[case]]
+name = "debug_stderr_big"
+problem = "aplusb"
+lang = "cpp23"
+source = "debug_stderr_big.cpp"
+status = "AC"
+point = 100
+results = 3
+output_capture = "all"
+[case.outputs]
+streams = ["checker_stderr", "checker_stdout", "user_stderr", "user_stdout"]
+truncated = ["user_stderr"]
+saved = { user_stderr = 1048576 }
+contains = { "03" = { user_stdout = "2000000000" } }

@@ -49,6 +49,7 @@ services:
       MOFE_GCS_ENDPOINT: http://fake-gcs:4443
       MOFE_GCS_SOURCE_BUCKET: e2e-source
       MOFE_GCS_TESTCASE_BUCKET: e2e-testcase
+      MOFE_GCS_OUTPUT_BUCKET: e2e-output
       MOFE_CACHE_DIR: /var/lib/mofe-judge/cache
       MOFE_SLOTS: "1,2"
       MOFE_WORKER_IMAGE_TAG: e2e
