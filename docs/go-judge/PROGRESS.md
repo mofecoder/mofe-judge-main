@@ -10,7 +10,7 @@
 | S4   | 完了     | 2026-11-27 | judge 95861d4..d184f42（images.yml run 45946334781） |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
-| S7   | 作業中（Actions の e2e 待ち） |            | judge 20f662f..284bd45 |
+| S7   | 完了     | 2026-11-27 | judge 20f662f..284bd45（e2e.yml run 45963364584） |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
 | S10  | 未着手   |            |                                   |
@@ -104,8 +104,12 @@
   | partial_full | cpp23 | AC 200 2 | OK |
 - 1回目の e2e では mle が WA だった（GCC が malloc と memset を最適化で消していた。テストのソースを volatile で触る形に直した。worker の問題ではない）。
 - Mac の bench_ms は 252〜280（判断には使わない）。
-- **未確認**: Actions の e2e.yml（`SANDBOX=prod`、x86_64）と、CI ランナーでの bench_ms。push の許可を待っている。
+- x86_64（Actions、`SANDBOX=prod`、`mofe-judge-sandbox:sha-d184f42`、AMD EPYC 7763、2 slot）: https://github.com/mofecoder/mofe-judge-main/actions/runs/45963364584 （8b86b49、success）。12 件すべて期待どおり、go-judge に残った fileId 0 件。
+  - 時間（ms）: ac_cpp 1、ac_python 12、rejudge（sleep 0.6 秒）613、tle_busy 1301（cpuLimit = TL + 200 ms で go-judge が打ち切る）、tle_sleep 2001（clockLimit = TL + 1 s）、mle 539（1,024,016 KB で MLE）、re 111、ole 38。TL（1000 ms）の近くで AC になるケースは無く、TLE の検出は cpuLimit / clockLimit どおり。境目ぎりぎりの判定は S9 の shadow 比較で見る。
+  - **CI ランナーでの bench_ms: 275**（本番の値とは別物）。Mac は 252〜280。
+- 同じ push で worker.yml（integration に db_judge を追加）run 45963364555、gojudge-facts.yml run 45963364559、images.yml run 45963364366（languages.toml の変更で sandbox を作り直し、smoke --all も success。gcc は skip）がすべて success。
+- Artifact の版: 詳細設計 第3版（version 3）、作業計画 第3版（version 6。S7 完了を反映）、再設計方針 version 6。
 
 ## 次にやること
-- S7: push して Actions の e2e.yml（SANDBOX=prod）を確かめ、TLE の境目と bench_ms を記録して完了にする。
-- S8: 言語一覧の移管。
+- S8: 言語一覧の移管（judge、backend、frontend）。
+- S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
