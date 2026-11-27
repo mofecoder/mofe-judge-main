@@ -49,7 +49,13 @@
 - 手元（Mac の linux/amd64 エミュレーション、`-no-seccomp`）: 言語ごとの stage と全体のビルドが通り、smoke --all の 19 言語 × 4 ケースがすべて OK。展開後のイメージは 4.33 GB。時間の値はエミュレーションなので使わない。
 - PyPy の numpy は外した。PyPy の再帰は 5×10^5 段、Raku の再帰は 10^5 段、Bash の再帰は 10^3 段に下げた（decisions.md）。
 - Kotlin 2.4.21 と JDK 27: kotlinc は警告なしでコンパイルでき、`java -jar` で動く。
-- x86_64（images.yml）: 未実施（push 待ち）。
+- x86_64（images.yml）1回目: https://github.com/mofecoder/mofe-judge-main/actions/runs/45863501961 （95861d4）。sandbox のビルドは成功、smoke は 76 件中 64 件 OK、12 件 NG。worker.yml（初めての結合テスト）は成功。
+  - NG は手元（`-no-seccomp`）では通っていたもので、go-judge の seccomp が原因と見ている（未確認）:
+    - java: コンパイルで `java.io.IOException: Operation not permitted`（javac か jar）。
+    - csharp: コンパイルが wall 30 秒で TLE（CPU は約 2.5 秒。何かを待って止まっている）。
+    - crystal: コンパイルで `pthread_kill failed at suspend: errcode= 1`（Boehm GC のスレッド停止のシグナル）。
+  - 次にやること: sandbox を手元の x86_64 か Actions で seccomp ありにして、どの syscall が止められているかを調べる（go-judge の `-seccomp-conf` で許可するか、言語側の設定で避ける）。
+  - images.yml の paths-filter が main と比べていて毎回 gcc ジョブが動くので、`base: ${{ github.ref_name }}` にした（未 push）。
 
 ## S5 のメモ
 - migration（backend feature/go-judge）: `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`db/migrate/20261126151037_create_judge_workers.rb`（タイムスタンプは UTC）。S6 の tests/schema/schema.sql は c7b8645 以降の backend で作る。

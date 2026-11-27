@@ -42,6 +42,9 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          # 既定は既定ブランチ（main）との比較で、feature/go-judge では毎回 gcc が変わったことになる。
+          # 同じブランチを指すと、push の前のコミットとの比較になる。
+          base: ${{ github.ref_name }}
           filters: |
             gcc:
               - images/gcc/**
