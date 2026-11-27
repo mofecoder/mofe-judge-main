@@ -169,7 +169,7 @@ fn every_fixture_is_covered() {
     ))
     .unwrap()
     .count();
-    assert_eq!(n, 20);
+    assert_eq!(n, 26);
 }
 
 /// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る（S7 の後のレビュー）。
@@ -202,6 +202,36 @@ fn collector_exceeded() {
         r.exceeded_collectors().collect::<Vec<_>>(),
         ["stderr", "stdout"]
     );
+}
+
+/// デバッグ提出（S7b）: stderr の collector の max を 1 MiB にしたときと、異常終了のときも
+/// stdout の fileId と stderr が返る。UTF-8 でない stderr のバイトは U+FFFD になる。
+#[test]
+fn capture_outputs() {
+    for (name, status) in [
+        ("run_capture_tle.json", Status::TimeLimitExceeded),
+        ("run_capture_mle.json", Status::MemoryLimitExceeded),
+        ("run_capture_re.json", Status::NonzeroExitStatus),
+    ] {
+        let r = one(name);
+        assert_eq!(r.status, status, "{name}");
+        assert!(r.file_ids.contains_key("stdout"), "{name}");
+        assert_eq!(r.files["stderr"], "err\n", "{name}");
+        assert!(r.file_error.is_empty(), "{name}");
+    }
+
+    let r = one("run_capture_ole.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert!(r.file_ids.contains_key("stdout"));
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stdout"]);
+
+    let r = one("run_capture_stderr_1m.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert_eq!(r.exit_status, 0);
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+
+    let r = one("run_capture_binary.json");
+    assert_eq!(r.files["stderr"], "a\u{FFFD}\u{FFFD}b");
 }
 
 /// experiments/gojudge/requests/interactive_pipe.json と同じ形にシリアライズできる。

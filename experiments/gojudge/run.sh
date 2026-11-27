@@ -66,6 +66,25 @@ for n in compile_warn compile_warn_error stderr_1m stderr_1m_pipe stderr_1m_exit
   printf '  %s: fileError=%s stderr=%s bytes\n' "$n" "$(jq -c '.[0].fileError' "$OUT/$n.json")" "$(jq -r '.[0].files.stderr | length' "$OUT/$n.json")"
 done
 
+# 2c. デバッグ提出の出力の保存（S7b）
+#   stderr の collector（pipe: true）の max を 1 MiB にしたときと、TLE / RE / MLE / OLE のときに
+#   stdout の fileId（copyOutCached）と stderr が返るか。stdout は GET /file で読み、Content-Length を見る。
+#   capture_binary は UTF-8 でないバイトが stderr（JSON の文字列）と stdout（GET /file）でどうなるか。
+for n in capture_stderr_2m capture_tle capture_re capture_signalled capture_mle capture_ole capture_binary; do
+  post "$n" "$(req $n)"
+  sid=$(jq -r '.[0].fileIds.stdout // empty' "$OUT/$n.json")
+  if [ -n "$sid" ]; then
+    curl -s -D "$OUT/$n.stdout.headers" -o "$OUT/$n.stdout.bin" "$URL/file/$sid"
+    clen=$(tr -d '\r' < "$OUT/$n.stdout.headers" | awk -F': ' 'tolower($1)=="content-length"{print $2}')
+    ctype=$(tr -d '\r' < "$OUT/$n.stdout.headers" | awk -F': ' 'tolower($1)=="content-type"{print $2}')
+    printf '  %s: stdout fileId=%s content-length=%s content-type=%s bytes=%s\n' "$n" "$sid" "${clen:-なし}" "${ctype:-なし}" "$(wc -c < "$OUT/$n.stdout.bin" | tr -d ' ')"
+  else
+    printf '  %s: stdout fileId なし\n' "$n"
+  fi
+  printf '  %s: fileError=%s stderr=%s bytes（UTF-8）\n' "$n" "$(jq -c '.[0].fileError' "$OUT/$n.json")" "$(jq -j '.[0].files.stderr // ""' "$OUT/$n.json" | wc -c | tr -d ' ')"
+done
+printf '  capture_binary: stderr=%s stdout=%s\n' "$(jq -j '.[0].files.stderr' "$OUT/capture_binary.json" | od -An -tx1 | tr -s ' ')" "$(od -An -tx1 < "$OUT/capture_binary.stdout.bin" | tr -s ' ')"
+
 # 3. -parallelism: sleep 1 を (CPU 数 × 2) 件同時に送り、全体の時間を測る
 now() { python3 -c 'import time;print(time.time())'; }
 N=$(( $(sed -n 2p "$OUT/host.txt") * 2 ))

@@ -127,6 +127,10 @@
   - **backend**: 提出の API で `params[:debug]` が真なら `admin_or_writer?` を確かめ（違えば 403）、`output_capture = 'all'`。`Api::SubmissionPolicy#output_streams`（見られるストリームの一覧）。出力の API `GET /api/contests/:contest_slug/submissions/:id/testcase_results/:testcase_result_id/outputs/:stream`（`text/plain` でバイトのまま。`?download=1` で attachment。許可が無ければ 403、未知・未保存は 404、期限切れか GCS に無ければ 410）。順位表は `output_capture` がある提出を明示的に除く（writer の提出を除く条件は同じ問題の writer だけなので、念のため）。リジャッジは変えない（`output_capture` は残るので、新しい試行も保存される）。
   - **frontend のブランチ**: 計画では S8 で作る予定だった `feature/go-judge` を、S7b で master から作る（デバッグ提出のチェックボックスと出力の表示のため）。S8 の作業の `git switch -c feature/go-judge` は消す。
   - **S5 の先行デプロイの注記**: S7b の migration も旧ジャッジと共存できる（旧ジャッジは新しい列を読み書きしない）。ただし旧ジャッジは出力を保存しないので、デバッグのチェックボックスは S9 で新しい worker に切り替えるまで出さない。
+- 2026-11-28（S7b）**go-judge の実機確認から決めたこと**（gojudge-facts.md の「デバッグ提出の出力の保存」）:
+  - 異常終了（TLE、RE、MLE、OLE）でも stdout の fileId と stderr は返るので、判定の status によらず保存する。checker を動かさなかったケースは checker のストリームを載せない（設計どおり）。
+  - collector は `max` + 1 バイトまで返すので、保存は `max_bytes` で切る。stdout が上限（64 MiB）を超えた OLE のときのファイルと Content-Length は `max` + 1 なので、`user_stdout` の `size` は null にする（元の大きさは分からない）。
+  - copyOut（JSON の文字列）で受け取る `user_stderr`、`checker_stdout`、`checker_stderr` は、UTF-8 でないバイトが U+FFFD に置き換わったもの。`user_stdout` だけは `GET /file` でバイトのまま。画面で見る用途なので、このまま受け入れる（バイトのまま要るようになったら、stderr も copyOutCached にして `GET /file` で読む）。
 - 2026-11-28（S7c）**通知**（ユーザーの要望）: 新しい段階 **S7c**（S7b の後、S8 の前。judge だけ）。提出が IE になったとき、判定待ちが詰まったとき、judge が落ちた・固まったときに Discord で知らせる。詳細設計 ②-9（第4版）。
   - **検討した方式と結論**:
 

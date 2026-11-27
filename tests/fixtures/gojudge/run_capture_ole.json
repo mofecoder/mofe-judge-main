@@ -1,0 +1,1 @@
+[{"status":"Output Limit Exceeded","exitStatus":0,"error":"Output Limit Exceeded","time":47292000,"memory":67895296,"runTime":47131417,"procPeak":2,"files":{"stderr":"err\n"},"fileIds":{"stdout":"XPHFSXTB"},"fileError":[{"name":"stdout","type":"CollectSizeExceeded","message":"Output Limit Exceeded"}]}]
