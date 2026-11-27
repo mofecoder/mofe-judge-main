@@ -3,6 +3,7 @@
 pub mod config;
 pub mod db;
 pub mod gojudge;
+pub mod judge;
 pub mod lang;
 pub mod smoke;
 pub mod storage;

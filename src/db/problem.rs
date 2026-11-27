@@ -1,6 +1,9 @@
 //! 判定の準備で読む問題とテストケース。
 
+use std::collections::HashMap;
+
 use super::{Db, DbError, Result};
+use crate::judge::scoring::{AggregateType, TestcaseSet};
 
 /// `problems.checker_path` が NULL のときの checker（source バケット内のパス）。
 pub const DEFAULT_CHECKER_PATH: &str = "checker_sources/wcmp.cpp";
@@ -56,6 +59,50 @@ impl Db {
                     name: r.name.ok_or_else(|| {
                         DbError::Data(format!("testcase {} の name が NULL", r.id))
                     })?,
+                })
+            })
+            .collect()
+    }
+
+    /// 削除されていない testcase_sets と、それぞれのテストケース（削除されていないもの）。
+    pub async fn testcase_sets(&self, problem_id: i64) -> Result<Vec<TestcaseSet>> {
+        let sets = sqlx::query!(
+            "SELECT id, points, aggregate_type FROM testcase_sets
+             WHERE problem_id = ? AND deleted_at IS NULL
+             ORDER BY id",
+            problem_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let links = sqlx::query!(
+            "SELECT tts.testcase_set_id, tts.testcase_id
+             FROM testcase_testcase_sets tts
+             INNER JOIN testcases t ON t.id = tts.testcase_id
+             WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL
+             ORDER BY tts.testcase_id",
+            problem_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
+        for l in links {
+            members
+                .entry(l.testcase_set_id)
+                .or_default()
+                .push(l.testcase_id);
+        }
+        sets.into_iter()
+            .map(|s| {
+                Ok(TestcaseSet {
+                    id: s.id,
+                    points: s.points.into(),
+                    aggregate: AggregateType::from_db(s.aggregate_type).ok_or_else(|| {
+                        DbError::Data(format!(
+                            "testcase_set {} の aggregate_type が不明: {}",
+                            s.id, s.aggregate_type
+                        ))
+                    })?,
+                    testcase_ids: members.remove(&s.id).unwrap_or_default(),
                 })
             })
             .collect()

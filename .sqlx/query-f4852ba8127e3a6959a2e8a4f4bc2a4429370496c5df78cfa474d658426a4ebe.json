@@ -1,0 +1,48 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT tts.testcase_set_id, tts.testcase_id\n             FROM testcase_testcase_sets tts\n             INNER JOIN testcases t ON t.id = tts.testcase_id\n             WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL\n             ORDER BY tts.testcase_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "testcase_set_id",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_testcase_sets",
+            "name": "testcase_set_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "testcase_id",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_testcase_sets",
+            "name": "testcase_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f4852ba8127e3a6959a2e8a4f4bc2a4429370496c5df78cfa474d658426a4ebe"
+}
