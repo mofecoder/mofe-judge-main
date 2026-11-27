@@ -231,3 +231,9 @@ RUN echo /opt/gcc/lib64 > /etc/ld.so.conf.d/00-gcc.conf && ldconfig \
  && echo '2 3 + p' | dc
 
 COPY mount.yaml /opt/mount.yaml
+# seccomp: go-judge の既定（moby.yaml）に、Java、.NET、Crystal が使う syscall を足したもの（seccomp.yaml の先頭を参照）。
+# seccomp-audit.yaml は止める代わりに記録する版（調べるときだけ -seccomp-conf=/opt/seccomp-audit.yaml で起動する）。
+COPY seccomp.yaml /opt/seccomp.yaml
+RUN sed 's/^default_action: errno$/default_action: log/' /opt/seccomp.yaml > /opt/seccomp-audit.yaml \
+ && grep -q '^default_action: log$' /opt/seccomp-audit.yaml
+ENV ES_SECCOMP_CONF=/opt/seccomp.yaml

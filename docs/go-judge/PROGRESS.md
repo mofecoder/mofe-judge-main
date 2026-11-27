@@ -54,7 +54,7 @@
     - java: コンパイルで `java.io.IOException: Operation not permitted`（javac か jar）。
     - csharp: コンパイルが wall 30 秒で TLE（CPU は約 2.5 秒。何かを待って止まっている）。
     - crystal: コンパイルで `pthread_kill failed at suspend: errcode= 1`（Boehm GC のスレッド停止のシグナル）。
-  - 次にやること: sandbox を手元の x86_64 か Actions で seccomp ありにして、どの syscall が止められているかを調べる（go-judge の `-seccomp-conf` で許可するか、言語側の設定で避ける）。
+  - 対応: go-judge の既定の seccomp に、Docker の既定では許可されている syscall を足した seccomp.yaml を使う（decisions.md）。smoke が落ちたときは、止めずに記録する版で動かし直して止められた syscall を Summary に出す。
   - images.yml の paths-filter が main と比べていて毎回 gcc ジョブが動くので、`base: ${{ github.ref_name }}` にした（未 push）。
 
 ## S5 のメモ
