@@ -11,6 +11,8 @@
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 完了     | 2026-11-27 | judge 20f662f..284bd45（e2e.yml run 45963364584） |
+| S7b  | 未着手   |            |                                   |
+| S7c  | 未着手   |            |                                   |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
 | S10  | 未着手   |            |                                   |
@@ -129,8 +131,19 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
 - 確認（Mac、MariaDB 10.0.38）: `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（DB と fake-gcs ありで 133 件）、`cargo sqlx prepare --check -- --all-targets`、`SANDBOX=dev tools/e2e.sh` は 14 件すべて期待どおり（足した ac_many_warnings、ac_stderr_1m を含む。go-judge に残った fileId 0 件、bench_ms 261）。MariaDB 11.8 のときの e2e（1・2 の後）も 14 件 OK だった。
 - 未確認: e2e.yml（`SANDBOX=prod`）と worker.yml は push していないので Actions では動かしていない。
 
+## S7b と S7c を足した経緯（2026-11-28）
+- ユーザーの要望で、S8 の前に2つの段階を足した（作業計画 第4版、詳細設計 第4版、decisions.md の S7b と S7c の項目）。S8〜S12 の番号は変えない。
+- **S7b デバッグ提出**: writer など（`Api::ProblemPolicy#admin_or_writer?`）が提出するとき、テストケースごとに提出の stdout / stderr と checker の stdout / stderr を専用の GCS バケットに保存し、3日で消す。将来「提出の stdout / stderr だけを一般のユーザーにも見せる」機能を足せるよう、何を保存するかは提出の列 `output_capture` で決める。
+  - ユーザーの回答: 対象者は admin_or_writer? と同じ（tester を含む）。保存の上限はストリーム1つにつき 1 MiB（worker.toml で変えられる。超えたら先頭だけ保存し「途中まで」と出す）。段階名は S7b。
+  - 実行の stderr の上限: 計画を立てた時点では「4 KiB を超えると OLE になるので、全提出で 64 MiB に上げる（A7）」としていたが、S7 の後のレビュー（`pipe: true`）で OLE は直っていた。ユーザーに聞き直し、**通常の提出は 4 KiB のまま、`user_stderr` を保存する提出だけ collector の max を 1 MiB にする**ことにした（A7 は足さない）。e2e の `stderr_5k` は `ac_stderr_1m` と同じことを確かめるだけなので、デバッグ提出で stderr が途中で切れるケース `debug_stderr_big` に替えた。
+- **S7c 通知**: 提出が IE になったときと判定待ちの詰まりを worker から Discord の webhook に直接送る。worker が落ちた・固まったことは Healthchecks.io に ping を送って検知する（ping が途切れたら Healthchecks.io が Discord に知らせる）。
+  - ユーザーの回答: 通知先は Discord（webhook に直接。外部のライブラリやサービスは使わない）、停止の検知は Healthchecks.io、通知する出来事は IE と判定待ちの詰まりだけ（起動・停止とやり直しは通知しない）。Sentry、backend の定期処理、Uptime Kuma などと比べた表は decisions.md。
+  - S7c の手元の確認には、テスト用の Discord のチャンネルと webhook（ユーザーが用意）を使う。本番用は S9 で用意する。
+
 ## 次にやること
-- S8: 言語一覧の移管（judge、backend、frontend）。
+- S7b: デバッグ提出と出力の保存（judge、backend、frontend）。最初に experiments/gojudge で、stderr の collector の max を 1 MiB にしたときと、TLE / RE / MLE / OLE のときに stdout の fileId と stderr が返るかを確かめる。
+- S7c: IE と判定待ちの詰まりの通知（Discord）、停止の検知（Healthchecks.io）。
+- S8: 言語一覧の移管（judge、backend、frontend。frontend のブランチは S7b で作る）。
 - S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
 - レビュー修正を push したら、e2e.yml（`SANDBOX=prod`）と worker.yml（integration の `sqlx prepare --check` と MariaDB 10.0）が通ることを確かめる（push はユーザーの許可を取ってから）。
 - S9: 本番の MariaDB 10.0.19 で、S5 の migration（`judge_workers` など）が通るかと、TLS（sqlx は PREFERRED で TLS 1.2 以上が必要。だめなら `ssl-mode=disabled`）を確かめる（decisions.md）。
