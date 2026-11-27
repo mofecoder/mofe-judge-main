@@ -7,7 +7,7 @@
 | S1   | 完了     | 2026-11-26 | judge 53d6d08 |
 | S2   | 完了     | 2026-11-26 | judge 52a880c..a4576bc（記録はこの次のコミット） |
 | S3   | 完了     | 2026-11-27 | judge 5d65922（images.yml run 45845742001） |
-| S4   | 進行中   |            |                                   |
+| S4   | 完了     | 2026-11-27 | judge 95861d4..d184f42（images.yml run 45946334781） |
 | S5   | 完了     | 2026-11-27 | backend e0b0df4, c7b8645 |
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 未着手   |            |                                   |
@@ -46,16 +46,18 @@
 
 ## S4 のメモ
 - 版は decisions.md（2026-11-27、S4）の表のとおり。active 19 言語、旧言語 45 件（active = false）。
-- 手元（Mac の linux/amd64 エミュレーション、`-no-seccomp`）: 言語ごとの stage と全体のビルドが通り、smoke --all の 19 言語 × 4 ケースがすべて OK。展開後のイメージは 4.33 GB。時間の値はエミュレーションなので使わない。
-- PyPy の numpy は外した。PyPy の再帰は 5×10^5 段、Raku の再帰は 10^5 段、Bash の再帰は 10^3 段に下げた（decisions.md）。
+- x86_64（images.yml）: https://github.com/mofecoder/mofe-judge-main/actions/runs/45946334781 （d184f42、success）
+  - `ghcr.io/mofecoder/mofe-judge-sandbox:2611`、`:sha-d184f42` sha256:89b78d0d5e0e2a9277a6e9cac4479eb38f30815276295e7df86266cf0f44c581。サイズは圧縮で 1.57 GB、展開後 4.33 GB（手元で同じ Dockerfile をビルドした値）。
+  - sandbox ジョブ 2分25秒（キャッシュあり）、smoke ジョブ 5分39秒。gcc ジョブは paths-filter の修正で skip。
+  - smoke --all（`--cpu 1`）: 19 言語 × 4 ケース = 76 件すべて OK。
+- 1回目（95861d4、run 45863501961）は Java、C#、Crystal のコンパイルが go-judge の既定の seccomp で落ちた。Docker の既定で許可されている syscall を足した seccomp.yaml で直した（decisions.md）。
+- Hello World の time と runTime の差（x86_64）: どの言語も 2 ms 未満で、50 ms を超える言語は無い。Hello World の time そのもの（起動の重さ）は、Raku 144 ms、Kotlin 60 ms、Ruby 49 ms、Java 32 ms、PyPy 25 ms、C# 21 ms、Python 11 ms、ほかは 3 ms 以下。
+- JVM / .NET の1コアの所見: smoke の threads（4スレッドで各 10^7 回の加算）は Java 90 ms、Kotlin 87 ms、C# 36 ms で、1コアでも問題なく終わる。10^6 段の再帰は Java 78 ms、Kotlin 128 ms、C# 40 ms。コンパイルも1コア（30 秒の上限）で通った（コンパイル時間は smoke では出していない。S7 で測る）。
+- 遅めのもの: Raku の threads 1.2 秒、Bash の threads 1.1 秒（4サブシェルで各 10^5 回）、dc の再帰 0.6 秒、PyPy の再帰（5×10^5 段）0.59 秒、Perl の再帰 0.52 秒。いずれも smoke の TL 2 秒に収まる。
+- PyPy の numpy は外した。PyPy の再帰は 5×10^5 段、Raku は 10^5 段、Bash は 10^3 段に下げた（decisions.md）。
 - Kotlin 2.4.21 と JDK 27: kotlinc は警告なしでコンパイルでき、`java -jar` で動く。
-- x86_64（images.yml）1回目: https://github.com/mofecoder/mofe-judge-main/actions/runs/45863501961 （95861d4）。sandbox のビルドは成功、smoke は 76 件中 64 件 OK、12 件 NG。worker.yml（初めての結合テスト）は成功。
-  - NG は手元（`-no-seccomp`）では通っていたもので、go-judge の seccomp が原因と見ている（未確認）:
-    - java: コンパイルで `java.io.IOException: Operation not permitted`（javac か jar）。
-    - csharp: コンパイルが wall 30 秒で TLE（CPU は約 2.5 秒。何かを待って止まっている）。
-    - crystal: コンパイルで `pthread_kill failed at suspend: errcode= 1`（Boehm GC のスレッド停止のシグナル）。
-  - 対応: go-judge の既定の seccomp に、Docker の既定では許可されている syscall を足した seccomp.yaml を使う（decisions.md）。smoke が落ちたときは、止めずに記録する版で動かし直して止められた syscall を Summary に出す。
-  - images.yml の paths-filter が main と比べていて毎回 gcc ジョブが動くので、`base: ${{ github.ref_name }}` にした（未 push）。
+- 手元（Mac の linux/amd64 エミュレーション）では go-judge が seccomp を入れられないので、`-no-seccomp` で起動して確かめた。seccomp に関わる問題は手元では見つからない。
+- dev-sandbox（images/dev-sandbox）は S3 のまま（C++、Python のみ）。全言語を手元で試すときは、本番の sandbox イメージを amd64 エミュレーションで使う。
 
 ## S5 のメモ
 - migration（backend feature/go-judge）: `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`db/migrate/20261126151037_create_judge_workers.rb`（タイムスタンプは UTC）。S6 の tests/schema/schema.sql は c7b8645 以降の backend で作る。
@@ -78,4 +80,4 @@
 - S7 への申し送り: evict は使用中のファイルも消しうる。判定中の問題は evict の対象から外すか、判定の合間に呼ぶこと。
 
 ## 次にやること
-- S7: 判定パイプライン（src/db と src/storage を使う）。
+- S7: 判定パイプライン（src/db と src/storage を使う）。sandbox は `mofe-judge-sandbox:2611`（sha-d184f42）。
