@@ -19,6 +19,7 @@ use crate::db::{Db, DbError, Job, Lease, Problem, Verdict};
 use crate::gojudge::Client;
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
+use crate::notify::Notifier;
 use crate::slot::{CorePool, cpu_set};
 use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
 
@@ -41,6 +42,30 @@ pub struct Judge {
     pub outputs: Option<OutputStore>,
     /// ストリーム1つにつき保存する上限
     pub output_max_bytes: u64,
+    /// IE と判定待ちの詰まりの通知（S7c）
+    pub notifier: Notifier,
+}
+
+/// 提出が IE になったことを知らせる。問題がコンテストに属していれば提出の画面へのリンクを付ける。
+pub async fn notify_internal_error(
+    judge: &Judge,
+    submission_id: i64,
+    problem_id: i64,
+    reason: &str,
+) {
+    if !judge.notifier.is_enabled() {
+        return;
+    }
+    let slug = match judge.db.contest_slug_of_problem(problem_id).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(problem_id, "コンテストを読めない（リンクを付けない）: {e}");
+            None
+        }
+    };
+    judge
+        .notifier
+        .internal_error(submission_id, Some(problem_id), slug.as_deref(), reason);
 }
 
 /// 判定する slot（自分のコアと、コンパイルのときに借りるコアのプール）。
@@ -91,7 +116,20 @@ pub async fn judge_submission(
     let result = run_submission(judge, &slot, &job, &runner).await;
     extender.abort();
     runner.cleanup().await;
-    finish(&judge.db, &job.lease, result).await
+    let (result, final_ie) = match result {
+        Ok(reason) => (Ok(()), reason),
+        Err(e) => (Err(e), None),
+    };
+    let outcome = finish(&judge.db, &job.lease, result).await;
+    // IE で解放した（Fatal）か、最終結果が IE（checker の終了コード 3 など）なら知らせる。
+    let reason = match &outcome {
+        JobOutcome::InternalError(m) => Some(m.as_str()),
+        _ => final_ie.as_deref(),
+    };
+    if let Some(reason) = reason {
+        notify_internal_error(judge, job.lease.id, job.problem_id, reason).await;
+    }
+    outcome
 }
 
 /// 判定の結果を lease に反映する（Retry は abandon、Fatal は IE で解放）。
@@ -105,7 +143,8 @@ pub async fn finish(db: &Db, lease: &Lease, result: Result<(), JudgeError>) -> J
         Err(JudgeError::Retry(m)) => {
             tracing::warn!(id = lease.id, "やり直しに回す: {m}");
             match db.abandon(lease).await {
-                Ok(()) | Err(DbError::LostLease) => {}
+                Ok(()) => {}
+                Err(DbError::LostLease) => return JobOutcome::LostLease,
                 Err(e) => tracing::error!(
                     id = lease.id,
                     "abandon できない（lease 切れで回収される）: {e}"
@@ -119,7 +158,9 @@ pub async fn finish(db: &Db, lease: &Lease, result: Result<(), JudgeError>) -> J
                 .release(lease, &Verdict::status(JudgeStatus::IE.as_str()))
                 .await
             {
-                Ok(()) | Err(DbError::LostLease) => {}
+                Ok(()) => {}
+                // リジャッジや削除の後なので IE は書いていない（通知もしない）。
+                Err(DbError::LostLease) => return JobOutcome::LostLease,
                 Err(e) => tracing::error!(id = lease.id, "IE を書けない: {e}"),
             }
             JobOutcome::InternalError(m)
@@ -151,12 +192,13 @@ async fn extend_lease(db: Db, lease: Lease, cancel: Cancel, mut shutdown: watch:
     }
 }
 
+/// 提出を判定する。最終結果が IE で解放したら、その理由を返す。
 async fn run_submission(
     judge: &Judge,
     slot: &Slot<'_>,
     job: &Job,
     runner: &Runner,
-) -> Result<(), JudgeError> {
+) -> Result<Option<String>, JudgeError> {
     let db = &judge.db;
     let lease = &job.lease;
     let sets = db.testcase_sets(job.problem_id).await?;
@@ -215,7 +257,8 @@ async fn run_submission(
             None => Capture::none(),
         },
     };
-    execute(runner, slot, &plan, &mut reporter).await
+    execute(runner, slot, &plan, &mut reporter).await?;
+    Ok(reporter.internal_error().map(str::to_string))
 }
 
 /// 問題から判定方式を作る。S7 ではすべて Batch（S12 で judge_type を見る）。

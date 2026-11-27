@@ -7,6 +7,7 @@
 mod acquire;
 mod lease;
 mod problem;
+mod queue;
 mod results;
 mod worker;
 

@@ -21,6 +21,9 @@ pub enum AcquireOutcome {
     /// 確保したが試行回数が上限を超えたので IE にして解放した。
     GaveUp {
         submission_id: i64,
+        problem_id: i64,
+        /// 確保した回数（上限を超えた値）
+        attempts: i8,
     },
     /// 取れる提出が無い。
     Empty,
@@ -167,6 +170,8 @@ impl Db {
             );
             return Ok(AcquireOutcome::GaveUp {
                 submission_id: row.id,
+                problem_id: row.problem_id,
+                attempts: row.judge_attempts,
             });
         }
         tx.commit().await?;

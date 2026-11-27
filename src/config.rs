@@ -18,6 +18,7 @@ pub struct Config {
     pub cache: CacheConfig,
     pub worker: WorkerConfig,
     pub output: OutputConfig,
+    pub notify: NotifyConfig,
     /// 判定に使う CPU コア（cpuSetLimit に渡す番号）。slot 1 つにつき 1 コア。
     /// 空なら thread_siblings_list から物理コアごとに1つ選ぶ（コア 0 の物理コアは除く）。
     pub slots: Vec<u32>,
@@ -36,6 +37,44 @@ impl Default for OutputConfig {
         Self {
             max_bytes: crate::judge::capture::DEFAULT_MAX_BYTES,
         }
+    }
+}
+
+/// 通知（S7c）。どれも空なら、その通知はしない。
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotifyConfig {
+    /// IE と判定待ちの詰まりを送る Discord の webhook（秘密情報）。
+    pub discord_webhook: String,
+    /// heartbeat のたびに GET する Healthchecks.io の ping の URL（サーバ1台に1つ）。
+    pub healthcheck_url: String,
+    /// 提出の画面へのリンクを作る（例 `https://mofecoder.com`）。空ならリンクを付けない。
+    pub site_url: String,
+    /// いちばん古い判定待ち（WJ）がこれより長く待っていたら詰まりとして知らせる（分）。
+    pub queue_stall_minutes: u64,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self {
+            discord_webhook: String::new(),
+            healthcheck_url: String::new(),
+            site_url: String::new(),
+            queue_stall_minutes: 5,
+        }
+    }
+}
+
+/// webhook と ping の URL は `***` に伏せる（どちらも URL を知っていれば送れるため）。
+impl fmt::Debug for NotifyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mask = |s: &str| if s.is_empty() { "" } else { "***" };
+        f.debug_struct("NotifyConfig")
+            .field("discord_webhook", &mask(&self.discord_webhook))
+            .field("healthcheck_url", &mask(&self.healthcheck_url))
+            .field("site_url", &self.site_url)
+            .field("queue_stall_minutes", &self.queue_stall_minutes)
+            .finish()
     }
 }
 
@@ -240,6 +279,14 @@ impl Config {
                 "MOFE_CACHE_MAX_BYTES" => {
                     self.cache.max_bytes = value.parse().context("MOFE_CACHE_MAX_BYTES は整数")?
                 }
+                "MOFE_NOTIFY_DISCORD_WEBHOOK" => self.notify.discord_webhook = value,
+                "MOFE_NOTIFY_HEALTHCHECK_URL" => self.notify.healthcheck_url = value,
+                "MOFE_NOTIFY_SITE_URL" => self.notify.site_url = value,
+                "MOFE_NOTIFY_QUEUE_STALL_MINUTES" => {
+                    self.notify.queue_stall_minutes = value
+                        .parse()
+                        .context("MOFE_NOTIFY_QUEUE_STALL_MINUTES は整数")?
+                }
                 "MOFE_WORKER_IMAGE_TAG" => self.worker.image_tag = value,
                 "MOFE_WORKER_LANGUAGES" => self.worker.languages = value.into(),
                 "MOFE_SLOTS" if value.trim().is_empty() => self.slots = vec![],
@@ -273,7 +320,12 @@ mod tests {
         let mut c = Config::default();
         c.gojudge.auth_token = Some("tok-secret".into());
         c.db.url = Some("mysql://judge:p@ss:w0rd@db.example:3306/mofe?ssl-mode=required".into());
+        c.notify.discord_webhook = "https://discord.com/api/webhooks/1/hook-secret".into();
+        c.notify.healthcheck_url = "https://hc-ping.com/ping-secret".into();
         let s = format!("{c:?}");
+        assert!(!s.contains("hook-secret"), "{s}");
+        assert!(!s.contains("ping-secret"), "{s}");
+        assert!(s.contains(r#"discord_webhook: "***""#), "{s}");
         assert!(!s.contains("tok-secret"), "{s}");
         assert!(!s.contains("w0rd"), "{s}");
         assert!(
@@ -318,6 +370,11 @@ image_tag = "2611"
 languages = "/l.toml"
 [output]
 max_bytes = 2048
+[notify]
+discord_webhook = "https://discord.example/hook"
+healthcheck_url = "https://hc.example/ping"
+site_url = "https://mofe.example"
+queue_stall_minutes = 10
 "#,
         )
         .unwrap();
@@ -329,6 +386,10 @@ max_bytes = 2048
         assert_eq!(c.gcs.testcase_bucket, "t");
         assert_eq!(c.gcs.output_bucket, "o");
         assert_eq!(c.output.max_bytes, 2048);
+        assert_eq!(c.notify.discord_webhook, "https://discord.example/hook");
+        assert_eq!(c.notify.healthcheck_url, "https://hc.example/ping");
+        assert_eq!(c.notify.site_url, "https://mofe.example");
+        assert_eq!(c.notify.queue_stall_minutes, 10);
         assert_eq!(c.gcs.endpoint, "http://fake-gcs:4443");
         assert_eq!(c.gcs.credentials, Some("/etc/mofe-judge/gcs.json".into()));
         assert_eq!(c.cache.sandbox_dir, PathBuf::from("/sc"));
@@ -364,6 +425,10 @@ max_bytes = 2048
             ("MOFE_WORKER_LANGUAGES", "/x.toml"),
             ("MOFE_GCS_OUTPUT_BUCKET", "out"),
             ("MOFE_OUTPUT_MAX_BYTES", "4096"),
+            ("MOFE_NOTIFY_DISCORD_WEBHOOK", "https://d/h"),
+            ("MOFE_NOTIFY_HEALTHCHECK_URL", "https://h/p"),
+            ("MOFE_NOTIFY_SITE_URL", "https://s"),
+            ("MOFE_NOTIFY_QUEUE_STALL_MINUTES", "7"),
             ("MOFE_UNKNOWN", "ignored"),
             ("PATH", "/bin"),
         ]))
@@ -379,6 +444,10 @@ max_bytes = 2048
         assert_eq!(c.worker.languages, PathBuf::from("/x.toml"));
         assert_eq!(c.gcs.output_bucket, "out");
         assert_eq!(c.output.max_bytes, 4096);
+        assert_eq!(c.notify.discord_webhook, "https://d/h");
+        assert_eq!(c.notify.healthcheck_url, "https://h/p");
+        assert_eq!(c.notify.site_url, "https://s");
+        assert_eq!(c.notify.queue_stall_minutes, 7);
         c.apply_env(env(&[("MOFE_SLOTS", "")])).unwrap();
         assert!(c.slots.is_empty());
     }
@@ -390,6 +459,13 @@ max_bytes = 2048
         assert_eq!(g.testcase_bucket, "cafecoder-testcase");
         assert_eq!(g.output_bucket, "", "既定は保存しない");
         assert_eq!(OutputConfig::default().max_bytes, 1024 * 1024);
+        let n = NotifyConfig::default();
+        assert_eq!(
+            (n.discord_webhook.as_str(), n.healthcheck_url.as_str()),
+            ("", ""),
+            "既定は通知しない"
+        );
+        assert_eq!(n.queue_stall_minutes, 5);
         assert_eq!(g.endpoint, GCS_DEFAULT_ENDPOINT);
     }
 

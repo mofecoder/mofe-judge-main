@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT c.slug FROM problems p JOIN contests c ON c.id = p.contest_id WHERE p.id = ?",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "slug",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "collation": 45,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.contests",
+            "name": "slug"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "cde75d0830b19fd0c262b3a7c5f4593ff89c9c8b2bfaced1c6c3af6a27c0e85b"
+}

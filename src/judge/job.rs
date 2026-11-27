@@ -52,6 +52,8 @@ pub struct SubmissionReporter<'a> {
     lease: &'a Lease,
     sets: Vec<TestcaseSet>,
     outputs: Option<&'a OutputStore>,
+    /// 最終結果が IE で解放したときの理由（S7c の通知用）
+    internal_error: Option<String>,
 }
 
 impl<'a> SubmissionReporter<'a> {
@@ -66,7 +68,13 @@ impl<'a> SubmissionReporter<'a> {
             lease,
             sets,
             outputs,
+            internal_error: None,
         }
+    }
+
+    /// 最終結果を IE で書いて解放したなら、その理由（どのテストケースが IE か）。
+    pub fn internal_error(&self) -> Option<&str> {
+        self.internal_error.as_deref()
     }
 
     /// 出力を保存し、`testcase_results.outputs` の JSON を返す。保存できなかったストリームは
@@ -197,8 +205,37 @@ impl Reporter for SubmissionReporter<'_> {
 
     async fn finish(&mut self, results: &[(Case, CaseResult)]) -> Result<(), JudgeError> {
         let v = summarize(&self.sets, results);
-        Ok(self.db.release(self.lease, &v).await?)
+        self.db.release(self.lease, &v).await?;
+        if v.status == JudgeStatus::IE.as_str() {
+            self.internal_error = Some(internal_error_reason(results));
+        }
+        Ok(())
     }
+}
+
+/// 最終結果が IE のときの理由（IE のテストケースの名前）。
+pub fn internal_error_reason(results: &[(Case, CaseResult)]) -> String {
+    let names: Vec<&str> = results
+        .iter()
+        .filter(|(_, r)| r.status == JudgeStatus::IE)
+        .map(|(c, _)| c.name.as_str())
+        .collect();
+    const MAX_NAMES: usize = 5;
+    let list = names
+        .iter()
+        .take(MAX_NAMES)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("、");
+    let cases = if names.len() > MAX_NAMES {
+        format!(
+            "テストケース {list}（ほか {} 件）が",
+            names.len() - MAX_NAMES
+        )
+    } else {
+        format!("テストケース {list} が")
+    };
+    format!("{cases} IE（checker の終了コード 3 や異常終了。checker の stderr は worker のログ）")
 }
 
 /// DB（utf8mb3 の列を含む）に書けるようにする: BMP の外の文字を U+FFFD にし、
@@ -301,6 +338,18 @@ mod tests {
         let v = summarize(&s, &r);
         assert_eq!(v.status, "IE");
         assert_eq!(v.point, Some(0));
+    }
+
+    #[test]
+    fn internal_error_reason_lists_ie_cases() {
+        let r: Vec<_> = (1..=8)
+            .map(|i| (case(i), res(if i == 2 { AC } else { IE }, None, 1, 1)))
+            .collect();
+        let s = internal_error_reason(&r);
+        assert!(
+            s.starts_with("テストケース 01、03、04、05、06（ほか 2 件）が IE"),
+            "{s}"
+        );
     }
 
     #[test]

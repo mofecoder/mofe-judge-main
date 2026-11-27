@@ -285,7 +285,11 @@ async fn abandon_requeues_and_keeps_counting() {
     // 4回目は上限を超えるので IE。
     assert_eq!(
         db.acquire().await.unwrap(),
-        AcquireOutcome::GaveUp { submission_id: s }
+        AcquireOutcome::GaveUp {
+            submission_id: s,
+            problem_id: p,
+            attempts: 4
+        }
     );
     let row = t.submission(s).await;
     assert_eq!(row.status, "IE");
@@ -305,7 +309,11 @@ async fn gives_up_after_max_attempts_on_reclaim() {
     }
     assert_eq!(
         t.db("w").acquire().await.unwrap(),
-        AcquireOutcome::GaveUp { submission_id: s }
+        AcquireOutcome::GaveUp {
+            submission_id: s,
+            problem_id: p,
+            attempts: 4
+        }
     );
     let row = t.submission(s).await;
     assert_eq!((row.status.as_str(), row.judge_attempts), ("IE", 4));

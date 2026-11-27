@@ -221,7 +221,7 @@ async fn finish_maps_errors_to_lease_actions() {
     let r = row(&t, retry).await;
     assert_eq!((r.status.as_str(), r.judge_token), ("IE", None));
 
-    // lease を失っていれば何も書かない（Retry でも Fatal でも）。
+    // lease を失っていれば何も書かず LostLease（Retry でも Fatal でも。IE の通知もしない）。
     let s = t.insert_submission(p, "WJ", 10).await;
     let job = acquired(db.acquire().await.unwrap());
     t.exec(&format!(
@@ -229,7 +229,7 @@ async fn finish_maps_errors_to_lease_actions() {
     ))
     .await;
     for e in [JudgeError::Retry("z".into()), JudgeError::Fatal("z".into())] {
-        finish(&db, &job.lease, Err(e)).await;
+        assert_eq!(finish(&db, &job.lease, Err(e)).await, JobOutcome::LostLease);
         assert_eq!(row(&t, s).await.status, "WR");
     }
     assert_eq!(
@@ -450,5 +450,85 @@ async fn submission_reporter_saves_outputs() {
     let e = rep.testcase(&case(4), &r, &outputs).await.unwrap_err();
     assert!(matches!(e, JudgeError::LostLease), "{e:?}");
     assert_eq!(outputs_of(&t, s).await.len(), 3);
+    t.drop_db().await;
+}
+
+/// 判定待ちの詰まり（S7c）: WJ でトークンが無く、削除されていないものだけを数える。
+#[tokio::test]
+async fn queue_snapshot_counts_waiting_wj_only() {
+    let t = test_db!();
+    let db = t.db("w");
+    let empty = db.queue_snapshot().await.unwrap();
+    assert_eq!((empty.waiting, empty.oldest_wait_secs), (0, None));
+
+    let p = t.insert_problem("u", None).await;
+    t.insert_submission(p, "WJ", 400).await;
+    t.insert_submission(p, "WJ", 100).await;
+    t.insert_submission(p, "WR", 1000).await; // リジャッジは数えない
+    t.insert_submission(p, "CP", 1500).await;
+    let judging = t.insert_submission(p, "WJ", 2000).await;
+    let deleted = t.insert_submission(p, "WJ", 3000).await;
+    t.exec(&format!(
+        "UPDATE submissions SET judge_token = 'T', lease_until = NOW(6) WHERE id = {judging};
+         UPDATE submissions SET deleted_at = NOW(6) WHERE id = {deleted}"
+    ))
+    .await;
+    let q = db.queue_snapshot().await.unwrap();
+    assert_eq!(q.waiting, 2);
+    let oldest = q.oldest_wait_secs.unwrap();
+    assert!((400..=405).contains(&oldest), "{oldest}");
+    t.drop_db().await;
+}
+
+/// 詰まりを確かめるのは、heartbeat が 90 秒以内の worker のうち id がいちばん小さいもの（S7c）。
+#[tokio::test]
+async fn queue_watcher_is_smallest_alive_worker() {
+    let t = test_db!();
+    let info = WorkerInfo {
+        hostname: "h".into(),
+        image_tag: "t".into(),
+        cpu_model: None,
+        slots: 1,
+    };
+    // 誰もいなければ誰でもない。
+    assert!(!t.db("judge-b").is_queue_watcher().await.unwrap());
+    for id in ["judge-a", "judge-b", "judge-c"] {
+        t.db(id).register_worker(&info).await.unwrap();
+    }
+    assert!(t.db("judge-a").is_queue_watcher().await.unwrap());
+    assert!(!t.db("judge-b").is_queue_watcher().await.unwrap());
+    // judge-a が止まって 90 秒たつと judge-b が引き継ぐ。
+    t.exec(
+        "UPDATE judge_workers SET heartbeat_at = NOW(6) - INTERVAL 91 SECOND WHERE id = 'judge-a'",
+    )
+    .await;
+    assert!(!t.db("judge-a").is_queue_watcher().await.unwrap());
+    assert!(t.db("judge-b").is_queue_watcher().await.unwrap());
+    assert!(!t.db("judge-c").is_queue_watcher().await.unwrap());
+    t.drop_db().await;
+}
+
+/// IE の通知のリンクに使うコンテストの slug（S7c）。
+#[tokio::test]
+async fn contest_slug_of_problem() {
+    let t = test_db!();
+    let db = t.db("w");
+    let free = t.insert_problem("u1", None).await;
+    let in_contest = t.insert_problem("u2", None).await;
+    t.exec(&format!(
+        "INSERT INTO contests (id, slug, name, start_at, end_at, created_at, updated_at)
+           VALUES (5, 'mofecon5', 'c', NOW(6), NOW(6), NOW(6), NOW(6));
+         UPDATE problems SET contest_id = 5 WHERE id = {in_contest}"
+    ))
+    .await;
+    assert_eq!(db.contest_slug_of_problem(free).await.unwrap(), None);
+    assert_eq!(
+        db.contest_slug_of_problem(in_contest)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("mofecon5")
+    );
+    assert_eq!(db.contest_slug_of_problem(9999).await.unwrap(), None);
     t.drop_db().await;
 }

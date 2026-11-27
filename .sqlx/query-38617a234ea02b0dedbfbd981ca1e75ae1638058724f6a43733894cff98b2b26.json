@@ -1,0 +1,31 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT id FROM judge_workers\n             WHERE heartbeat_at > NOW(6) - INTERVAL 90 SECOND\n             ORDER BY id\n             LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | PRIMARY_KEY | NO_DEFAULT_VALUE",
+          "collation": 45,
+          "max_size": 256
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.judge_workers",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "38617a234ea02b0dedbfbd981ca1e75ae1638058724f6a43733894cff98b2b26"
+}

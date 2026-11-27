@@ -2,6 +2,7 @@
 //!
 //! slot ごとに「コアを取る → accepting を確かめる → 確保 → パイプライン」を繰り返す。
 //! 別のタスクで heartbeat（30 秒ごと）とキャッシュの evict（判定の合間）を行う。
+//! heartbeat では、Healthchecks.io への ping と判定待ちの詰まりの確認もする（S7c）。
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,11 +16,12 @@ use tokio::sync::{RwLock, watch};
 use crate::config::Config;
 use crate::db::{AcquireOutcome, Db, DbError, WorkerInfo};
 use crate::gojudge::{Client, CmdFile, Status};
-use crate::judge::pipeline::{JobOutcome, Judge, Slot, judge_submission};
+use crate::judge::pipeline::{JobOutcome, Judge, Slot, judge_submission, notify_internal_error};
 use crate::judge::program;
 use crate::judge::runner::{Cancel, Runner};
 use crate::lang::LanguagesFile;
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
+use crate::notify::{Healthcheck, Notifier, StallMonitor};
 use crate::slot::{CorePool, cpu_set, detect_slots};
 use crate::storage::{Cache, Gcs, OutputStore};
 
@@ -31,6 +33,8 @@ const PAUSE_WAIT: Duration = Duration::from_secs(5);
 /// evict を試す最短の間隔と、判定が続いていても必ず行う間隔。
 const EVICT_MIN_INTERVAL: Duration = Duration::from_secs(60);
 const EVICT_FORCE_INTERVAL: Duration = Duration::from_secs(600);
+/// 止めるときに、まとめている途中の通知を送り終えるまで待つ上限。
+const NOTIFY_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// 起動時ベンチマークに使う言語とプログラム。
 const BENCH_LANG: &str = "cpp23";
 const BENCH_SOURCE: &str = include_str!("bench.cpp");
@@ -72,6 +76,14 @@ pub async fn run(config: Config) -> Result<()> {
         ),
         None => tracing::info!("出力のバケットが無いので、デバッグ提出の出力は保存しない"),
     }
+    let notifier = Notifier::from_config(&config.notify, &worker_id);
+    let healthcheck = Healthcheck::new(&config.notify.healthcheck_url);
+    tracing::info!(
+        discord = notifier.is_enabled(),
+        healthcheck = healthcheck.is_some(),
+        queue_stall_minutes = config.notify.queue_stall_minutes,
+        "通知"
+    );
     let cache = Cache::new(&config.cache.dir, &config.cache.sandbox_dir);
     let client = Client::new(&config.gojudge.url, config.gojudge.auth_token.clone());
     wait_for_gojudge(&client).await?;
@@ -109,6 +121,7 @@ pub async fn run(config: Config) -> Result<()> {
         testcase_bucket: config.gcs.testcase_bucket.clone(),
         outputs,
         output_max_bytes: config.output.max_bytes,
+        notifier: notifier.clone(),
     });
 
     match bench(&judge, &slots).await {
@@ -126,6 +139,10 @@ pub async fn run(config: Config) -> Result<()> {
         judge.clone(),
         info,
         accepting.clone(),
+        Health {
+            healthcheck,
+            stall_threshold: Duration::from_secs(config.notify.queue_stall_minutes * 60),
+        },
         shutdown.clone(),
     ));
     let evictor = Arc::new(Evictor::new(config.cache.max_bytes));
@@ -149,6 +166,7 @@ pub async fn run(config: Config) -> Result<()> {
     tasks.join_all().await;
     heartbeat_task.abort();
     evict_task.abort();
+    notifier.flush(NOTIFY_FLUSH_TIMEOUT).await;
     tracing::info!("worker を止めた");
     Ok(())
 }
@@ -245,7 +263,17 @@ async fn slot_loop(
                 }
                 None
             }
-            Ok(AcquireOutcome::GaveUp { .. }) => None,
+            Ok(AcquireOutcome::GaveUp {
+                submission_id,
+                problem_id,
+                attempts,
+            }) => {
+                let reason = format!(
+                    "判定のやり直しが上限を超えた（{attempts} 回目の確保。worker のログに各回のエラー）"
+                );
+                notify_internal_error(&judge, submission_id, problem_id, &reason).await;
+                None
+            }
             Ok(AcquireOutcome::Empty) => Some(IDLE_WAIT),
             Err(e) => {
                 tracing::warn!("ジョブを確保できない: {e}");
@@ -263,30 +291,84 @@ async fn slot_loop(
     }
 }
 
+/// heartbeat に付けて行うこと（S7c）。
+struct Health {
+    /// Healthchecks.io（無ければ ping しない）
+    healthcheck: Option<Healthcheck>,
+    /// 判定待ちの詰まりとみなす待ち時間
+    stall_threshold: Duration,
+}
+
 async fn heartbeat(
     judge: Arc<Judge>,
     info: WorkerInfo,
     accepting: Arc<AtomicBool>,
+    health: Health,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut stall = StallMonitor::default();
     loop {
         if sleep_or_shutdown(HEARTBEAT_INTERVAL, &mut shutdown).await {
             return;
         }
-        match judge.db.heartbeat().await {
+        let db_ok = match judge.db.heartbeat().await {
             Ok(a) => {
                 if a != accepting.swap(a, Ordering::Relaxed) {
                     tracing::info!(accepting = a, "accepting が変わった");
                 }
+                true
             }
             Err(DbError::Data(m)) => {
                 tracing::warn!("{m}。登録し直す");
-                if let Err(e) = judge.db.register_worker(&info).await {
-                    tracing::warn!("judge_workers に登録できない: {e}");
+                match judge.db.register_worker(&info).await {
+                    Ok(()) => true,
+                    Err(e) => {
+                        tracing::warn!("judge_workers に登録できない: {e}");
+                        false
+                    }
                 }
             }
-            Err(e) => tracing::warn!("heartbeat を書けない: {e}"),
+            Err(e) => {
+                tracing::warn!("heartbeat を書けない: {e}");
+                false
+            }
+        };
+        // 止める合図の後は ping しない（デプロイのときは Healthchecks.io で一時停止する）。
+        if *shutdown.borrow() {
+            return;
         }
+        if let Some(hc) = &health.healthcheck {
+            hc.report(db_ok, &judge.client).await;
+        }
+        if db_ok && judge.notifier.is_enabled() {
+            watch_queue(&judge, &mut stall, health.stall_threshold).await;
+        }
+    }
+}
+
+/// 判定待ちの詰まりを確かめる。生きている worker のうち id がいちばん小さいものだけが行う。
+async fn watch_queue(judge: &Judge, stall: &mut StallMonitor, threshold: Duration) {
+    match judge.db.is_queue_watcher().await {
+        Ok(true) => {}
+        Ok(false) => {
+            stall.reset();
+            return;
+        }
+        Err(e) => {
+            tracing::warn!("詰まりを確かめる worker を決められない: {e}");
+            return;
+        }
+    }
+    let snapshot = match judge.db.queue_snapshot().await {
+        Ok(q) => q,
+        Err(e) => {
+            tracing::warn!("判定待ちの件数を読めない: {e}");
+            return;
+        }
+    };
+    if let Some(event) = stall.check(&snapshot, threshold, tokio::time::Instant::now()) {
+        tracing::warn!(?snapshot, "判定待ちの詰まり: {event:?}");
+        judge.notifier.send(event);
     }
 }
 
