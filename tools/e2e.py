@@ -46,7 +46,7 @@ def load():
 def sql(query):
     """SQL を実行して、行（タブ区切りの列）のリストを返す。"""
     r = subprocess.run(
-        COMPOSE + ["exec", "-T", "mariadb", "mariadb", "-uroot", "-proot", "-N", "-B", "mofe"],
+        COMPOSE + ["exec", "-T", "mariadb", "mysql", "-uroot", "-proot", "-N", "-B", "mofe"],
         input=query, capture_output=True, text=True,
     )
     if r.returncode != 0:

@@ -3,14 +3,20 @@
 name: mofe-e2e
 services:
   mariadb:
-    image: mariadb:11.8
+    # 本番は MariaDB 10.0.19。そのイメージは今の Docker では pull できない（manifest v1）ので、
+    # 10.0 系の最後の版（10.0.38。amd64 だけなので Mac ではエミュレーションで動く）。
+    # utf8mb4 の index が 767 バイトを超えるテーブル（Rails が後から作ったもの）のために large prefix を有効にする。
+    image: mariadb:10.0
+    platform: linux/amd64
+    command: ["--innodb-large-prefix=ON", "--innodb-file-format=Barracuda", "--innodb-file-per-table=ON"]
     environment:
-      MARIADB_ROOT_PASSWORD: root
-      MARIADB_DATABASE: mofe
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: mofe
     volumes:
       - ./tests/schema/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      # 初期化中の一時的なサーバは TCP を受けないので、TCP で繋がれば schema.sql まで終わっている。
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-proot", "-e", "SELECT 1"]
       interval: 2s
       retries: 30
   fake-gcs:
