@@ -156,3 +156,14 @@
   - **停止の検知**: Healthchecks.io。heartbeat のたびに、DB への heartbeat の書き込みと go-judge の `/version` の両方が成功したときだけ `GET <healthcheck_url>` を送る。失敗しても何もしない（ping が途切れることが通知になる）。Healthchecks.io の設定は period 1 分、grace 3 分（S9 で deploy.md に書く）。Discord への連携は Healthchecks.io の画面で設定する。SIGTERM で止めるときは何も送らない（デプロイのときは Healthchecks.io でチェックを一時停止する。手順は S9 で cutover.md に書く）。
   - **設定**: `[notify] discord_webhook`（`MOFE_NOTIFY_DISCORD_WEBHOOK`）、`healthcheck_url`（`MOFE_NOTIFY_HEALTHCHECK_URL`。サーバ1台に1つ）、`site_url`（例 `https://mofecoder.com`）、`queue_stall_minutes`（既定 5）。どれも空なら、その通知はしない。webhook の URL は秘密情報として `/etc/mofe-judge/worker.toml` に置き、Config の Debug では伏せる。
   - **後の段階への追記**: S9 で本番用の Discord のチャンネルと webhook、サーバごとの Healthchecks.io のチェックを用意する（ユーザーが行う）。shadow モードは通知も ping もしない。cutover.md の「24 時間 IE が0件」は Discord の通知で見る。S10 でコードテストの IE も同じ `Notifier` で通知する（文面の種類を1つ足す）。判定待ちの詰まりにコードテストは含めない。
+- 2026-11-28（S7c）**実装で決めたこと・補ったこと**:
+  - **設定**: `[notify]` の4つに加えて、環境変数 `MOFE_NOTIFY_SITE_URL`、`MOFE_NOTIFY_QUEUE_STALL_MINUTES`。Config の Debug では `discord_webhook` と `healthcheck_url` の両方を `***` に伏せる（ping の URL も、知っていれば ping を送れるため）。
+  - **リンク**: `<site_url>/contests/<slug>/submissions/<id>`（frontend の `pages/contests/[contestName]/submissions/[id].vue`）。slug は通知のときに `problems.contest_id` から引く。コンテストに属さない問題か `site_url` が空ならリンクを付けない。
+  - **Discord**: `allowed_mentions: {"parse": []}` でメンションを無効にする（`lang` は Rails で検証されず、理由の文に入りうるため）。429 は `retry_after`（本文、無ければ `Retry-After`、無ければ 1 秒）を最大 60 秒まで待ち、5 回まで。理由の文は1行（改行は ` / `）、300 文字で切り、バッククォートは `'` にする。1通に詳しく書くのは 10 件まで（残りは「ほか N 件」）。
+  - **最終結果が IE の理由**: IE になったテストケースの名前（5 件まで）。checker の stderr は worker のログにある。
+  - **GaveUp**: `AcquireOutcome::GaveUp` に `problem_id` と `attempts` を足した（通知の文に使う）。
+  - **lease を失っていたときは通知しない**: `pipeline::finish` で、Fatal の IE の書き込み（と Retry の abandon）が0行（リジャッジや削除の後）なら `JobOutcome::LostLease` を返す。IE は書いていないので通知もしない（前は InternalError / Abandoned を返していた）。
+  - **詰まりの判定**: 「超えた」は閾値より真に長いとき（ちょうど 5 分は詰まりとしない）。待ち時間は DB の時刻（`TIMESTAMPDIFF(SECOND, MIN(updated_at), NOW(6))`）。確かめる役でなくなったら状態を捨てる（「解消」は送らない。次の役が改めて確かめる）。「解消」の文には、最初に知らせてからの時間を書く。
+  - **ping**: heartbeat の最初の1回は起動の 30 秒後なので、起動してすぐには ping しない。止める合図の後は heartbeat の DB の書き込みが済んでも ping しない。
+  - **止めるとき**: まとめている途中の通知は、止める前に最大 10 秒待って送る（`Notifier::flush`）。
+  - **変更: e2e の webhook**: 計画では「e2e.py に webhook を受ける HTTP サーバを立て、worker から `host.docker.internal`（Linux は `extra_hosts: host-gateway`）に向ける」としていたが、compose の `webhook` サービス（`python:3.13-alpine` で `tools/e2e.py webhook`）にした。Linux の CI ではホスト側で 0.0.0.0 に bind する必要があり、Mac と分けずに済ませるため。verify は公開したポート（`E2E_WEBHOOK_PORT`、既定 4460）の `GET /received` で、届いた通知と ping の回数を読む。
