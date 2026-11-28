@@ -11,7 +11,7 @@
 - **D4 実行時間**: CPU 時間と wall 時間の大きいほうで判定・表示する。clockLimit は TL + 1 s。
 - **D5 インタラクティブの判定の優先順位**: 未決（S12 の前にユーザーが決める）。提出が TLE になると interactor は EOF を読んで WA で終わる（S7 の実機確認）。詳細設計の推奨は「interactor の失敗 → IE、提出の TLE・MLE、interactor の WA、提出の RE、AC」。代替は「interactor の失敗 → IE、interactor の WA、提出の TLE / MLE / RE、AC」（提出の TLE が WA になる）。
 
-受け入れた挙動の変化（S9 の shadow 比較で、差分がこれで説明できるかを見る）:
+受け入れた挙動の変化（S9c の shadow 比較で、差分がこれで説明できるかを見る）:
 
 | | 今（isolate） | go-judge 移行後 |
 |---|---|---|
@@ -21,8 +21,16 @@
 | A4 | コンパイルが時間切れになると IE | CE |
 | A5 | 同じ提出のテストケース間で、/judge と /root に書いたファイルが残る | 実行ごとに空の作業ディレクトリになる |
 | A6 | コンパイルはサンドボックスの外で動き、ネットワークも使える | ネットワークは使えない。C# などは依存をイメージに事前に入れておく |
+| A7 | 言語は 2024 年の版（alias の当時の名前） | 最新版（S4）。GCC 12.2 → 15.3（C++、C、Fortran）、CPython 3.12 → 3.15、PyPy 3.10-7.3 → 3.12-8.0、Java 17 → 27、Kotlin 2.0 → 2.4、Go 1.22 → 1.27、.NET 8 → 11、Rust 1.79 → 1.100、Ruby 3.3 → 4.0、Nim 2.0 → 2.4、Crystal 1.12 → 1.22、Perl 5.36 → 5.44、Raku 2022.12 → 2026.11、Bash 5.2.15 → 5.2.37、cat 9.1 → 9.7。dc だけ同じ。CE になる、消えた標準ライブラリや crate の版で動かない、未定義動作の結果が変わる、などで結果が変わる（S9a） |
 
 ほかに結果が変わりうるもの: 集計が Min の問題（「判定」の score と Min）。
+
+- **A7 の影響の範囲**（S9a）: 並行運用中（段階 2〜3）は旧ジャッジの言語を旧ジャッジが判定するので、利用者には見えない。段階 4 で `legacy_judge = false` にした後、旧 innerName の提出をリジャッジすると新しいコンパイラで判定される（S8 の決定）。shadow 比較の A7 の件数は、その影響の大きさとして言語ごとに PROGRESS.md に残す。
+- **shadow の差分の分け方**（S9a。S9b の `tools/shadow-report` はこの規則で分ける）: 比べるのは最終の status と point（時間は言語ごとの比を出すだけで差分に数えない）。
+  - **比べない（件数だけ数える）**: DB の status が IE、WJ、WR、CP、WIP の提出（旧ジャッジが判定し終えていないか失敗した。A4 もここに入る）。lang が旧言語か未知の値の提出（新しい worker では IE になるのが仕様）。
+  - **判定環境（A1〜A6、score と Min）**: 片方だけ TLE で、もう一方の時間が TL の 1/2 以上（A1、時間の境目）。新が OLE（A2）。旧が WA で新が IE、IE の理由が checker の終了コード 3（A3）。status が同じで point だけ違い、問題に集計が Min の集合があり、TLE / MLE / OLE / RE のケースがある（score と Min）。
+  - **言語の版（A7）**: CE かどうかが変わった（旧が CE で新が CE 以外、またはその逆。C# の依存（A6）もここに数える）。言語ごとに数える。
+  - **それ以外**: 上のどれにも当たらない差分。S9c の完了の条件は「それ以外が 0 件」。原因を調べ、直すか、受け入れるなら提出 ID と分類と理由を受け入れのリスト（S9b で形を決める）に書いて、その分類に数える（例: 未定義動作で AC → WA になった提出を A7 に）。A5（テストケース間のファイル）は自動では見分けないので、ここに出たものを調べて受け入れる。
 
 ## 言語
 - **languages.toml のフィールド**（S2、S4、S7）: `key`、`name`、`mime`、`source`（ファイル名。active でなければ省略可）、`compile`（args の配列。無ければインタプリタ言語）、`artifacts`（copyOutCached する成果物）、`run`、`env`、`template`（雛形のディレクトリ）、`proc_limit`、`compile_cores`（既定 1。Rust、C#、Kotlin は 2）、`active`、`aliases`（`{ lang, name }` の配列。S8）、`libraries`（HTML。languages.ts と同じ）。判定用プログラムは `[testlib]`（`source`、`compile`、`artifact`、`env`、`version`）。
@@ -68,7 +76,7 @@
 - **judge_attempts**（S6）: 通常の確保は `judge_attempts + 1`（abandon で戻した提出も数え続ける）。3 を超えたら（4回目の確保で）IE。
 - **abandon の戻し先**（S6）: 確保したときの status が `WR` なら `WR`、それ以外は `WJ`。
 - **IE と updated_at**（S6、S7 の後のレビュー）: IE は `status = 'IE'`、トークンと lease を NULL、`updated_at = NOW(6)`、`deleted_at IS NULL` 付き。release と set_status も `updated_at = NOW(6)`。abandon と extend は書かない（待ち行列の順番を変えないため）。
-- **worker_id**（S6）: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ `<hostname 37文字まで>-<ULID>`。
+- **worker_id**（S6、S9a）: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ `<hostname 37文字まで>-<ULID>`。**本番ではサーバごとに固定する**（`judge-1`、`judge-2`。deploy/compose.yaml で設定する）。既定のままだと起動のたびに `judge_workers` の行が増え（消す処理は無い）、手で切り替えた accepting も再起動で既定（1）の新しい行に戻る。固定すれば `register_worker` の `ON DUPLICATE KEY UPDATE` で同じ行を使い、accepting が残る。2台に同じ id を付けない（heartbeat と accepting が混ざる）。判定待ちの詰まりを確かめる役は id がいちばん小さい worker（`judge-1`）。
 - **accepting**（S7）: heartbeat（30 秒ごと）で読み、slot はジョブを取る前に見る。judge_workers の行が消えていれば登録し直し、accepting は残す。bench_ms は起動ごとに NULL に戻してから書く。
 - **lease を失ったときの止め方**（S7）: `/run` を呼ぶ前に中断の印を確かめる協調的な中断（`judge::runner::Cancel`）。`select!` で実行中の `/run` を捨てると、go-judge が作った fileId が残るため。遅れは `/run` 1回分（最長 30 秒）で、書き込みはトークンで守られる。
 - **TLS**: S9 で確かめること（下）。
@@ -131,7 +139,7 @@
 ## 新旧の並行運用（S8b）
 - **方針**（ユーザーの決定）: 一度に置き換えず、しばらく旧ジャッジ（今のサーバ）と新しい worker（新しいサーバ）を両方本番で動かす。どちらが判定するかは `submissions.lang` で決める。サーバが別なので CPU などの取り合いは考えない。コンテストごとに分ける方式は作らない。
 - **振り分け**: 旧ジャッジの `LANG_CMD` にある lang（= languages.toml の active な言語の alias。19 個）は旧ジャッジだけが取る。それ以外（新しい key、旧言語、未知の値）は新しい worker だけが取る（旧言語と未知の値は今と同じく IE になり、新しい worker が Discord に通知する）。それぞれ自分が実行できる言語の一覧から作るので、設定値を2か所に書かない。`tests/languages.rs` の `legacy_langs_match_legacy_judge` が、`legacy_langs()` と旧ジャッジの `LANG_CMD` のキー（main の src/lang_cmd.rs から写した定数）が集合として一致することを確かめる（並行運用中に alias を変えて振り分けが崩れないように）。
-- **旧ジャッジ**: judge の `legacy/coexist`（main から分岐）。`src/repository.rs` の `get_submission` に `AND lang IN (…LANG_CMD のキー…)` を足しただけ（`query_as` なので sqlx-data.json は変えない）。判定用イメージ（cafecoder-docker-rs）、結果の書き方、CP にすることは変えない。sqlx 0.7.1 は `sqlx-data.json` を読まず `.sqlx/` も無いので、`SQLX_OFFLINE=true` ではビルドできない（main でも同じ）。ビルドは今までどおり `DATABASE_URL`（`.env`）のある環境で行う。Mac では `DATABASE_URL=mysql://root:root@127.0.0.1:3307/mofe_test cargo check`（compose.test.yaml、rustc 1.100.0）で警告 13 件（main と同じ）。
+- **旧ジャッジ**: judge の `legacy/coexist`（main から分岐）。`src/repository.rs` の `get_submission` に `AND lang IN (…LANG_CMD のキー…)` を足し（`query_as` なので sqlx-data.json は変えない）、`update_status` で `updated_at = NOW(6)` も書く（S9a。下の「取り残した CP / WIP」）。判定用イメージ（cafecoder-docker-rs）、結果の書き方、CP にすることは変えない。sqlx 0.7.1 は `sqlx-data.json` を読まず `.sqlx/` も無いので、`SQLX_OFFLINE=true` ではビルドできない（main でも同じ）。ビルドは今までどおり `DATABASE_URL`（`.env`）のある環境で行う。Mac では `DATABASE_URL=mysql://root:root@127.0.0.1:3307/mofe_test cargo check`（compose.test.yaml、rustc 1.100.0）で警告 13 件（main と同じ）。
 - **worker の `legacy_judge`**: `[worker] legacy_judge`（`MOFE_WORKER_LEGACY_JUDGE`、`true` / `false`、既定 false）。true なら `Db::excluding_langs(languages.legacy_langs())` で、`try_take_status`（WJ と WR）と `queue_snapshot`（判定待ちの詰まり）に `AND (? = '' OR FIND_IN_SET(lang, ?) = 0)` が効く（index `[status, updated_at]` の順に読んで飛ばす）。`try_reclaim` はトークンのある行（新しい worker が取った行）しか対象にしないので除かない。旧ジャッジの詰まりは今と同じく監視しない。FIND_IN_SET のため、languages.toml の alias の lang に `,` は使えない（`validate`）。
 - **backend の `MOFE_JUDGE_LANGUAGES`**（`old` / `both` / `new`、既定 `old`。空も `old`、それ以外の値は起動時に ArgumentError）: 設定を忘れても今の本番と同じ動きになるように既定を old にした。
   - `old`: 新しい言語の項目を `active: false` にし（名前は引ける）、active な言語の alias ごとに旧ジャッジの項目を末尾に足す（`{ key: alias.lang, name: alias.name, mime: 持ち主の mime, active: true, legacy: true, libraries: "", aliases: [], compile_command: nil, run_command: nil }`）。
@@ -142,8 +150,23 @@
   - テストでは `with_judge_languages(mode) { … }`（test/support/judge_languages_helper.rb）。手元では `MOFE_JUDGE_LANGUAGES=both docker compose up -d app`（compose.yaml が渡す）。
 - **frontend**: `Language.legacy`。前回の言語は localStorage の `submitLang`（選んだ key。【旧】も含む）に書く（`lang` には書かない）。読むときは ① `submitLang` を key で引いて active ならそれ ② `submitLang`、`lang` の順に、legacy を除いて key か alias で引いた active な言語（`findCurrentLanguage`。前回の旧 innerName は新しい言語に読み替える。ユーザーの決定） ③ `lang` を key で引いて active ならそれ（old のとき） ④ `submitLang` の言語の旧ジャッジの項目（ロールバックで新しい言語が消えたとき） ⑤ 一覧の先頭。legacy の言語ではデバッグ提出のチェックボックスを無効にし、理由を出す。/languages は legacy の項目に「旧ジャッジで判定します」と出し、コマンドが null なら行を出さない。一覧の並びは backend の順。
 - **ロックの競合**: 旧ジャッジの `FOR UPDATE` と新しい worker の UPDATE は互いに読んだ行をロックしうる。新しい worker は 1213 / 1205 をやり直し（S6）、旧ジャッジは失敗したら1秒後に取り直すので、今の作りで吸収できる。旧ジャッジは `judge_token` を書かないので lease の回収とは関わらない。リジャッジ（WR）も lang が変わらないので同じジャッジに行く。
-- **切り替えの順番**は PROGRESS.md の「後の段階で使う情報」（S9 で cutover.md に書く）。
+- **旧ジャッジが取り残した CP / WIP**（S9a）: 旧ジャッジは確保で CP、コンパイルの後に WIP にし、判定の途中でプロセスが止まると提出を CP / WIP のまま残す（今の本番にもありうる）。新しい worker は `judge_token` のある行しか回収しないので、誰も拾わない。
+  - main の旧ジャッジは `updated_at` を書き換えないので、CP / WIP の `updated_at` は提出（またはリジャッジ）の時刻で、判定中のものと見分けられない。そこで **legacy/coexist では CP / WIP / IE にするときに `updated_at = NOW(6)` も書く**（ユーザーの決定。`update_status` だけ。判定用イメージ cafecoder-docker-rs が書く最終結果は変えない）。sqlx は接続時に `time_zone='+00:00'` にするので Rails と同じ UTC。CP / WIP は待ち行列（WJ / WR）に入らないので、確保の順番には影響しない。Rails は `testcases.created_at < submissions.updated_at` で判定するテストケースの数を数える（`submissions_controller.rb`）が、旧ジャッジは CP の直後にテストケースを読むので、むしろ実際に判定したケースに近くなる（新しい worker も release で `updated_at` を書く）。
+  - 段階 4 で、backend を `new` にして旧ジャッジの言語の WJ / WR が 0 件になったら、`status IN ('CP','WIP') AND judge_token IS NULL AND deleted_at IS NULL AND updated_at < UTC_TIMESTAMP(6) - INTERVAL 1 HOUR` を取り残しとみなす。手で流す SQL は `NOW()` ではなく `UTC_TIMESTAMP()` を使う（mysql クライアントのセッションはサーバの time_zone のまま）。1 時間は旧ジャッジの1件の判定の最長（コンパイル ＋ TL × テストケース数）より長くする。段階 1 の入れ替えより前から残っている行は `updated_at` が古いので、これに含まれる。
+  - 取り残しは旧ジャッジが動いているうちに `status = 'WR'` に戻す（下のロールバックと同じ SQL を id で絞る。WR なら旧ジャッジが `testcase_results` を消してから判定し直す）。旧言語の取り残しは新しい worker が取って IE にする（今と同じ）。WR に戻しても同じ提出がまた取り残されたら、旧ジャッジが止まる原因の提出とみなして IE にする。
+  - 旧ジャッジを止めてよいのは「旧ジャッジの言語の WJ / WR が 0 件、かつ `judge_token IS NULL` の CP / WIP が 0 件」になったとき。
+- **ロールバックで旧ジャッジに渡す提出**（S9a）: 旧ジャッジが `testcase_results` を消すのは確保したときの status が WR のときだけ（`execute_task`）。新しい worker は `testcase_results` をテストケースごとに書き、止めるときは abandon で確保前の status（WJ / WR）に戻すので、WJ から取った提出は途中までの結果を残したまま WJ になる。そのため、新しい worker が判定に関わった旧ジャッジの言語の提出は、WJ ではなく WR にして渡す（手で `testcase_results` を消す手順を無くす）。新しい worker を止めた後、旧ジャッジを起動する前に流す:
+  ```sql
+  UPDATE submissions s
+  SET    s.status = 'WR', s.judge_token = NULL, s.lease_until = NULL, s.judge_attempts = 0
+  WHERE  s.deleted_at IS NULL
+    AND  s.lang IN (…旧ジャッジの LANG_CMD のキー…)
+    AND  (s.judge_token IS NOT NULL
+          OR (s.status = 'WJ' AND EXISTS (SELECT 1 FROM testcase_results r WHERE r.submission_id = s.id)));
+  ```
+  `judge_token IS NOT NULL` は判定中に強制終了した行、後ろの条件は abandon で WJ に戻った行。`updated_at` は変えない（待ち行列の順番を保つ）。
+- **切り替えの順番**は PROGRESS.md の「後の段階で使う情報」（S9b で cutover.md に書く）。
 
-## S9 で確かめること
+## S9c で確かめること
 - 本番の MariaDB 10.0.19 で、S5 と S7b の migration（`judge_workers` など）が通るか。本番の `SHOW CREATE TABLE` があれば、テストの schema を本番に合わせる。
 - TLS: sqlx は `ssl-mode` が既定の PREFERRED のとき、サーバが TLS に対応していれば必ず TLS にし、失敗しても平文に戻らない。rustls は TLS 1.2 以上だけなので、10.0.19 が TLS 1.2 に対応していなければ `MOFE_DB_URL` に `?ssl-mode=disabled` を付ける（DB が同じホストか内部のネットワークにある場合）。
