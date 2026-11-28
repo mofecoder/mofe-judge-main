@@ -129,6 +129,15 @@ impl Client {
         })
     }
 
+    /// `GET /file`: 残っている fileId と名前。
+    pub async fn list_files(&self) -> Result<std::collections::BTreeMap<String, String>> {
+        let body = self.send(self.req(reqwest::Method::GET, "/file")).await?;
+        if body.is_empty() {
+            return Ok(Default::default());
+        }
+        serde_json::from_slice(&body).map_err(Error::Decode)
+    }
+
     /// `DELETE /file/{id}`
     pub async fn delete_file(&self, id: &str) -> Result<()> {
         self.send(self.req(reqwest::Method::DELETE, &format!("/file/{id}")))

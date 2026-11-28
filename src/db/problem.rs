@@ -24,87 +24,96 @@ pub struct Testcase {
 
 impl Db {
     pub async fn problem(&self, problem_id: i64) -> Result<Problem> {
-        let row = sqlx::query!(
-            "SELECT uuid, execution_time_limit, checker_path FROM problems WHERE id = ?",
-            problem_id
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(Problem {
-            uuid: row
-                .uuid
-                .ok_or_else(|| DbError::Data(format!("problem {problem_id} の uuid が NULL")))?,
-            execution_time_limit: row.execution_time_limit,
-            checker_path: row
-                .checker_path
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| DEFAULT_CHECKER_PATH.into()),
+        super::timed(async {
+            let row = sqlx::query!(
+                "SELECT uuid, execution_time_limit, checker_path FROM problems WHERE id = ?",
+                problem_id
+            )
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(Problem {
+                uuid: row.uuid.ok_or_else(|| {
+                    DbError::Data(format!("problem {problem_id} の uuid が NULL"))
+                })?,
+                execution_time_limit: row.execution_time_limit,
+                checker_path: row
+                    .checker_path
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| DEFAULT_CHECKER_PATH.into()),
+            })
         })
+        .await
     }
 
     /// 削除されていないテストケースを id 順に。
     pub async fn testcases(&self, problem_id: i64) -> Result<Vec<Testcase>> {
-        let rows = sqlx::query!(
-            "SELECT id, name FROM testcases
-             WHERE problem_id = ? AND deleted_at IS NULL
-             ORDER BY id",
-            problem_id
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        rows.into_iter()
-            .map(|r| {
-                Ok(Testcase {
-                    id: r.id,
-                    name: r.name.ok_or_else(|| {
-                        DbError::Data(format!("testcase {} の name が NULL", r.id))
-                    })?,
+        super::timed(async {
+            let rows = sqlx::query!(
+                "SELECT id, name FROM testcases
+                 WHERE problem_id = ? AND deleted_at IS NULL
+                 ORDER BY id",
+                problem_id
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            rows.into_iter()
+                .map(|r| {
+                    Ok(Testcase {
+                        id: r.id,
+                        name: r.name.ok_or_else(|| {
+                            DbError::Data(format!("testcase {} の name が NULL", r.id))
+                        })?,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
+        .await
     }
 
     /// 削除されていない testcase_sets と、それぞれのテストケース（削除されていないもの）。
     pub async fn testcase_sets(&self, problem_id: i64) -> Result<Vec<TestcaseSet>> {
-        let sets = sqlx::query!(
-            "SELECT id, points, aggregate_type FROM testcase_sets
-             WHERE problem_id = ? AND deleted_at IS NULL
-             ORDER BY id",
-            problem_id
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let links = sqlx::query!(
-            "SELECT tts.testcase_set_id, tts.testcase_id
-             FROM testcase_testcase_sets tts
-             INNER JOIN testcases t ON t.id = tts.testcase_id
-             WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL
-             ORDER BY tts.testcase_id",
-            problem_id
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
-        for l in links {
-            members
-                .entry(l.testcase_set_id)
-                .or_default()
-                .push(l.testcase_id);
-        }
-        sets.into_iter()
-            .map(|s| {
-                Ok(TestcaseSet {
-                    id: s.id,
-                    points: s.points.into(),
-                    aggregate: AggregateType::from_db(s.aggregate_type).ok_or_else(|| {
-                        DbError::Data(format!(
-                            "testcase_set {} の aggregate_type が不明: {}",
-                            s.id, s.aggregate_type
-                        ))
-                    })?,
-                    testcase_ids: members.remove(&s.id).unwrap_or_default(),
+        super::timed(async {
+            let sets = sqlx::query!(
+                "SELECT id, points, aggregate_type FROM testcase_sets
+                 WHERE problem_id = ? AND deleted_at IS NULL
+                 ORDER BY id",
+                problem_id
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let links = sqlx::query!(
+                "SELECT tts.testcase_set_id, tts.testcase_id
+                 FROM testcase_testcase_sets tts
+                 INNER JOIN testcases t ON t.id = tts.testcase_id
+                 WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL
+                 ORDER BY tts.testcase_id",
+                problem_id
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
+            for l in links {
+                members
+                    .entry(l.testcase_set_id)
+                    .or_default()
+                    .push(l.testcase_id);
+            }
+            sets.into_iter()
+                .map(|s| {
+                    Ok(TestcaseSet {
+                        id: s.id,
+                        points: s.points.into(),
+                        aggregate: AggregateType::from_db(s.aggregate_type).ok_or_else(|| {
+                            DbError::Data(format!(
+                                "testcase_set {} の aggregate_type が不明: {}",
+                                s.id, s.aggregate_type
+                            ))
+                        })?,
+                        testcase_ids: members.remove(&s.id).unwrap_or_default(),
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
+        .await
     }
 }

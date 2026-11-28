@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE submissions SET updated_at = updated_at\n                 WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "67c2bdb601ac3e4a5a2369e4c0c548f44e09f896b9bb5f6d6c58c3654f2331b9"
+}

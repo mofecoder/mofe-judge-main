@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, points, aggregate_type FROM testcase_sets\n             WHERE problem_id = ? AND deleted_at IS NULL\n             ORDER BY id",
+  "query": "SELECT id, points, aggregate_type FROM testcase_sets\n                 WHERE problem_id = ? AND deleted_at IS NULL\n                 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -61,5 +61,5 @@
       false
     ]
   },
-  "hash": "201ad39ee9df8a4a2353dc70e4b5650f481a097a01f68f9c6f30d9e1c0f8a85a"
+  "hash": "e49fcbfe56a128279073ca8fe048562946aefdf15156d4d2c5f44dc09b3a7f9f"
 }

@@ -1,4 +1,4 @@
-# ジャッジサーバ（本番）の compose（S9b）。手順は docs/go-judge/deploy.md。
+# ジャッジサーバ（本番。GCE の t2d-standard-4）の compose（S9b、S9c）。手順は docs/go-judge/deploy.md。
 #
 #   サーバでは /opt/mofe-judge/compose.yaml と、その隣の .env（deploy/example/compose.env を元にする）に置く。
 #   docker compose pull && docker compose up -d            # 起動・更新
@@ -51,9 +51,12 @@ services:
       # 空なら thread_siblings_list から選ぶ（コア 0 の物理コアは除く）
       MOFE_SLOTS: ${MOFE_SLOTS:-}
       RUST_LOG: ${RUST_LOG:-info}
-    # SIGTERM で判定中の提出をやり直しに回す（abandon）まで待つ。
+    # SIGTERM で判定中の提出をやり直しに回す（abandon）まで待つ。判定中の /run は待たないので、
+    # ふつうは数秒で止まる（decisions.md の「止め方」）。GCE の shutdown script は -t 25 で止める。
     stop_grace_period: 60s
-    restart: unless-stopped
+    # always: shutdown script（deploy/gce/shutdown.sh）の `docker compose stop` は「手で止めた」扱いになり、
+    # unless-stopped だと VM が起動し直しても立ち上がらない。always なら Docker が起動したときに立ち上げる。
+    restart: always
     logging: *logging
 
   # shadow 比較（段階 2。cutover.md）。`docker compose run --rm shadow shadow --from … --to … --out /shadow/…`

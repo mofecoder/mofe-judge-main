@@ -25,6 +25,10 @@ use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
 
 /// lease を延ばす間隔。
 pub const EXTEND_INTERVAL: Duration = Duration::from_secs(30);
+/// worker を止めるとき（SIGTERM）の abandon の上限。Spot の回収の猶予（30 秒）に収めるため。
+pub const SHUTDOWN_ABANDON_TIMEOUT: Duration = Duration::from_secs(5);
+/// worker を止めるときの、知っている fileId の後片付けの上限（ベストエフォート）。
+pub const SHUTDOWN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 判定に使うもの（worker 全体で共有する）。
 pub struct Judge {
@@ -106,6 +110,7 @@ pub async fn judge_submission(
     shutdown: watch::Receiver<bool>,
 ) -> JobOutcome {
     let cancel = Cancel::default();
+    let mut stop = shutdown.clone();
     let extender = tokio::spawn(extend_lease(
         judge.db.clone(),
         job.lease.clone(),
@@ -113,7 +118,16 @@ pub async fn judge_submission(
         shutdown,
     ));
     let runner = Runner::new(judge.client.clone(), cancel.clone());
-    let result = run_submission(judge, &slot, &job, &runner).await;
+    // worker を止めるとき（SIGTERM）は、実行中の `/run` を待たずに判定を捨てる。
+    // コンパイルは最大 30 秒かかり、Spot の回収の猶予（30 秒）に収まらないため（decisions.md の「止め方」）。
+    let result = tokio::select! {
+        r = run_submission(judge, &slot, &job, &runner) => r,
+        () = shutdown_requested(&mut stop) => {
+            extender.abort();
+            cancel.cancel(CancelReason::Shutdown);
+            return abandon_on_shutdown(&judge.db, &job.lease, &runner).await;
+        }
+    };
     extender.abort();
     runner.cleanup().await;
     let (result, final_ie) = match result {
@@ -166,6 +180,54 @@ pub async fn finish(db: &Db, lease: &Lease, result: Result<(), JudgeError>) -> J
             JobOutcome::InternalError(m)
         }
     }
+}
+
+/// `shutdown` が true になるまで待つ。送り手が先に無くなったら、ずっと待つ。
+async fn shutdown_requested(shutdown: &mut watch::Receiver<bool>) {
+    loop {
+        if *shutdown.borrow_and_update() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// worker を止めるときのやり直し。判定の future は捨ててあるので、`/run` の結果は待たない。
+/// abandon に [`SHUTDOWN_ABANDON_TIMEOUT`]、知っている fileId の後片付けに
+/// [`SHUTDOWN_CLEANUP_TIMEOUT`] をかける。abandon できなければ lease 切れ（90 秒）で回収される。
+async fn abandon_on_shutdown(db: &Db, lease: &Lease, runner: &Runner) -> JobOutcome {
+    let reason = "worker を止める（判定の途中で捨てた）".to_string();
+    tracing::warn!(id = lease.id, "やり直しに回す: {reason}");
+    let outcome = match tokio::time::timeout(SHUTDOWN_ABANDON_TIMEOUT, db.abandon(lease)).await {
+        Ok(Ok(())) => JobOutcome::Abandoned(reason),
+        Ok(Err(DbError::LostLease)) => JobOutcome::LostLease,
+        Ok(Err(e)) => {
+            tracing::error!(
+                id = lease.id,
+                "abandon できない（lease 切れで回収される）: {e}"
+            );
+            JobOutcome::Abandoned(reason)
+        }
+        Err(_) => {
+            tracing::error!(
+                id = lease.id,
+                "abandon が {SHUTDOWN_ABANDON_TIMEOUT:?} で終わらない（lease 切れで回収される）"
+            );
+            JobOutcome::Abandoned(reason)
+        }
+    };
+    if tokio::time::timeout(SHUTDOWN_CLEANUP_TIMEOUT, runner.cleanup())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            id = lease.id,
+            "fileId の後片付けが終わらない（go-judge に残る）"
+        );
+    }
+    outcome
 }
 
 /// 30 秒ごとに lease を延ばす。0行なら判定を中断させる。worker を止めるときも中断させる。

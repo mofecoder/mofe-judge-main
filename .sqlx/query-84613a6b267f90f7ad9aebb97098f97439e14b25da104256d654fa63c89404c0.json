@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory\n             FROM submissions\n             WHERE deleted_at IS NULL AND id BETWEEN ? AND ?\n             ORDER BY id\n             LIMIT ?",
+  "query": "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory\n                 FROM submissions\n                 WHERE deleted_at IS NULL AND id BETWEEN ? AND ?\n                 ORDER BY id\n                 LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -146,5 +146,5 @@
       true
     ]
   },
-  "hash": "a81edfd77700f10c32b533040432d8ed7bc0f12f0e7de72b43d2c9463c9921bc"
+  "hash": "84613a6b267f90f7ad9aebb97098f97439e14b25da104256d654fa63c89404c0"
 }

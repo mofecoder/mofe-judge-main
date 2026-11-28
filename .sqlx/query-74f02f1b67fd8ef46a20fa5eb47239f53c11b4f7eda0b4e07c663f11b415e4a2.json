@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE submissions SET lease_until = NOW(6) + INTERVAL 90 SECOND\n                     WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "74f02f1b67fd8ef46a20fa5eb47239f53c11b4f7eda0b4e07c663f11b415e4a2"
+}

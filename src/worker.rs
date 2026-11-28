@@ -136,6 +136,7 @@ pub async fn run(config: Config) -> Result<()> {
         "通知"
     );
     let judge = build_judge(&config, db, languages, &slots, notifier.clone(), outputs).await?;
+    sweep_gojudge_files(&judge.client).await;
     let info = WorkerInfo {
         hostname: hostname(),
         image_tag: config.worker.image_tag.clone(),
@@ -197,6 +198,30 @@ pub async fn run(config: Config) -> Result<()> {
     notifier.flush(NOTIFY_FLUSH_TIMEOUT).await;
     tracing::info!("worker を止めた");
     Ok(())
+}
+
+/// go-judge に残っている fileId をすべて消す（判定を始める前に1回）。
+/// worker を止めるとき（SIGTERM）は実行中の `/run` を捨てるが、go-judge は要求が切れても
+/// collector の `copyOutCached`（提出の stdout）の fileId を作るので、知らない fileId が残る
+/// （gojudge-facts.md の S9c）。sandbox はこの worker 専用なので、起動時に残っているものは誰も使わない。
+/// 同じ sandbox で shadow 比較を流している最中なら、その判定はエラーになる（流し直せばよい）。
+async fn sweep_gojudge_files(client: &Client) {
+    let files = match client.list_files().await {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::warn!("go-judge の fileId の一覧を取れない: {e}");
+            return;
+        }
+    };
+    if files.is_empty() {
+        return;
+    }
+    for id in files.keys() {
+        if let Err(e) = client.delete_file(id).await {
+            tracing::warn!("fileId {id} を消せない: {e}");
+        }
+    }
+    tracing::info!(count = files.len(), "go-judge に残っていた fileId を消した");
 }
 
 async fn wait_for_gojudge(client: &Client) -> Result<()> {

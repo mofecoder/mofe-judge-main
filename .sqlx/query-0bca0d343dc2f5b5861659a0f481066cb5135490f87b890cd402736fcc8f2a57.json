@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO judge_workers\n                   (id, hostname, image_tag, cpu_model, slots, started_at, heartbeat_at)\n                 VALUES (?, ?, ?, ?, ?, NOW(6), NOW(6))\n                 ON DUPLICATE KEY UPDATE\n                   hostname = VALUES(hostname), image_tag = VALUES(image_tag),\n                   cpu_model = VALUES(cpu_model), slots = VALUES(slots), bench_ms = NULL,\n                   started_at = NOW(6), heartbeat_at = NOW(6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0bca0d343dc2f5b5861659a0f481066cb5135490f87b890cd402736fcc8f2a57"
+}

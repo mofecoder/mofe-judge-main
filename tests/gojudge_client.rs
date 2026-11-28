@@ -183,3 +183,32 @@ async fn get_file_head_truncates() {
         Err(Error::FileNotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn list_files_reads_map_and_empty() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/file"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"{"432KWJJN":"stdout","MDM2YO4C":"out"}"#,
+            "application/json",
+        ))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/file"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("{}", "application/json"))
+        .mount(&server)
+        .await;
+    let c = Client::new(server.uri(), None);
+    let files = c.list_files().await.unwrap();
+    assert_eq!(
+        files.into_iter().collect::<Vec<_>>(),
+        vec![
+            ("432KWJJN".to_string(), "stdout".to_string()),
+            ("MDM2YO4C".to_string(), "out".to_string())
+        ]
+    );
+    assert!(c.list_files().await.unwrap().is_empty());
+}

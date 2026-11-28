@@ -1,6 +1,6 @@
 # 本番の切り替えの手順（S9b で作成、S9c で使う）
 
-旧ジャッジ（今のサーバ）から新しい worker（go-judge、新しいサーバ）へ、段階 1〜4 で移す。決定の理由は decisions.md の「新旧の並行運用（S8b）」、サーバの準備は [deploy.md](deploy.md)。
+旧ジャッジ（今のサーバ）から新しい worker（go-judge、GCE の judge-1 と judge-2）へ、段階 1〜4 で移す。決定の理由は decisions.md の「新旧の並行運用（S8b）」と「インフラ（S9c）」、サーバの準備は [deploy.md](deploy.md)。段階 1 はメンテナンスの手順書（https://claude.ai/artifact/775cuWr3dDaxve3VvLpmcy）の当日 9〜11 で行い、手順書と食い違うときは手順書を正とする。
 **本番の操作はすべてユーザーの確認を取ってから行う。** 各段階は「前提の確認 → 操作 → 確かめる SQL」の順。
 
 - 手で流す SQL は `NOW()` ではなく `UTC_TIMESTAMP()` を使う（Rails と worker は UTC で書くが、mysql クライアントのセッションはサーバの time_zone のまま）。
@@ -56,12 +56,13 @@ FROM judge_workers ORDER BY id;
 
 ## 段階 1: 前提（利用者から見て今と同じ）
 **前提の確認**
-- 本番の DB のバックアップを取った。deploy.md の「本番の DB を確かめる」（`SELECT VERSION()`、`SHOW CREATE TABLE`）を済ませた。
+- DB が MySQL 8.4 に移っている（手順書の当日 4〜8: dump、DEFINER の除去、import、utf8mb4 への変換、件数の照合）。dump は `--default-character-set=utf8mb4` で取る（utf8 では絵文字が `?` になる。S9c の A3）。
+- `mofe.cnf` に旧ジャッジのための `init_connect` がある（deploy.md の 7。無いと旧ジャッジの判定が失敗する。S9c の A1）。
 
 **操作**
 1. backend の feature/go-judge をデプロイし、migration（S5 の 2 本、S7b の 1 本）を流す。環境変数は `MOFE_JUDGE_LANGUAGES=old`（既定。設定しなくてよい）。
 2. frontend の feature/go-judge を同時にデプロイする（S8 以降の backend は active な key しか受け付けない。`NUXT_PUBLIC_DEBUG_SUBMISSION` は false のまま）。
-3. 旧ジャッジを legacy/coexist（e45cc7b）のバイナリに入れ替える（deploy.md の 7。判定中の提出が無いときに止めて起動する）。
+3. 旧ジャッジを legacy/coexist（e45cc7b）のバイナリに入れ替え、新しい MySQL（`<BACKEND_PRIV_IP>`、平文）につなぎ直す（deploy.md の 7。判定中の提出が無いときに止めて起動する）。
 
 **確かめる**
 ```sql
@@ -70,18 +71,25 @@ SHOW COLUMNS FROM testcase_results LIKE 'outputs';
 SHOW CREATE TABLE judge_workers;
 SELECT id, lang, status, updated_at FROM submissions ORDER BY id DESC LIMIT 20;   -- 新しい提出が判定されている
 ```
-- 提出画面の言語一覧が今と同じ（old）。適当な問題に旧ジャッジの言語で提出して判定される。CP の提出の `updated_at` が判定のたびに進む（legacy/coexist）。
+- 提出画面の言語一覧が今と同じ（old）。適当な問題に旧ジャッジの言語で提出して判定される（AC、WA、CE）。CP の提出の `updated_at` が判定のたびに進む（legacy/coexist）。
+- 旧ジャッジのユーザーで `SELECT CURRENT_USER(), @@SESSION.sql_mode;` の sql_mode が空（`init_connect`）。
 
 ## 段階 2: 新しいサーバ（新しい worker は旧ジャッジの言語を取らない）
 **前提の確認**
 - 段階 1 が済んでいる（旧ジャッジが legacy/coexist）。
-- deploy.md の 1〜6 が済んでいる（`/etc/mofe-judge` のファイル、出力のバケット、Discord、Healthchecks.io、読み取り専用のユーザー）。
-- `.env` が `MOFE_WORKER_LEGACY_JUDGE=true`、`MOFE_DB_WORKER_ID=judge-1`。
+- deploy.md の 1〜6 が済んでいる（GCE の VM、shutdown script と止まる順番（drop-in と daemon.json）、`/etc/mofe-judge` のファイルと `db-ca.pem`、出力のバケット、Discord、Healthchecks.io、worker と shadow のユーザー（手順書の当日 10））。
+- `.env` が `MOFE_WORKER_LEGACY_JUDGE=true`、`MOFE_DB_WORKER_ID=judge-1`、`WORKER_TAG` が S9c の B を含むイメージ（SIGTERM で `/run` を待たない。PROGRESS.md）。
 
 **操作**
-1. `docker compose pull && docker compose up -d`（deploy.md の 8）。
-2. ログに「旧ジャッジと並べて動かす（旧ジャッジの言語の提出は取らない） langs=…（19 個）」「worker を起動した」「起動時ベンチマーク bench_ms=…」が出る。
-3. shadow 比較（下）。
+1. Cloud Scheduler の `judge-1-keepalive` を有効にする。
+2. `docker compose pull && docker compose up -d`（deploy.md の 8）。
+3. ログに「旧ジャッジと並べて動かす（旧ジャッジの言語の提出は取らない） langs=…（19 個）」「worker を起動した slots=[1, 2, 3]」「起動時ベンチマーク bench_ms=…」が出る。DB のエラー（証明書など）が出ないこと。
+4. **Spot の回収を再現する**: `gcloud compute instances stop judge-1 --zone=<ZONE>` を送る。この段階の新しい worker はほとんど判定しないので、判定中でなくてよい（判定中の提出が判定待ちに戻ることは e2e の `STOP=1` で確かめてある。判定中だったなら、WJ、`judge_token` が NULL、`judge_attempts` は数え続ける）。
+   - journal に shutdown script が dockerd より先に流れた跡がある（`journalctl -b -1 -u google-shutdown-scripts -u docker` で、`docker compose stop` の後に docker が止まっている）。
+   - Cloud Scheduler で 5 分以内に起動し直し、worker が `restart: always` で立ち上がって（`docker compose ps` が up）判定を続ける。
+   - 動いている VM に `gcloud compute instances start` を送っても何も起きない。
+5. **judge-2 を確かめる**（段階 3 の前に一度）: deploy.md の「judge-2 の運用」の「始まる 30 分前」で起動し、(Q5) に 2 台が並び、`bench_ms` の差が小さいことを見てから、「終わった後」で止める。
+6. shadow 比較（下）。
 
 **確かめる**: (Q5) に `judge-1` があり、`ago` が 30 前後。Healthchecks.io が up。(Q1) の件数が今までどおり減っていく（旧ジャッジが判定している）。(Q2) は旧言語と未知の lang の提出だけ（あれば新しい worker が IE にし、(Q4) と Discord に出る。今と同じ動き）。
 
@@ -111,7 +119,7 @@ SELECT id, lang, status, updated_at FROM submissions ORDER BY id DESC LIMIT 20; 
    - **エラー**（go-judge や GCS の失敗）: 一覧の id を `--from` / `--to` で流し直す。
    - **それ以外**: 1 件ずつ、旧と新の結果（JSONL の `old.cases` と `new.cases`、`new.compile_error`）を見て原因を調べる。worker の問題なら直す。受け入れるなら `shadow-accepted.toml` に id、分類、理由を書く（例: 未定義動作で AC → WA は A7、テストケース間のファイルに頼る解答は A5）。
    - **完了の条件（S9c）**: 「それ以外」が 0 件。A7 の言語ごとの件数と時間の比（新 / 旧の中央値）を PROGRESS.md に残す（段階 4 の後のリジャッジの影響の大きさ）。
-5. 終わったら読み取り専用のユーザーを消す（deploy.md）。
+5. 終わったら読み取り専用のユーザーを消す（`DROP USER 'mofe_shadow'@'<JUDGE1_IP>';`）。
 
 ## 段階 3: 並行運用の開始（新しい言語が出る）
 **前提の確認（順番の注意）**

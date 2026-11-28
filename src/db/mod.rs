@@ -13,7 +13,9 @@ mod shadow;
 mod worker;
 
 use std::fmt;
+use std::future::Future;
 use std::str::FromStr;
+use std::time::Duration;
 
 use sqlx::MySqlPool;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
@@ -30,6 +32,15 @@ pub const LEASE_SECONDS: u64 = 90;
 /// これを超えて確保されたら IE にする。
 pub const MAX_ATTEMPTS: i8 = 3;
 
+/// プールから接続を取るのを待つ上限（新しい接続の確立と ping を含む）。sqlx の既定は 30 秒。
+pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
+/// 使っていない接続を閉じるまでの時間。GCE は 10 分使われていない TCP 接続を黙って落とす
+/// （decisions.md の「インフラ（S9c）」）ので、それより短くする。sqlx の既定は 10 分。
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(4 * 60);
+/// DB の操作 1 つ（[`Db`] のメソッド 1 回）の上限。sqlx には実行中のクエリのタイムアウトが無く、
+/// 回線が黙って切れると TCP の再送が終わるまで（十数分）待ってしまうため、クライアント側で切る。
+pub const OP_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     /// 0行。lease を失った（リジャッジ・削除・期限切れで他の worker が回収）。
@@ -39,6 +50,9 @@ pub enum DbError {
     Sqlx(#[from] sqlx::Error),
     #[error("{0}")]
     Data(String),
+    /// [`OP_TIMEOUT`] を超えた（DB が応答しない）。一時的な失敗として扱う。
+    #[error("DB の操作が {0:?} で終わらない")]
+    Timeout(Duration),
 }
 
 pub type Result<T, E = DbError> = std::result::Result<T, E>;
@@ -93,6 +107,8 @@ impl Db {
         let options = MySqlConnectOptions::from_str(url)?.found_rows(true);
         let pool = MySqlPoolOptions::new()
             .max_connections(max_connections)
+            .acquire_timeout(ACQUIRE_TIMEOUT)
+            .idle_timeout(IDLE_TIMEOUT)
             .connect_with(options)
             .await?;
         Ok(Self::new(pool, worker_id))
@@ -120,6 +136,16 @@ impl Db {
 
     pub fn excluded_langs(&self) -> &str {
         &self.excluded_langs
+    }
+}
+
+/// DB の操作に [`OP_TIMEOUT`] を付ける。[`Db`] の公開メソッドはすべてこれを通す。
+/// 時間切れのときは future を捨てる。使っていた接続は sqlx がプールに戻す前に ping で確かめ、
+/// だめなら閉じる。
+async fn timed<T>(op: impl Future<Output = Result<T>>) -> Result<T> {
+    match tokio::time::timeout(OP_TIMEOUT, op).await {
+        Ok(r) => r,
+        Err(_) => Err(DbError::Timeout(OP_TIMEOUT)),
     }
 }
 

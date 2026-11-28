@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT testcase_id, status, execution_time, execution_memory\n             FROM testcase_results\n             WHERE submission_id = ? AND deleted_at IS NULL\n             ORDER BY testcase_id, id",
+  "query": "SELECT testcase_id, status, execution_time, execution_memory\n                 FROM testcase_results\n                 WHERE submission_id = ? AND deleted_at IS NULL\n                 ORDER BY testcase_id, id",
   "describe": {
     "columns": [
       {
@@ -78,5 +78,5 @@
       false
     ]
   },
-  "hash": "e5dc47dabe42378c5e66ed769437c26896cefebb2687b8c91737a7f853aacaae"
+  "hash": "02b7aab4eeeaf06c2c05a522a7694a11b0e20112b70cc03f4e5e30ed27f9bb66"
 }

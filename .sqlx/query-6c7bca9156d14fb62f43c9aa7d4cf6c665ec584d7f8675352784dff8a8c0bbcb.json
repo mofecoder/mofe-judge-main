@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id FROM judge_workers\n             WHERE heartbeat_at > NOW(6) - INTERVAL 90 SECOND\n             ORDER BY id\n             LIMIT 1",
+  "query": "SELECT id FROM judge_workers\n                 WHERE heartbeat_at > NOW(6) - INTERVAL 90 SECOND\n                 ORDER BY id\n                 LIMIT 1",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       false
     ]
   },
-  "hash": "38617a234ea02b0dedbfbd981ca1e75ae1638058724f6a43733894cff98b2b26"
+  "hash": "6c7bca9156d14fb62f43c9aa7d4cf6c665ec584d7f8675352784dff8a8c0bbcb"
 }

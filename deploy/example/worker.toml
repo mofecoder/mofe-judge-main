@@ -3,8 +3,9 @@
 # MOFE_WORKER_IMAGE_TAG、MOFE_SLOTS、MOFE_GOJUDGE_AUTH_TOKEN）はここに書かない。
 
 [db]
-# 本番の DB。TLS 1.2 に対応していなければ ?ssl-mode=disabled を付ける（deploy.md の「本番の DB を確かめる」）
-url = "mysql://mofe_judge:CHANGE_ME@db.internal:3306/mofe_production"
+# 本番の DB（MySQL 8.4）。自前の CA（db-ca.pem）で証明書を検証する TLS でつなぐ。ホストは backend の
+# グローバル IP（証明書の SAN にある IP。名前では検証に落ちる）。ユーザーは手順書の当日 10（REQUIRE SSL）
+url = "mysql://mofe_worker:CHANGE_ME@203.0.113.10:3306/mofe_production?ssl-mode=verify_identity&ssl-ca=/etc/mofe-judge/db-ca.pem"
 
 [gcs]
 source_bucket = "cafecoder-submit-source"

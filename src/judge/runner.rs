@@ -27,6 +27,7 @@ impl From<DbError> for JudgeError {
             DbError::LostLease => Self::LostLease,
             DbError::Sqlx(e) => Self::Retry(format!("DB: {e}")),
             DbError::Data(m) => Self::Fatal(m),
+            DbError::Timeout(_) => Self::Retry(format!("DB: {e}")),
         }
     }
 }
@@ -61,8 +62,9 @@ pub enum CancelReason {
     Shutdown,
 }
 
-/// 判定の中断。`/run` を呼ぶ前に確かめる（実行中の `/run` は待つ。途中で捨てると、
-/// go-judge に作られた fileId を知らないまま残してしまうため）。
+/// 判定の中断。`/run` を呼ぶ前に確かめる。lease を失ったときは実行中の `/run` を待つ
+/// （途中で捨てると、go-judge に作られた fileId を知らないまま残してしまうため）。
+/// worker を止めるとき（Shutdown）は、`pipeline::judge_submission` が判定の future ごと捨てる。
 #[derive(Debug, Clone, Default)]
 pub struct Cancel(Arc<Mutex<Option<CancelReason>>>);
 

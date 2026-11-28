@@ -22,36 +22,39 @@ impl Db {
         lease: &Lease,
         row: &NewTestcaseResult<'_>,
     ) -> Result<()> {
-        debug_assert_eq!(lease.target, LeaseTarget::Submissions);
-        let mut tx = self.pool.begin().await?;
-        let r = sqlx::query!(
-            "UPDATE submissions SET updated_at = updated_at
-             WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
-            lease.id,
-            lease.token.as_str(),
-        )
-        .execute(&mut *tx)
-        .await?;
-        if r.rows_affected() == 0 {
-            tx.rollback().await?;
-            return Err(DbError::LostLease);
-        }
-        sqlx::query!(
-            "INSERT INTO testcase_results
-               (submission_id, testcase_id, status, score, execution_time, execution_memory,
-                outputs, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, NOW(6), NOW(6))",
-            lease.id,
-            row.testcase_id,
-            row.status,
-            row.score,
-            row.execution_time,
-            row.execution_memory,
-            row.outputs,
-        )
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(())
+        super::timed(async {
+            debug_assert_eq!(lease.target, LeaseTarget::Submissions);
+            let mut tx = self.pool.begin().await?;
+            let r = sqlx::query!(
+                "UPDATE submissions SET updated_at = updated_at
+                 WHERE id = ? AND judge_token = ? AND deleted_at IS NULL",
+                lease.id,
+                lease.token.as_str(),
+            )
+            .execute(&mut *tx)
+            .await?;
+            if r.rows_affected() == 0 {
+                tx.rollback().await?;
+                return Err(DbError::LostLease);
+            }
+            sqlx::query!(
+                "INSERT INTO testcase_results
+                   (submission_id, testcase_id, status, score, execution_time, execution_memory,
+                    outputs, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(6), NOW(6))",
+                lease.id,
+                row.testcase_id,
+                row.status,
+                row.score,
+                row.execution_time,
+                row.execution_memory,
+                row.outputs,
+            )
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(())
+        })
+        .await
     }
 }

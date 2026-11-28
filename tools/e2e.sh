@@ -6,6 +6,8 @@
 #   SANDBOX=prod tools/e2e.sh   # x86_64: 本番の sandbox イメージ（SANDBOX_IMAGE で変えられる）
 #
 # SHADOW=1 で、verify の後に shadow 比較（自分自身との比較。S9b）も確かめる。
+# STOP=1 で、判定中の worker を止めたとき（Spot の回収の再現。S9c）を確かめる。
+# RESILIENCE=1 で、判定中に DB を再起動する・60 秒止めるときを確かめる（S9c）。
 # KEEP=1 で終わった後もコンテナを残す（docker compose -f compose.e2e.yaml down -v で消す）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -46,3 +48,5 @@ compose --profile worker up -d worker
 python3 tools/e2e.py wait
 python3 tools/e2e.py verify
 if [ "${SHADOW:-0}" = 1 ]; then python3 tools/e2e.py shadow; fi
+if [ "${STOP:-0}" = 1 ]; then python3 tools/e2e.py stop; fi
+if [ "${RESILIENCE:-0}" = 1 ]; then python3 tools/e2e.py resilience; fi

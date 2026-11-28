@@ -32,20 +32,23 @@ impl Db {
         to: i64,
         limit: i64,
     ) -> Result<Vec<ShadowSubmission>> {
-        let rows = sqlx::query_as!(
-            ShadowSubmission,
-            "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory
-             FROM submissions
-             WHERE deleted_at IS NULL AND id BETWEEN ? AND ?
-             ORDER BY id
-             LIMIT ?",
-            from,
-            to,
-            limit,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
+        super::timed(async {
+            let rows = sqlx::query_as!(
+                ShadowSubmission,
+                "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory
+                 FROM submissions
+                 WHERE deleted_at IS NULL AND id BETWEEN ? AND ?
+                 ORDER BY id
+                 LIMIT ?",
+                from,
+                to,
+                limit,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows)
+        })
+        .await
     }
 
     /// 提出の testcase_results（削除されていないもの）を testcase_id 順に。
@@ -53,16 +56,19 @@ impl Db {
         &self,
         submission_id: i64,
     ) -> Result<Vec<ShadowTestcaseResult>> {
-        let rows = sqlx::query_as!(
-            ShadowTestcaseResult,
-            "SELECT testcase_id, status, execution_time, execution_memory
-             FROM testcase_results
-             WHERE submission_id = ? AND deleted_at IS NULL
-             ORDER BY testcase_id, id",
-            submission_id,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows)
+        super::timed(async {
+            let rows = sqlx::query_as!(
+                ShadowTestcaseResult,
+                "SELECT testcase_id, status, execution_time, execution_memory
+                 FROM testcase_results
+                 WHERE submission_id = ? AND deleted_at IS NULL
+                 ORDER BY testcase_id, id",
+                submission_id,
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows)
+        })
+        .await
     }
 }

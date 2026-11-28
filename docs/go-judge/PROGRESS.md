@@ -2,6 +2,7 @@
 計画: https://claude.ai/artifact/EVmcFLHE92hJwVq6SuGj4t
 記録（S0〜S7c のメモの全文、計画 第4版までの節）: https://claude.ai/artifact/NkX2EGyhq8SCVBUkDNiwBm
 インフラ要件（新しいジャッジサーバ。別のチャットで議論する用）: https://claude.ai/artifact/Wk9CUXGsXHbJXbALyYfnnW
+メンテナンスの手順書（DB 移行、Cloudflare、新ジャッジ。S9c の本番の作業はこれを正とする）: https://claude.ai/artifact/775cuWr3dDaxve3VvLpmcy
 
 | 段階 | 状態     | 完了日     | コミット                          |
 |------|----------|------------|-----------------------------------|
@@ -19,7 +20,7 @@
 | S8b  | 完了     | 2026-11-28 | judge 85edf31（e2e は Mac の 18 件） / judge legacy/coexist dec90ba / backend 51ce958 / frontend cfd0eca |
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
-| S9c  | 未着手   |            |                                   |
+| S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、この次のコミット（B6〜B8、文書） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 未着手   |            |                                   |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
@@ -27,14 +28,15 @@
 ## 後の段階で使う情報
 - go-judge は v1.14.2。sandbox イメージは `ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42`（`:2611`。圧縮で 1.57 GB）。GCC は `mofe-toolchain-gcc:15.3.0`。
 - dev-sandbox（C++ と Python だけ）: `docker compose -f compose.dev.yaml up -d --build`（5050 番、`-src-prefix=/cache`）。`cargo run -- smoke --gojudge http://localhost:5050 --lang cpp23,python`。
-- 結合テスト: `docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`（今 201 件）。クエリを変えたら `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）。
-- e2e: `SANDBOX=dev SHADOW=1 tools/e2e.sh`（Mac、18 件 ＋ shadow。`SHADOW=1` で verify の後に shadow → shadow-report を流し、「それ以外」0 件と DB が変わらないことを確かめる）。x86_64 は e2e.yml（`SANDBOX=prod`）。最後に通った run は https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851064 （3a6549d、18 件、通知 1 通、fileId 0 件、bench_ms 277、shadow は判定 17 件・比べない 1 件（IE）・「それ以外」0 件で DB は変わらない）。CI ランナーの bench_ms は 180〜280 で、本番の値とは別物。
-- backend の migration（feature/go-judge）: S5 `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`20261126151037_create_judge_workers.rb`、S7b `20261128120000_add_output_capture.rb`。`tests/schema/schema.sql` は backend eb4252b の開発 DB から `tools/dump-schema.sh` で作った。`bin/rails test`（`docker compose exec -T app bundle exec rails test`）は 543 件。
-- **backend 51ce958、frontend cfd0eca、judge legacy/coexist e45cc7b を push 済み（マージはしていない）。S5、S7b、S8、S8b とも本番には未デプロイ。**
+- 結合テスト: `tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait`（mysql:8.4、TLS）のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`（今 205 件。db_tls の 4 件を含む）。クエリを変えたら `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）。
+- e2e: `SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1 tools/e2e.sh`（Mac、18 件 ＋ shadow ＋ 止め方 ＋ DB の再接続。e2e.yml も全部付ける。`SHADOW=1` で verify の後に shadow → shadow-report を流し、「それ以外」0 件と DB が変わらないことを確かめる）。x86_64 は e2e.yml（`SANDBOX=prod`）。最後に通った run は https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851064 （3a6549d、18 件、通知 1 通、fileId 0 件、bench_ms 277、shadow は判定 17 件・比べない 1 件（IE）・「それ以外」0 件で DB は変わらない）。CI ランナーの bench_ms は 180〜280 で、本番の値とは別物。
+- backend の migration（feature/go-judge）: S5 `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`20261126151037_create_judge_workers.rb`、S7b `20261128120000_add_output_capture.rb`。**`tests/schema/schema.sql` は仮**（S9c。backend の開発 DB（migration 20261128120000 まで）を mysql:8.4 で CONVERT TO してから `tools/dump-schema.sh` で作った）。移行の後に本番の `mysqldump --no-data` で `tools/dump-schema.sh --from` を流して差し替える（deploy.md の 6）。`bin/rails test`（`docker compose exec -T app bundle exec rails test`）は 543 件（MySQL 8.4 で、schema.rb のままと CONVERT TO の後の両方で通る）。
+- backend は Ruby 4.0.10（eff75fc。手順書の OS のアップグレードで rbenv に入れる版）。
+- **backend eff75fc、frontend cfd0eca、judge legacy/coexist e45cc7b を push 済み（マージはしていない）。S5、S7b、S8、S8b とも本番には未デプロイ。**
 - backend は active な項目の key だけを受け付ける（S8）が、`MOFE_JUDGE_LANGUAGES=old`（既定）なら旧 innerName が旧ジャッジの項目の key なので、今の本番の frontend とも組める（S8b）。言語を変えたら judge で `languages.json` を作り直し、`tools/sync-languages.sh ~/develop/mofe/backend`。並行運用中は languages.toml の alias を変えない（`legacy_langs_match_legacy_judge` が落ちる）。
-- 旧ジャッジ（legacy/coexist）のビルド: sqlx 0.7.1 は `SQLX_OFFLINE` で使える `.sqlx/` が無いので、今までどおり `DATABASE_URL` のある環境で `cargo build --release`（x86_64、ユーザーが行う）。Mac の確認は `DATABASE_URL=mysql://root:root@127.0.0.1:3307/mofe_test cargo check`（rustc 1.100.0。submodule の cafecoder-docker-rs が要る）。
+- 旧ジャッジ（legacy/coexist）のビルド: sqlx 0.7.1 は `SQLX_OFFLINE` で使える `.sqlx/` が無いので、今までどおり `DATABASE_URL` のある環境で `cargo build --release`（x86_64、ユーザーが行う）。Mac の確認は `DATABASE_URL=mysql://root:root@127.0.0.1:3307/mofe_test cargo check`（rustc 1.100.0。submodule の cafecoder-docker-rs が要る）。MySQL 8.4 へのつなぎ方（平文、caching_sha2_password、`init_connect` で sql_mode を空に）は deploy.md の 7（S9c の A1 で mysql:8.4.13 につないで確かめた）。cafecoder-docker-rs は今の rustc では依存の `time` 0.1 がビルドできない（1.79 ならできる。判定用イメージは作り直さない）。
 - **S9 の切り替えの順番は [cutover.md](cutover.md)**（本番の操作はすべてユーザーの確認を取る）。要点: 段階 1 で migration、backend と frontend（`old`）、旧ジャッジを legacy/coexist に → 段階 2 で新しい worker（`legacy_judge = true`、`judge-1`）と shadow 比較（「それ以外」0 件まで） → 段階 3 で backend `both`、frontend のデバッグ提出 → 段階 4 で backend `new`、旧ジャッジの言語の WJ / WR と取り残しの CP / WIP が 0 件になったら旧ジャッジを止め、worker を `legacy_judge = false` に。3 より前に、必ず旧ジャッジの入れ替えと `legacy_judge = true` を済ませる。ロールバックの SQL は `status = 'WR'`（cutover.md）。
-- サーバの準備とデプロイは [deploy.md](deploy.md)（`deploy/compose.yaml`、`/etc/mofe-judge` の秘密のファイル、出力のバケット、通知、読み取り専用の DB ユーザー、旧ジャッジの入れ替え）。
+- サーバの準備とデプロイは [deploy.md](deploy.md)（GCE の judge-1（Spot）と judge-2（オンデマンド）、止まる順番（`deploy/gce/`）、`deploy/compose.yaml`、`/etc/mofe-judge` の秘密のファイルと `db-ca.pem`、出力のバケット、通知、worker と shadow の DB ユーザー（REQUIRE SSL）、旧ジャッジの入れ替え）。
 - **shadow 比較**（S9b）: `mofe-judge-worker shadow --from <id> --to <id> [--out <file>]`（DB には書かない。読み取り専用のユーザーで動かす。`--out` は追記、Ctrl-C で止めるとログに再開の `--from`）→ `mofe-judge-worker shadow-report <jsonl>... --accept docs/go-judge/shadow-accepted.toml`（Markdown。「それ以外」が 1 件以上なら終了コード 1）。サーバでは `docker compose run --rm -T shadow shadow …`（cutover.md の段階 2）。JSONL の形は `src/shadow/mod.rs` の `ShadowLine`、分け方は decisions.md の「shadow の差分の分け方」。
 - 旧ジャッジの言語の一覧: `cargo run -- languages legacy-langs --sql`（19 個。cutover.md の SQL に貼る）。
 - worker のイメージ: `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（worker.yml の `image` job。push のたび）。最初のイメージは `ghcr.io/mofecoder/mofe-judge-worker:sha-3a6549d`（digest `sha256:4fdad825104ac30fdccbcc66d5cc41e8bf278c3c5244dcd91a8d45e9c597de62`、https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851083 ）。
@@ -43,6 +45,16 @@
 - 手元で通知を試すときの webhook と ping の URL は `~/.config/mofe-judge/notify-check.env`（リポジトリの外）。
 - 手元で backend から GCS を使うときは `MOFE_GCS_ENDPOINT`（fake-gcs）を必ず付ける（無いと本番のバケットにつながる）。
 
+## S9c の準備（2026-11-29。本番に入らずに確かめたこと）
+- **A1 旧ジャッジ × MySQL 8.4**（mysql:8.4.13、手元）: legacy/coexist と cafecoder-docker-rs のビルド（マクロが DB につなぐ）と、確保 → CP / WIP → 結果と testcase_results の書き込み → CE の一時テストが通る。caching_sha2_password の完全認証（`FLUSH PRIVILEGES` の後）は平文のまま通り、`Ssl_cipher` は空、`ssl-mode=required` はエラー。mysql_native_password の回避策でも通る。**cafecoder-docker-rs が `testcase_results.score` に文字列 `'NULL'` を入れるので、strict の sql_mode では 1366 で失敗する** → 手順書の `mofe.cnf` に `init_connect` を足す提案（deploy.md の 7）。
+- **A2 backend × MySQL 8.4**: `bin/rails test` は schema.rb のままでも、CONVERT TO の後でも 543 件通る（Ruby 4.0.10 でも同じ）。直すところは無かった。
+- **A3 移行の再現**: mariadb:10.0 → 手順書の当日 4〜8 が通る。**`--default-character-set=utf8` では utf8mb4 のテーブルの絵文字が `?` になる（件数の照合では見つからない）** → `utf8mb4` にする提案。view `all_registrations` は使っていないので扱わない（ユーザーの判断。消すなら段階 1 の後に別の migration で）。
+- **B4/B5**: テスト DB は mysql:8.4（TLS、文字コードは `mofe.cnf` と同じ）。e2e の worker と shadow は REQUIRE SSL のユーザーで `verify_identity`（手順書の権限で足りる）。`tests/db_tls.rs` の 4 件。
+- **B6 止め方**（e2e の `STOP=1`、Mac）: `docker compose stop -t 25 worker` で止まるまでの秒数は、長いコンパイル（約 16 秒）の途中で 17.2 秒 → **0.2 秒**、長い実行（TL 10 秒）の途中で 7.1 秒 → **0.2 秒**（前 = 4dfd4da、後 = この変更）。どちらも WJ に戻り（judge_token NULL、judge_attempts 1）、起動し直した後に判定し終えた。実行中の `/run` を捨てると提出の stdout の fileId が 1 つ残るが、起動し直した worker が消す（その後 0 件）。
+- **B7 DB の再接続**（e2e の `RESILIENCE=1`、Mac。戻ってから判定し終えるまでの秒数、前 → 後）: `restart` 10〜86 → 11、`pause` 60 秒 16〜19 → 47、その時点の接続を iptables で黙って捨てる 59 → 36。**前も後もすべて回復した**（sqlx の取り出し前の ping と acquire_timeout で戻る）。`pause` は止まっている間のパケットがたまって unpause の後に届くので、黙って切れる回線の再現にはならない。30 秒の操作の時間切れ（`DbError::Timeout`）は、どの回でも出なかった。今回の変更は、GCE の 10 分の切断より前に使っていない接続を閉じる `idle_timeout` 4 分が主で、操作の時間切れは保険。
+- **restart: always**: 手元（Docker Desktop 4.100）で、`docker compose stop` の後に `docker desktop restart` すると unless-stopped は戻らず、always は戻ることを確かめた。
+- **残っていること**: 本番の `mysqldump --no-data` で schema.sql を差し替える（deploy.md の 6）。GCE での止まる順番（drop-in と daemon.json）と Spot の回収の確認（cutover.md の段階 2）。x86_64 の e2e.yml（STOP、RESILIENCE）の結果。新しい worker のイメージのタグ（push の後に worker.yml の image job で決まる。手順書と deploy/example/compose.env の `WORKER_TAG`）。
+
 ## 次にやること
-- S9c（本番。すべてユーザーの確認を取る）: [cutover.md](cutover.md) の段階 1〜4 を進める。ユーザーが用意するもの: 新しいサーバ（インフラ要件の Artifact、別のチャットで決める）、出力のバケット、Discord の webhook、Healthchecks.io のチェック、読み取り専用の DB ユーザー（deploy.md）。最初に本番の MariaDB 10.0.19 で S5 と S7b の migration と TLS（だめなら `ssl-mode=disabled`）を確かめる。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。
+- S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。
 - S12 を始める前に、D5（インタラクティブの判定の優先順位）をユーザーが決める。

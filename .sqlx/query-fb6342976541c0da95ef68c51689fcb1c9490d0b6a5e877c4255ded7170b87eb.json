@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, name FROM testcases\n             WHERE problem_id = ? AND deleted_at IS NULL\n             ORDER BY id",
+  "query": "SELECT id, name FROM testcases\n                 WHERE problem_id = ? AND deleted_at IS NULL\n                 ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -44,5 +44,5 @@
       true
     ]
   },
-  "hash": "ec1a7626f66ee6a8cc4c3fdd19f9f7382498986455330c4fdb0fe5ff6a58a262"
+  "hash": "fb6342976541c0da95ef68c51689fcb1c9490d0b6a5e877c4255ded7170b87eb"
 }

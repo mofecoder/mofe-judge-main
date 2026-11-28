@@ -7,6 +7,12 @@
   webhook Discord の webhook と Healthchecks.io の代わり（compose の webhook サービスで動く。S7c）
   shadow  verify の後に、読み取り専用のユーザーで shadow 比較を流し、自分自身との比較で
           「それ以外」が 0 件であることと、DB が変わっていないことを確かめる（S9b。SHADOW=1）
+  stop    判定中（長いコンパイル、長い実行）の worker を `docker compose stop -t 25` で止め、
+          止まるまでの秒数、提出が判定待ちに戻ること、起動し直した後に判定し終え、go-judge に
+          fileId が残らないことを確かめる（S9c。Spot の回収の再現。STOP=1）
+  resilience  判定中に DB を再起動する、DB を 60 秒止める（docker compose pause）、その時点の接続の
+          パケットを黙って捨て続ける（iptables。GCE が使われていない接続を落とすのに近い）。どれでも
+          worker が止まったままにならず、判定し終えて heartbeat が戻ることを確かめる（S9c。RESILIENCE=1）
 
 DB は `docker compose exec mysql`（root）で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
 127.0.0.1:$E2E_WEBHOOK_PORT で触る。
@@ -467,6 +473,196 @@ def shadow():
     print(f"shadow: 判定 {len(judged)} 件、比べない {len(skipped)} 件（IE）、「それ以外」0 件、DB は変わっていない")
 
 
+# ---- stop と resilience（S9c）: seed の提出の後ろに提出を足して使う ----
+
+STOP_TIMEOUT = 25  # 本番の shutdown script と同じ（deploy/gce/shutdown.sh）
+
+
+def summary(title, text):
+    print(text)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a") as f:
+            f.write(f"### {title}\n\n{text}\n\n")
+
+
+def next_submission_id():
+    return int(sql("SELECT IFNULL(MAX(id), 0) + 1 FROM submissions")[0][0])
+
+
+def add_submission(problem, lang, source):
+    """提出を 1 件足して id を返す（seed と同じ形。いちばん新しいので最後に確保される）。"""
+    sid = next_submission_id()
+    path = f"e2e/{sid}/{source}"
+    upload(SOURCE_BUCKET, path, (E2E / "sources" / source).read_bytes())
+    sql(
+        "INSERT INTO submissions (id, user_id, problem_id, path, status, lang, created_at, updated_at)"
+        f" VALUES ({sid}, 1, {problem['id']}, {q(path)}, 'WJ', {q(lang)}, NOW(6), NOW(6));"
+    )
+    return sid
+
+
+def submission(sid):
+    """(status, judge_token が NULL か, judge_attempts)"""
+    r = sql(f"SELECT status, judge_token IS NULL, judge_attempts FROM submissions WHERE id = {sid}")[0]
+    return r[0], r[1] == "1", int(r[2])
+
+
+def wait_for(pred, timeout, what):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if pred():
+            return
+        time.sleep(0.2)
+    sys.exit(f"{what}: {timeout} 秒待っても来ない")
+
+
+def worker_up():
+    """worker が止まっていれば起動し、起動時ベンチマークが終わる（判定を始める）まで待つ。"""
+    running = subprocess.run(COMPOSE + ["--profile", "worker", "ps", "--status", "running", "-q", "worker"],
+                             capture_output=True, text=True).stdout.strip()
+    if running:
+        return
+    before = sql("SELECT NOW(6)")[0][0]
+    subprocess.run(COMPOSE + ["--profile", "worker", "up", "-d", "worker"], check=True, capture_output=True)
+    wait_for(
+        lambda: sql("SELECT COUNT(*) FROM judge_workers WHERE bench_ms IS NOT NULL"
+                    f" AND started_at >= {q(before)}")[0][0] != "0",
+        180, "worker の起動",
+    )
+
+
+def worker_exit_code():
+    cid = subprocess.run(COMPOSE + ["--profile", "worker", "ps", "-a", "-q", "worker"],
+                         capture_output=True, text=True).stdout.strip()
+    r = subprocess.run(["docker", "inspect", "-f", "{{.State.ExitCode}}", cid], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def heartbeat_ago():
+    r = sql("SELECT TIMESTAMPDIFF(SECOND, heartbeat_at, NOW(6)) FROM judge_workers WHERE id = 'e2e-worker'")
+    return int(r[0][0])
+
+
+def stop():
+    problems, _ = load()
+    aplusb = problems["aplusb"]
+    # 長い実行のために TL を延ばす（verify と shadow の後なので、ほかのケースには関わらない）。
+    sql(f"UPDATE problems SET execution_time_limit = 10000 WHERE id = {aplusb['id']};")
+    trials = [
+        ("長いコンパイル（約 16 秒、Mac）", "slow_compile.cpp", "CP"),
+        ("長い実行（TL 10 秒の無限ループ）", "tle_busy.cpp", "WIP"),
+    ]
+    lines = [
+        "| 判定中の段階 | 止めるまでの秒数 | 終了コード | 止めた後 | judge_attempts | 止めた直後の fileId | 起動し直した後 | その後の fileId | 判定 |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    ok_all = True
+    for name, source, stage in trials:
+        worker_up()
+        sid = add_submission(aplusb, "cpp23", source)
+        wait_for(lambda: submission(sid)[0] == stage and not submission(sid)[1], 120, f"{name}: {stage}")
+        time.sleep(3)
+        started = time.time()
+        subprocess.run(COMPOSE + ["--profile", "worker", "stop", "-t", str(STOP_TIMEOUT), "worker"],
+                       check=True, capture_output=True)
+        took = time.time() - started
+        code = worker_exit_code()
+        status, token_null, attempts = submission(sid)
+        left = len(gojudge_files())
+        worker_up()
+        wait_for(lambda: submission(sid)[0] in FINAL and submission(sid)[1], 300, f"{name}: 判定し終える")
+        final = submission(sid)[0]
+        # 実行中の /run を捨てると、go-judge は提出の stdout（collector の copyOutCached）の fileId を作る
+        # （gojudge-facts.md の S9c）。止めた直後は残ってよく、起動し直した worker が消す。
+        left_after = len(gojudge_files())
+        ok = took < STOP_TIMEOUT - 1 and code == "0" and status == "WJ" and token_null and left_after == 0
+        ok_all &= ok
+        lines.append(
+            f"| {name} | {took:.1f} | {code} | {status}（judge_token {'NULL' if token_null else 'あり'}） | {attempts}"
+            f" | {left} | {final} | {left_after} | {'OK' if ok else 'NG'} |"
+        )
+    summary("stop（判定中の worker を止める。Spot の回収の再現）", "\n".join(lines))
+    if not ok_all:
+        sys.exit("stop: 期待と違う")
+    print("stop: どちらも判定待ちに戻り、起動し直した後に判定し終えた")
+
+
+def resilience():
+    problems, _ = load()
+    aplusb = problems["aplusb"]
+    sql(f"UPDATE problems SET execution_time_limit = 1000 WHERE id = {aplusb['id']};")
+    lines = [
+        "| DB に起きたこと | 提出 | 戻ってから判定し終えるまでの秒数 | 結果 | heartbeat の ago | 判定 |",
+        "|---|---|---|---|---|---|",
+    ]
+    ok_all = True
+    worker_up()
+
+    def trial(name, disturb):
+        nonlocal ok_all
+        sids = [add_submission(aplusb, "cpp23", "slow_compile.cpp")]
+        sids += [add_submission(aplusb, "cpp23", "ac.cpp") for _ in range(4)]
+        wait_for(lambda: not submission(sids[0])[1], 120, f"{name}: 判定が始まる")
+        time.sleep(2)
+        disturb()
+        back = time.time()
+        deadline = back + 300
+        while time.time() < deadline:
+            rs = [submission(sid) for sid in sids]
+            if all(st in FINAL and tn for st, tn, _ in rs):
+                break
+            time.sleep(1)
+        took = time.time() - back
+        rs = [submission(sid) for sid in sids]
+        done = all(st in FINAL and tn for st, tn, _ in rs)
+        # heartbeat は 30 秒ごと。戻った後に 1 回は書かれる。
+        time.sleep(35)
+        ago = heartbeat_ago()
+        ok = done and ago < 45
+        ok_all &= ok
+        results = "、".join(f"{st}" + (f"（{a} 回目）" if a > 1 else "") for st, _, a in rs)
+        lines.append(f"| {name} | {len(sids)} 件 | {took:.0f} | {results} | {ago} | {'OK' if ok else 'NG'} |")
+
+    def restart():
+        subprocess.run(COMPOSE + ["restart", "mysql"], check=True, capture_output=True)
+        subprocess.run(COMPOSE + ["up", "-d", "--wait", "mysql"], check=True, capture_output=True)
+
+    def pause():
+        subprocess.run(COMPOSE + ["pause", "mysql"], check=True, capture_output=True)
+        time.sleep(60)
+        subprocess.run(COMPOSE + ["unpause", "mysql"], check=True, capture_output=True)
+
+    def drop_existing():
+        """その時点の 3306 の接続のパケットだけを、両方向とも黙って捨て続ける（新しい接続は通る）。
+        GCE が使われていない TCP 接続を黙って落としたときに近い。mysql のネットワーク名前空間で iptables を使う。"""
+        cid = subprocess.run(COMPOSE + ["ps", "-q", "mysql"], capture_output=True, text=True).stdout.strip()
+        script = (
+            "apk add -q iptables iproute2 >/dev/null"
+            " && ss -Htn state established '( sport = :3306 )' | awk '{print $4}' | while read peer; do"
+            "   port=${peer##*:}; ip=${peer%:*}; ip=${ip#[}; ip=${ip%]}; ip=${ip#::ffff:};"
+            "   iptables -A INPUT -p tcp -s $ip --sport $port -j DROP;"
+            "   iptables -A OUTPUT -p tcp -d $ip --dport $port -j DROP; echo $ip:$port;"
+            " done"
+        )
+        r = subprocess.run(["docker", "run", "--rm", "--net", f"container:{cid}", "--cap-add", "NET_ADMIN",
+                            "alpine:3", "sh", "-c", script], check=True, capture_output=True, text=True)
+        print(f"resilience: 捨てる接続 {len(r.stdout.split())} 本: {' '.join(r.stdout.split())}")
+
+    trial("判定中に再起動（docker compose restart）", restart)
+    trial("判定中に 60 秒止める（docker compose pause）", pause)
+    trial("判定中に、その時点の接続を黙って捨てる（iptables）", drop_existing)
+    logs = subprocess.run(COMPOSE + ["--profile", "worker", "logs", "--no-color", "worker"],
+                          capture_output=True, text=True).stdout
+    timeouts = logs.count("で終わらない")
+    lines.append("")
+    lines.append(f"worker のログの「DB の操作が … で終わらない」: {timeouts} 回")
+    summary("resilience（DB の再起動と、応答しない DB）", "\n".join(lines))
+    if not ok_all:
+        sys.exit("resilience: 期待と違う")
+    print("resilience: どちらも判定し終え、heartbeat が戻った")
+
+
 def webhook(port):
     """Discord の webhook（POST /hook）と Healthchecks.io（GET /ping/…）の代わり。
     受け取ったものは GET /received で返す。"""
@@ -518,5 +714,9 @@ if __name__ == "__main__":
         webhook(int(os.environ.get("WEBHOOK_PORT", "8080")))
     elif cmd == "shadow":
         shadow()
+    elif cmd == "stop":
+        stop()
+    elif cmd == "resilience":
+        resilience()
     else:
-        sys.exit("usage: e2e.py seed|wait|verify|webhook|shadow")
+        sys.exit("usage: e2e.py seed|wait|verify|webhook|shadow|stop|resilience")

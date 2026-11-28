@@ -49,25 +49,28 @@ impl Db {
     /// 0行）場合も、その回は取れなかったものとしてやり直す。`ACQUIRE_TRIES` 回とも取れなければ
     /// Empty（slot はすぐに次を試す）。
     pub async fn acquire(&self) -> Result<AcquireOutcome> {
-        for _ in 0..ACQUIRE_TRIES {
-            let token = JudgeToken::generate();
-            match self.try_take(&token).await {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(e) if is_lock_conflict(&e) => {
-                    tracing::debug!("確保でロックが競合した（やり直す）: {e}");
-                    continue;
+        super::timed(async {
+            for _ in 0..ACQUIRE_TRIES {
+                let token = JudgeToken::generate();
+                match self.try_take(&token).await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) if is_lock_conflict(&e) => {
+                        tracing::debug!("確保でロックが競合した（やり直す）: {e}");
+                        continue;
+                    }
+                    Err(e) => return Err(e),
                 }
-                Err(e) => return Err(e),
-            }
-            match self.load_acquired_retrying(&token).await {
-                Err(DbError::LostLease) => {
-                    tracing::debug!("確保した直後に lease を失った（やり直す）");
+                match self.load_acquired_retrying(&token).await {
+                    Err(DbError::LostLease) => {
+                        tracing::debug!("確保した直後に lease を失った（やり直す）");
+                    }
+                    r => return r,
                 }
-                r => return r,
             }
-        }
-        Ok(AcquireOutcome::Empty)
+            Ok(AcquireOutcome::Empty)
+        })
+        .await
     }
 
     async fn try_take(&self, token: &JudgeToken) -> Result<bool> {

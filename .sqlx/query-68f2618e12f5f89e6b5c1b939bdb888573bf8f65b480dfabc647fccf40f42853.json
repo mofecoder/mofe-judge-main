@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT tts.testcase_set_id, tts.testcase_id\n             FROM testcase_testcase_sets tts\n             INNER JOIN testcases t ON t.id = tts.testcase_id\n             WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL\n             ORDER BY tts.testcase_id",
+  "query": "SELECT tts.testcase_set_id, tts.testcase_id\n                 FROM testcase_testcase_sets tts\n                 INNER JOIN testcases t ON t.id = tts.testcase_id\n                 WHERE t.problem_id = ? AND tts.deleted_at IS NULL AND t.deleted_at IS NULL\n                 ORDER BY tts.testcase_id",
   "describe": {
     "columns": [
       {
@@ -44,5 +44,5 @@
       false
     ]
   },
-  "hash": "f4852ba8127e3a6959a2e8a4f4bc2a4429370496c5df78cfa474d658426a4ebe"
+  "hash": "68f2618e12f5f89e6b5c1b939bdb888573bf8f65b480dfabc647fccf40f42853"
 }
