@@ -28,3 +28,11 @@ ulid = "3"
 tempfile = "3"
 tokio = { version = "1", features = ["full", "test-util"] }
 wiremock = "0.6"
+
+# 開発時のビルド成果物を小さくする（backtrace の行番号は残る）
+[profile.dev]
+debug = "line-tables-only"
+
+# 依存クレートはデバッグ情報なし
+[profile.dev.package."*"]
+debug = false
