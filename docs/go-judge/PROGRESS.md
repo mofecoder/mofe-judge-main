@@ -20,7 +20,7 @@
 | S8b  | 完了     | 2026-11-28 | judge 85edf31（e2e は Mac の 18 件） / judge legacy/coexist dec90ba / backend 51ce958 / frontend cfd0eca |
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
-| S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、この次のコミット（B6〜B8、文書） / backend eff75fc（Ruby 4.0.10） |
+| S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 未着手   |            |                                   |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
@@ -39,7 +39,7 @@
 - サーバの準備とデプロイは [deploy.md](deploy.md)（GCE の judge-1（Spot）と judge-2（オンデマンド）、止まる順番（`deploy/gce/`）、`deploy/compose.yaml`、`/etc/mofe-judge` の秘密のファイルと `db-ca.pem`、出力のバケット、通知、worker と shadow の DB ユーザー（REQUIRE SSL）、旧ジャッジの入れ替え）。
 - **shadow 比較**（S9b）: `mofe-judge-worker shadow --from <id> --to <id> [--out <file>]`（DB には書かない。読み取り専用のユーザーで動かす。`--out` は追記、Ctrl-C で止めるとログに再開の `--from`）→ `mofe-judge-worker shadow-report <jsonl>... --accept docs/go-judge/shadow-accepted.toml`（Markdown。「それ以外」が 1 件以上なら終了コード 1）。サーバでは `docker compose run --rm -T shadow shadow …`（cutover.md の段階 2）。JSONL の形は `src/shadow/mod.rs` の `ShadowLine`、分け方は decisions.md の「shadow の差分の分け方」。
 - 旧ジャッジの言語の一覧: `cargo run -- languages legacy-langs --sql`（19 個。cutover.md の SQL に貼る）。
-- worker のイメージ: `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（worker.yml の `image` job。push のたび）。最初のイメージは `ghcr.io/mofecoder/mofe-judge-worker:sha-3a6549d`（digest `sha256:4fdad825104ac30fdccbcc66d5cc41e8bf278c3c5244dcd91a8d45e9c597de62`、https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851083 ）。
+- worker のイメージ: `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（worker.yml の `image` job。push のたび）。S9c の準備の後は `sha-bb73a2b`（上の「S9c の準備」）。最初のイメージは `ghcr.io/mofecoder/mofe-judge-worker:sha-3a6549d`（digest `sha256:4fdad825104ac30fdccbcc66d5cc41e8bf278c3c5244dcd91a8d45e9c597de62`、https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851083 ）。
 - 手元の frontend の dev サーバは `.env.local`（手元の backend の 3000 番）。`.env` は本番の API を向いている。`pnpm lint` は `eslint --fix` なので、関係ないファイル（ContestSidebar.vue の disable コメント）を書き換えることがある。
 - frontend の `pnpm lint` には既存の警告が 10 件ある（増えていなければよい）。`.vue` の型チェック（vue-tsc）は入っていない。
 - 手元で通知を試すときの webhook と ping の URL は `~/.config/mofe-judge/notify-check.env`（リポジトリの外）。
@@ -52,8 +52,9 @@
 - **B4/B5**: テスト DB は mysql:8.4（TLS、文字コードは `mofe.cnf` と同じ）。e2e の worker と shadow は REQUIRE SSL のユーザーで `verify_identity`（手順書の権限で足りる）。`tests/db_tls.rs` の 4 件。
 - **B6 止め方**（e2e の `STOP=1`、Mac）: `docker compose stop -t 25 worker` で止まるまでの秒数は、長いコンパイル（約 16 秒）の途中で 17.2 秒 → **0.2 秒**、長い実行（TL 10 秒）の途中で 7.1 秒 → **0.2 秒**（前 = 4dfd4da、後 = この変更）。どちらも WJ に戻り（judge_token NULL、judge_attempts 1）、起動し直した後に判定し終えた。実行中の `/run` を捨てると提出の stdout の fileId が 1 つ残るが、起動し直した worker が消す（その後 0 件）。
 - **B7 DB の再接続**（e2e の `RESILIENCE=1`、Mac。戻ってから判定し終えるまでの秒数、前 → 後）: `restart` 10〜86 → 11、`pause` 60 秒 16〜19 → 47、その時点の接続を iptables で黙って捨てる 59 → 36。**前も後もすべて回復した**（sqlx の取り出し前の ping と acquire_timeout で戻る）。`pause` は止まっている間のパケットがたまって unpause の後に届くので、黙って切れる回線の再現にはならない。30 秒の操作の時間切れ（`DbError::Timeout`）は、どの回でも出なかった。今回の変更は、GCE の 10 分の切断より前に使っていない接続を閉じる `idle_timeout` 4 分が主で、操作の時間切れは保険。
+- **x86_64**（bb73a2b。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46177752624 、AMD EPYC 9V45、bench_ms 192）: 18 件、shadow「それ以外」0 件。STOP は長いコンパイル 0.1 秒、長い実行 0.1 秒で止まり、どちらも WJ に戻って起動し直した後に判定し終え、fileId 0 件。RESILIENCE は restart 8 秒、pause 45 秒、黙って捨てる 103 秒で回復（操作の時間切れは 0 回）。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46177752692 （check、integration（mysql:8.4、db_tls を含む）、image）が成功。
 - **restart: always**: 手元（Docker Desktop 4.100）で、`docker compose stop` の後に `docker desktop restart` すると unless-stopped は戻らず、always は戻ることを確かめた。
-- **残っていること**: 本番の `mysqldump --no-data` で schema.sql を差し替える（deploy.md の 6）。GCE での止まる順番（drop-in と daemon.json）と Spot の回収の確認（cutover.md の段階 2）。x86_64 の e2e.yml（STOP、RESILIENCE）の結果。新しい worker のイメージのタグ（push の後に worker.yml の image job で決まる。手順書と deploy/example/compose.env の `WORKER_TAG`）。
+- **残っていること**: 本番の `mysqldump --no-data` で schema.sql を差し替える（deploy.md の 6）。GCE での止まる順番（drop-in と daemon.json）と Spot の回収の確認（cutover.md の段階 2）。x86_64 の e2e.yml（STOP、RESILIENCE）の結果。GCE で使う worker のイメージは `ghcr.io/mofecoder/mofe-judge-worker:sha-bb73a2b`（manifest list `sha256:ff62e6785ad5f7aa8d704216ce764a5048c438c4751ff317e1765161649cb6d0`。SIGTERM で `/run` を待たない最初のイメージ。deploy/example/compose.env と手順書の `WORKER_TAG`）。
 
 ## 次にやること
 - S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。
