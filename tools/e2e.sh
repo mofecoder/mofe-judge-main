@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# e2e: MariaDB、fake-gcs、go-judge、webhook（Discord と Healthchecks.io の代わり）、worker を compose で起動し、tests/e2e/cases.toml の提出を
+# e2e: MySQL 8.4、fake-gcs、go-judge、webhook（Discord と Healthchecks.io の代わり）、worker を compose で起動し、tests/e2e/cases.toml の提出を
 # 判定させて、DB の最終状態を期待値と比べる。
 #
 #   SANDBOX=dev  tools/e2e.sh   # Mac など: dev-sandbox（images/dev-sandbox）をビルドして使う
@@ -39,7 +39,8 @@ trap cleanup EXIT
 
 compose --profile worker down -v --remove-orphans >/dev/null 2>&1 || true
 compose build worker
-compose up -d --wait mariadb fake-gcs gojudge webhook
+tools/gen-test-certs.sh
+compose up -d --wait mysql fake-gcs gojudge webhook
 python3 tools/e2e.py seed
 compose --profile worker up -d worker
 python3 tools/e2e.py wait

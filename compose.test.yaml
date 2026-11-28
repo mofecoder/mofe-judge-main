@@ -1,21 +1,26 @@
 # 結合テスト用（S6）。
-#   docker compose -f compose.test.yaml up -d
+#   tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait
 #   MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test \
 #   MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test
 services:
-  mariadb:
-    # 本番は MariaDB 10.0.19。そのイメージは今の Docker では pull できない（manifest v1）ので、
-    # 10.0 系の最後の版（10.0.38。amd64 だけなので Mac ではエミュレーションで動く）。
-    # utf8mb4 の index が 767 バイトを超えるテーブル（Rails が後から作ったもの）のために large prefix を有効にする。
-    image: mariadb:10.0
-    platform: linux/amd64
-    command: ["--innodb-large-prefix=ON", "--innodb-file-format=Barracuda", "--innodb-file-per-table=ON"]
+  mysql:
+    # 本番と同じ MySQL 8.4。文字コードと TLS は手順書の mofe.cnf に合わせる。
+    # 証明書は tools/gen-test-certs.sh で作る（tests/tls/。SAN は IP:127.0.0.1 と IP:172.30.99.10）。
+    image: mysql:8.4
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --tls-version=TLSv1.2,TLSv1.3
+      - --ssl-ca=/etc/mysql/tls/ca.pem
+      - --ssl-cert=/etc/mysql/tls/server.pem
+      - --ssl-key=/etc/mysql/tls/server-key.pem
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: mofe_test
     ports: ["3307:3306"]
     volumes:
       - ./tests/schema/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./tests/tls:/etc/mysql/tls:ro
     healthcheck:
       # 初期化中の一時的なサーバは TCP を受けないので、TCP で繋がれば schema.sql まで終わっている。
       test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-proot", "-e", "SELECT 1"]

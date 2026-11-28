@@ -57,7 +57,7 @@
         "type_info": {
           "type": "VarString",
           "flags": "NOT_NULL | NO_DEFAULT_VALUE",
-          "collation": 45,
+          "collation": 255,
           "max_size": 1020
         },
         "origin": {
@@ -73,7 +73,7 @@
         "type_info": {
           "type": "VarString",
           "flags": "NOT_NULL | NO_DEFAULT_VALUE",
-          "collation": 45,
+          "collation": 255,
           "max_size": 1020
         },
         "origin": {
@@ -89,7 +89,7 @@
         "type_info": {
           "type": "VarString",
           "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
-          "collation": 45,
+          "collation": 255,
           "max_size": 64
         },
         "origin": {
@@ -121,7 +121,7 @@
         "type_info": {
           "type": "VarString",
           "flags": "",
-          "collation": 45,
+          "collation": 255,
           "max_size": 64
         },
         "origin": {

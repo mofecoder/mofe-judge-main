@@ -8,7 +8,7 @@
   shadow  verify の後に、読み取り専用のユーザーで shadow 比較を流し、自分自身との比較で
           「それ以外」が 0 件であることと、DB が変わっていないことを確かめる（S9b。SHADOW=1）
 
-DB は `docker compose exec mariadb` で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
+DB は `docker compose exec mysql`（root）で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
 127.0.0.1:$E2E_WEBHOOK_PORT で触る。
 """
 
@@ -38,7 +38,22 @@ DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
 SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力（S9b）
-# shadow 比較の読み取り専用のユーザー（docs/go-judge/deploy.md と同じ SQL。パスワードは e2e だけのもの）
+# DB の接続先（compose.e2e.yaml の mysql の固定 IP。証明書の SAN もこの IP）。worker と同じく証明書を検証する。
+DB_TLS = "172.30.99.10:3306/mofe?ssl-mode=verify_identity&ssl-ca=/etc/mofe-judge/db-ca.pem"
+# worker のユーザー（手順書の当日 10 と同じ role と権限。パスワードは e2e だけのもの。compose.e2e.yaml の MOFE_DB_URL）
+WORKER_USER = "mofe_worker"
+WORKER_PASSWORD = "worker-e2e"
+WORKER_GRANTS = [
+    ("SELECT, UPDATE", "submissions"),
+    ("SELECT, INSERT, DELETE", "testcase_results"),
+    ("SELECT, INSERT, UPDATE", "judge_workers"),
+    ("SELECT", "problems"),
+    ("SELECT", "testcases"),
+    ("SELECT", "testcase_sets"),
+    ("SELECT", "testcase_testcase_sets"),
+    ("SELECT", "contests"),
+]
+# shadow 比較の読み取り専用のユーザー（手順書の当日 10 と同じ SQL。パスワードは e2e だけのもの）
 SHADOW_USER = "mofe_shadow"
 SHADOW_PASSWORD = "shadow-e2e"
 SHADOW_TABLES = ["submissions", "testcase_results", "testcases", "testcase_sets", "testcase_testcase_sets", "problems"]
@@ -60,7 +75,7 @@ def load():
 def sql(query):
     """SQL を実行して、行（タブ区切りの列）のリストを返す。"""
     r = subprocess.run(
-        COMPOSE + ["exec", "-T", "mariadb", "mysql", "-uroot", "-proot", "-N", "-B", "mofe"],
+        COMPOSE + ["exec", "-T", "mysql", "mysql", "-uroot", "-proot", "-N", "-B", "mofe"],
         input=query, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -98,6 +113,7 @@ def seed():
             if e.code != 409:
                 raise
 
+    sql(worker_grant_sql("mofe", WORKER_PASSWORD))
     stmts = ["SET FOREIGN_KEY_CHECKS = 0;"]
     tc_id = 0
     set_id = 0
@@ -367,9 +383,21 @@ def verify():
     print("verify: すべて期待値と一致")
 
 
+def worker_grant_sql(db, password):
+    """worker のユーザーを作る SQL（手順書の当日 10 と同じ。接続元は '%'）。"""
+    lines = ["CREATE ROLE 'mofe_worker_role';"]
+    lines += [f"GRANT {privs} ON `{db}`.`{t}` TO 'mofe_worker_role';" for privs, t in WORKER_GRANTS]
+    lines += [
+        f"CREATE USER '{WORKER_USER}'@'%' IDENTIFIED BY '{password}' REQUIRE SSL;",
+        f"GRANT 'mofe_worker_role' TO '{WORKER_USER}'@'%';",
+        f"SET DEFAULT ROLE ALL TO '{WORKER_USER}'@'%';",
+    ]
+    return "\n".join(lines)
+
+
 def shadow_grant_sql(db, password):
-    """読み取り専用のユーザーを作る SQL（deploy.md と同じ）。"""
-    lines = [f"CREATE USER '{SHADOW_USER}'@'%' IDENTIFIED BY '{password}';"]
+    """読み取り専用のユーザーを作る SQL（手順書の当日 10 と同じ。接続元は '%'）。"""
+    lines = [f"CREATE USER '{SHADOW_USER}'@'%' IDENTIFIED BY '{password}' REQUIRE SSL;"]
     lines += [f"GRANT SELECT ON `{db}`.`{t}` TO '{SHADOW_USER}'@'%';" for t in SHADOW_TABLES]
     return "\n".join(lines)
 
@@ -393,7 +421,7 @@ def shadow():
     ie = sorted(sid for sid, r in before["rows"].items() if r[1] == "IE")
 
     run = COMPOSE + ["--profile", "worker", "run", "--rm", "-T", "--no-deps"]
-    url = f"mysql://{SHADOW_USER}:{SHADOW_PASSWORD}@mariadb:3306/mofe"
+    url = f"mysql://{SHADOW_USER}:{SHADOW_PASSWORD}@{DB_TLS}"
     with open(SHADOW_JSONL, "wb") as out:
         subprocess.run(
             run + ["-e", f"MOFE_DB_URL={url}", "worker", "shadow", "--from", "1", "--to", str(n)],
