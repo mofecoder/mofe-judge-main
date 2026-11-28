@@ -59,12 +59,17 @@ impl CafeCoderDb {
         Ok(submissions)
     }
 
+    /// status と一緒に updated_at も今にする（CP、WIP、IE に使う）。
+    /// 判定を始めた時刻が残るので、並行運用の終わりに、取り残された CP / WIP を
+    /// `updated_at` の古さで見分けられる（docs/go-judge/decisions.md の S9a）。
+    /// sqlx は接続時に time_zone を '+00:00' にするので、NOW(6) は Rails と同じ UTC。
     pub async fn update_status(conn: &mut MySqlConnection, id: i64, status: &str) -> Result<u64> {
         let result = sqlx::query!(
             r#"
             UPDATE submissions
             SET
                 status = ?
+                , updated_at = NOW(6)
             WHERE
                 id = ?
             "#,
