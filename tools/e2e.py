@@ -242,6 +242,17 @@ def notifications():
         return json.loads(resp.read())
 
 
+def message_text(msg):
+    """content と Embed の title、description、field、footer をつないだ文。"""
+    parts = [msg.get("content", "")]
+    for e in msg.get("embeds", []):
+        parts.append(e.get("title", ""))
+        parts.append(e.get("description", ""))
+        parts.extend(f"{f['name']}: {f['value']}" for f in e.get("fields", []))
+        parts.append(e.get("footer", {}).get("text", ""))
+    return "\n".join(p for p in parts if p)
+
+
 def check_notifications(problems, cases):
     """IE の通知（S7c）: notify = true の提出がちょうど1回ずつ出てきて、ほかの提出は出てこない。
     (問題点のリスト, 表に出す行) を返す。通知は判定の後に送られるので、少し待つ。"""
@@ -249,7 +260,13 @@ def check_notifications(problems, cases):
     deadline = time.time() + 20
     while True:
         got = notifications()
-        seen = [int(m) for msg in got["discord"] for m in re.findall(r"提出 (\d+)", msg["content"])]
+        # 提出 ID は Embed の title（「IE: 提出 18」）から読む。
+        seen = [
+            int(m)
+            for msg in got["discord"]
+            for e in msg.get("embeds", [])
+            for m in re.findall(r"提出 (\d+)", e.get("title", ""))
+        ]
         if set(want) <= set(seen) or time.time() > deadline:
             break
         time.sleep(0.5)
@@ -259,20 +276,22 @@ def check_notifications(problems, cases):
         if n != 1:
             problems_found.append(f"{c['name']}: 通知 {n} 回")
         contest = problems[c["problem"]].get("contest")
-        link = f"<{SITE_URL}/contests/{contest}/submissions/{sid}>"
-        if contest and not any(link in msg["content"] for msg in got["discord"]):
+        link = f"{SITE_URL}/contests/{contest}/submissions/{sid}"
+        urls = [e.get("url") for msg in got["discord"] for e in msg.get("embeds", [])]
+        if contest and link not in urls:
             problems_found.append(f"{c['name']}: リンク {link} が無い")
     for sid in sorted(set(seen) - set(want)):
         problems_found.append(f"提出 {sid} の通知が届いた")
     for msg in got["discord"]:
-        if "判定待ち" in msg["content"]:
+        if "判定待ち" in message_text(msg):
             problems_found.append("判定待ちの詰まりの通知が届いた")
         if msg.get("allowed_mentions") != {"parse": []}:
             problems_found.append(f"allowed_mentions: {msg.get('allowed_mentions')}")
     lines = [f"Discord の通知: {len(got['discord'])} 通、Healthchecks.io の ping: {got['pings']} 回"]
     for msg in got["discord"]:
         lines.append("")
-        lines.extend("> " + line for line in msg["content"].splitlines())
+        lines.extend("> " + line for line in message_text(msg).splitlines())
+        lines.extend(f"> （リンク {e['url']}）" for e in msg.get("embeds", []) if e.get("url"))
     return problems_found, lines
 
 
@@ -349,7 +368,7 @@ def webhook(port):
                 self.end_headers()
                 return
             received["discord"].append(json.loads(body))
-            print("webhook:", json.loads(body)["content"].replace("\n", " | "), flush=True)
+            print("webhook:", message_text(json.loads(body)).replace("\n", " | "), flush=True)
             self.send_response(204)
             self.end_headers()
 

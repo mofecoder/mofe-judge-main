@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-pub use discord::Discord;
+pub use discord::{Discord, Embed, Field, Footer, Message};
 pub use healthcheck::Healthcheck;
 pub use stall::{QueueSnapshot, StallMonitor};
 
@@ -29,10 +29,13 @@ use crate::config::NotifyConfig;
 pub const BATCH_WINDOW: Duration = Duration::from_secs(60);
 /// 送信を待つ通知の上限（あふれたら捨てて件数だけ数える）。
 const QUEUE_CAPACITY: usize = 256;
-/// 1通に詳しく書く通知の数（残りは「ほか N 件」）。
-const MAX_LISTED: usize = 10;
-/// 理由の文の上限（文字）。
-const MAX_REASON_CHARS: usize = 300;
+/// IE の理由（コードブロックに入れる）の上限（文字）。10 件の Embed の合計が 6,000 文字に収まる長さ。
+const MAX_REASON_CHARS: usize = 400;
+
+/// Embed の色。
+pub const COLOR_IE: u32 = 0xD9_3F_3F;
+pub const COLOR_STALLED: u32 = 0xE0_9B_1A;
+pub const COLOR_RECOVERED: u32 = 0x2F_9E_5B;
 
 /// 知らせること。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,49 +67,72 @@ impl Event {
         }
     }
 
-    fn render(&self) -> String {
+    /// 1件を Embed 1つにする。
+    pub fn embed(&self, worker_id: &str) -> Embed {
+        let footer = |extra: &str| {
+            Some(Footer {
+                text: format!("{extra}worker: {worker_id}"),
+            })
+        };
         match self {
             Self::InternalError {
                 submission_id,
                 problem_id,
                 link,
                 reason,
-            } => {
-                let problem = problem_id.map_or(String::new(), |p| format!("（問題 {p}）"));
-                let mut s = format!(
-                    "🔴 **IE** 提出 {submission_id}{problem}: {}",
-                    one_line(reason, MAX_REASON_CHARS)
-                );
-                if let Some(link) = link {
-                    // <> で囲むと Discord が埋め込みを作らない。
-                    s.push_str(&format!("\n<{link}>"));
-                }
-                s
-            }
+            } => Embed {
+                title: format!("IE: 提出 {submission_id}"),
+                url: link.clone(),
+                description: Some(code_block(reason, MAX_REASON_CHARS)),
+                color: COLOR_IE,
+                fields: problem_id
+                    .map(|p| Field {
+                        name: "問題".into(),
+                        value: p.to_string(),
+                        inline: true,
+                    })
+                    .into_iter()
+                    .collect(),
+                footer: footer(""),
+            },
             Self::QueueStalled {
                 waiting,
                 oldest_wait_secs,
                 repeat,
-            } => {
-                let head = if *repeat {
-                    "⏳ **判定待ちが詰まったまま**"
+            } => Embed {
+                title: if *repeat {
+                    "判定待ちが詰まったまま".into()
                 } else {
-                    "⏳ **判定待ちが詰まっている**"
-                };
-                format!(
-                    "{head}: いちばん古い提出が {}待っている（判定待ち {waiting} 件。リジャッジは数えない）",
-                    minutes(*oldest_wait_secs)
-                )
-            }
-            Self::QueueRecovered { after_secs } => format!(
-                "✅ **判定待ちの詰まりが解消した**（知らせてから {}）",
-                minutes(i64::try_from(*after_secs).unwrap_or(i64::MAX))
-            ),
+                    "判定待ちが詰まっている".into()
+                },
+                description: Some(format!(
+                    "いちばん古い提出が **{}**待っている",
+                    duration_ja(*oldest_wait_secs)
+                )),
+                color: COLOR_STALLED,
+                fields: vec![Field {
+                    name: "判定待ち".into(),
+                    value: format!("{waiting} 件"),
+                    inline: true,
+                }],
+                footer: footer("リジャッジ（WR）は数えない · "),
+                ..Default::default()
+            },
+            Self::QueueRecovered { after_secs } => Embed {
+                title: "判定待ちの詰まりが解消した".into(),
+                description: Some(format!(
+                    "知らせてから {}",
+                    duration_ja(i64::try_from(*after_secs).unwrap_or(i64::MAX))
+                )),
+                color: COLOR_RECOVERED,
+                footer: footer(""),
+                ..Default::default()
+            },
         }
     }
 }
 
-fn minutes(secs: i64) -> String {
+fn duration_ja(secs: i64) -> String {
     if secs < 60 {
         format!("{} 秒", secs.max(0))
     } else {
@@ -114,55 +140,67 @@ fn minutes(secs: i64) -> String {
     }
 }
 
-/// 1行にし（改行は ` / `）、`max` 文字で切る。バッククォートは `'` にする（書式を崩さないため）。
-fn one_line(s: &str, max: usize) -> String {
-    let s = s
-        .trim()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" / ")
-        .replace('`', "'");
-    discord::truncate(&s, max)
+/// コードブロックにする（`max` 文字で切る）。中の ``` はブロックを閉じないように ''' にする。
+fn code_block(s: &str, max: usize) -> String {
+    let body = discord::truncate(s.trim(), max).replace("```", "'''");
+    format!("```\n{body}\n```")
 }
 
-/// まとめた通知を1通の文にする（[`discord::MAX_CHARS`] 文字に収める）。
-pub fn render_batch(events: &[Event], dropped: u64, worker_id: &str) -> String {
+/// まとめた通知を1通にする。content に要約、通知1件につき Embed 1つ
+/// （Discord の上限を超えるぶんは「ほか N 件」）。
+pub fn render_batch(events: &[Event], dropped: u64, worker_id: &str) -> Message {
     let mut sorted: Vec<&Event> = events.iter().collect();
     sorted.sort_by_key(|e| e.priority());
-    let footer = format!("worker: `{}`", one_line(worker_id, 80));
-    // 「ほか N 件」と捨てた件数と footer のぶんを空けておく。
-    let budget = discord::MAX_CHARS - footer.chars().count() - 80;
-    let mut out = String::new();
-    let mut shown = 0;
-    for e in sorted.iter().take(MAX_LISTED) {
-        let block = e.render();
-        if out.chars().count() + block.chars().count() + 1 > budget {
+    let mut embeds = Vec::new();
+    let mut total = 0;
+    for e in sorted.iter().take(discord::MAX_EMBEDS) {
+        let embed = e.embed(worker_id);
+        total += embed.chars();
+        if total > discord::MAX_EMBED_TOTAL {
             break;
         }
-        out.push_str(&block);
-        out.push('\n');
-        shown += 1;
+        embeds.push(embed);
     }
-    if shown < events.len() {
-        out.push_str(&format!("…ほか {} 件\n", events.len() - shown));
+
+    let mut lines = Vec::new();
+    let mut ie = Vec::new();
+    for e in &sorted {
+        match e {
+            Event::QueueStalled { .. } => lines.push("⏳ **判定待ちが詰まっている**".to_string()),
+            Event::QueueRecovered { .. } => {
+                lines.push("✅ **判定待ちの詰まりが解消した**".to_string())
+            }
+            Event::InternalError { submission_id, .. } => ie.push(*submission_id),
+        }
+    }
+    match ie.as_slice() {
+        [] => {}
+        [id] => lines.push(format!("🔴 **IE**: 提出 {id}")),
+        ids => lines.push(format!("🔴 **IE**: {} 件", ids.len())),
+    }
+    if embeds.len() < events.len() {
+        lines.push(format!(
+            "…ほか {} 件（詳しくは worker のログ）",
+            events.len() - embeds.len()
+        ));
     }
     if dropped > 0 {
-        out.push_str(&format!("（送りきれずに {dropped} 件を捨てた）\n"));
+        lines.push(format!("（送りきれずに {dropped} 件を捨てた）"));
     }
-    out.push_str(&footer);
-    out
+    Message {
+        content: lines.join("\n"),
+        embeds,
+    }
 }
 
 /// 通知の送り先。ふだんは [`Discord`]。テストでは記録するだけのものを使う。
 pub trait Sink: Send + Sync + 'static {
-    fn send(&self, content: String) -> impl Future<Output = ()> + Send;
+    fn send(&self, message: Message) -> impl Future<Output = ()> + Send;
 }
 
 impl Sink for Discord {
-    async fn send(&self, content: String) {
-        if let Err(e) = self.post(&content).await {
+    async fn send(&self, message: Message) {
+        if let Err(e) = self.post(&message).await {
             tracing::warn!("Discord に通知を送れない: {e}");
         }
     }
@@ -360,58 +398,60 @@ mod tests {
 
     #[test]
     fn render_single_ie() {
-        let s = render_batch(&[ie(12)], 0, "judge-1");
+        let m = render_batch(&[ie(12)], 0, "judge-1");
+        assert_eq!(m.content, "🔴 **IE**: 提出 12");
         assert_eq!(
-            s,
-            "🔴 **IE** 提出 12（問題 7）: checker のコンパイルに失敗した\n\
-             <https://mofe.example/contests/c/submissions/12>\n\
-             worker: `judge-1`"
+            m.embeds,
+            vec![Embed {
+                title: "IE: 提出 12".into(),
+                url: Some("https://mofe.example/contests/c/submissions/12".into()),
+                description: Some("```\nchecker のコンパイルに失敗した\n```".into()),
+                color: COLOR_IE,
+                fields: vec![Field {
+                    name: "問題".into(),
+                    value: "7".into(),
+                    inline: true
+                }],
+                footer: Some(Footer {
+                    text: "worker: judge-1".into()
+                }),
+            }]
         );
     }
 
     #[test]
-    fn render_reason_is_one_line_without_backticks() {
+    fn reason_keeps_lines_and_cannot_close_code_block() {
         let e = Event::InternalError {
             submission_id: 1,
             problem_id: None,
             link: None,
-            reason: "言語 `x` が無い\n\n  2行目  \n".into(),
+            reason: "checker.cpp:6: error\n```\n  6 | x;\n".into(),
         };
+        let embed = e.embed("w");
         assert_eq!(
-            render_batch(&[e], 0, "w"),
-            "🔴 **IE** 提出 1: 言語 'x' が無い / 2行目\nworker: `w`"
+            embed.description.as_deref(),
+            Some("```\nchecker.cpp:6: error\n'''\n  6 | x;\n```")
         );
+        assert!(embed.fields.is_empty());
+        assert_eq!(embed.url, None);
     }
 
     #[test]
-    fn render_long_reason_is_cut() {
+    fn long_reason_is_cut() {
         let e = Event::InternalError {
             submission_id: 1,
             problem_id: None,
             link: None,
             reason: "x".repeat(5000),
         };
-        let s = render_batch(&[e], 0, "w");
-        assert!(s.contains(&format!("{}…", "x".repeat(MAX_REASON_CHARS - 1))));
-        assert!(s.chars().count() < 400);
+        let d = e.embed("w").description.unwrap();
+        assert!(d.contains(&format!("{}…", "x".repeat(MAX_REASON_CHARS - 1))));
+        assert_eq!(d.chars().count(), MAX_REASON_CHARS + 8);
     }
 
     #[test]
-    fn render_batch_lists_ten_and_counts_rest() {
-        let events: Vec<_> = (1..=25).map(ie).collect();
-        let s = render_batch(&events, 3, "w");
-        assert!(s.chars().count() <= discord::MAX_CHARS, "{}", s.len());
-        assert!(s.contains("提出 1（"));
-        assert!(s.contains("提出 10（"));
-        assert!(!s.contains("提出 11（"));
-        assert!(s.contains("…ほか 15 件"), "{s}");
-        assert!(s.contains("（送りきれずに 3 件を捨てた）"));
-        assert!(s.ends_with("worker: `w`"));
-    }
-
-    #[test]
-    fn render_batch_fits_with_long_lines() {
-        let events: Vec<_> = (1..=10)
+    fn batch_has_ten_embeds_and_counts_rest() {
+        let events: Vec<_> = (1..=25)
             .map(|i| Event::InternalError {
                 submission_id: i,
                 problem_id: Some(1),
@@ -419,13 +459,20 @@ mod tests {
                 reason: "r".repeat(1000),
             })
             .collect();
-        let s = render_batch(&events, 0, "w");
-        assert!(s.chars().count() <= discord::MAX_CHARS);
-        assert!(s.contains("…ほか"), "{s}");
+        let m = render_batch(&events, 3, "w");
+        assert_eq!(m.embeds.len(), 10);
+        assert!(m.embeds.iter().map(Embed::chars).sum::<usize>() <= discord::MAX_EMBED_TOTAL);
+        assert_eq!(m.embeds[0].title, "IE: 提出 1");
+        assert_eq!(m.embeds[9].title, "IE: 提出 10");
+        assert_eq!(
+            m.content,
+            "🔴 **IE**: 25 件\n…ほか 15 件（詳しくは worker のログ）\n（送りきれずに 3 件を捨てた）"
+        );
+        assert_eq!(m.clamped(), m, "そのまま Discord の上限に収まっている");
     }
 
     #[test]
-    fn render_stall_first() {
+    fn stall_comes_first() {
         let events = vec![
             ie(1),
             Event::QueueStalled {
@@ -434,14 +481,38 @@ mod tests {
                 repeat: false,
             },
         ];
-        let s = render_batch(&events, 0, "w");
-        assert!(
-            s.starts_with(
-                "⏳ **判定待ちが詰まっている**: いちばん古い提出が 6 分待っている（判定待ち 12 件。"
-            ),
-            "{s}"
+        let m = render_batch(&events, 0, "w");
+        assert_eq!(
+            m.content,
+            "⏳ **判定待ちが詰まっている**\n🔴 **IE**: 提出 1"
         );
+        let e = &m.embeds[0];
+        assert_eq!(e.title, "判定待ちが詰まっている");
+        assert_eq!(
+            e.description.as_deref(),
+            Some("いちばん古い提出が **6 分**待っている")
+        );
+        assert_eq!(e.fields[0].value, "12 件");
+        assert_eq!(e.color, COLOR_STALLED);
+        assert_eq!(
+            e.footer.as_ref().unwrap().text,
+            "リジャッジ（WR）は数えない · worker: w"
+        );
+        assert_eq!(m.embeds[1].title, "IE: 提出 1");
+
         let r = render_batch(&[Event::QueueRecovered { after_secs: 45 }], 0, "w");
-        assert!(r.starts_with("✅ **判定待ちの詰まりが解消した**（知らせてから 45 秒）"));
+        assert_eq!(r.content, "✅ **判定待ちの詰まりが解消した**");
+        assert_eq!(
+            r.embeds[0].description.as_deref(),
+            Some("知らせてから 45 秒")
+        );
+        assert_eq!(r.embeds[0].color, COLOR_RECOVERED);
+    }
+
+    #[test]
+    fn dropped_only() {
+        let m = render_batch(&[], 4, "w");
+        assert_eq!(m.content, "（送りきれずに 4 件を捨てた）");
+        assert!(m.embeds.is_empty());
     }
 }
