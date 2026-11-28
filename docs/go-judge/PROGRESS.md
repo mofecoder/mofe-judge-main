@@ -171,7 +171,7 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
   - 14:12:40 「✅ **判定待ちの詰まりが解消した**」＋緑の Embed（知らせてから 1 分）。accepting を戻して判定された後の heartbeat で、集約のあいだではないのですぐ送られた。
   - その前（14:00〜14:03）に文だけの形でも IE・集約・詰まりが届くことを確かめ、ユーザーの要望で Embed に変えてから上をやり直した。
   - 30 分おきの送り直しは単体テストだけで確かめた。
-  - Healthchecks.io: 1回目（14:09 起動、14:13:04 に SIGTERM で停止）は ping が届き、最後の ping（14:12:40）の約4分後に down になったが、チェックで Discord への連携を有効にしていなかったので Discord には来なかった。連携を有効にして2回目（14:21:22 起動、ping は 14:21:52 と 14:22:22、14:22:45 に停止）は、up と down の両方が Discord に届いた（down は最後の ping から period 1 分 ＋ grace 3 分の約4分後）。止めたときは ping を送らないことも、worker のログで確かめた。
+  - Healthchecks.io: 1回目（14:09 起動、14:13:04 に SIGTERM で停止）は ping が届き、最後の ping（14:12:40）の約4分後に down になったが、チェックで Discord への連携を有効にしていなかったので Discord には来なかった。連携を有効にして2回目（14:21:22 起動、ping は 14:21:52 と 14:22:22、14:22:45 に停止）は、up と down の両方が Discord に届いた（down は最後の ping から period 1 分 ＋ grace 3 分の約4分後）。（worker は ping をログに出さないので、止める合図の後に ping を送らないことは、止めた後に down になったことで確かめた）。
 - 確認の後、ユーザーが文言を直した（「ジャッジが詰まっています」「ジャッジの詰まりが解消しました」「最初の通知から N 分」「提出 #N」、field「問題 ID」「ジャッジ待ち」、詰まりの footer は worker だけ。c1f2408）。上の届いた文面は直す前のもの。テストと e2e の判定を合わせ、テスト 179 件と Mac の e2e 18 件が通ることを確かめた。
 - x86_64（Actions）: すべて success。
   - e32a766（文だけの形）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014655 （18 件すべて期待どおり、通知 1 通、実行が長く ping も 1 回届いた、bench_ms 282）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014695 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014665 。
