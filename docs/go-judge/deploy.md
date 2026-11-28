@@ -117,6 +117,17 @@ cargo build --release
 - legacy/coexist は旧ジャッジの言語（`LANG_CMD` のキー。cutover.md の一覧）の提出だけを取り、CP / WIP / IE にするときに `updated_at` を書く（decisions.md の「新旧の並行運用」）。
 - 戻すときは main のバイナリで起動し直す（段階 3 より前なら利用者から見て同じ）。
 
+### MySQL 8.4 へのつなぎ方（段階 1。手順書の当日 11）
+- `.env` の `DATABASE_URL` は `mysql://mofe_judge_old:...@<BACKEND_PRIV_IP>:3306/mofe_production`。`ssl-mode` は付けない。判定用コンテナに渡す `DOCKER_DATABASE_URL` を別に書いているなら、そちらも同じにする。
+- 旧ジャッジと cafecoder-docker-rs の sqlx 0.7.1 は TLS の feature なしでビルドされているので、つなぎ方は平文だけ（`ssl-mode=required` は「SQLx was built without TLS support」で失敗する）。そのため、プライベートネットワークの中だけでつなぐ。
+- 認証は `caching_sha2_password` のままでよい。キャッシュの無い完全認証も、平文のまま RSA で公開鍵を取ってつながる（mysql:8.4.13 で、`FLUSH PRIVILEGES` の後のビルドと実行で確かめた。S9c の A1）。つながらないときは、`mofe.cnf` に `mysql_native_password = ON` を足して再起動し、`mofe_judge_old` を `IDENTIFIED WITH mysql_native_password` で作り直す（これも A1 で通ることを確かめた。ログに非推奨の警告が出る）。
+- **`init_connect` が要る**。cafecoder-docker-rs は checker が点数を出さないとき、`testcase_results.score`（bigint）に文字列 `'NULL'` を入れる。MariaDB 10.0（sql_mode が空）では警告だけで 0 が入るが、MySQL 8.4 の既定の `STRICT_TRANS_TABLES` ではエラー 1366 になり、判定が失敗する。手順書の `mofe.cnf` に次を書き、旧ジャッジのユーザーだけ sql_mode を空にする（root、Rails、worker には効かない）。
+  ```ini
+  init_connect = "SET SESSION sql_mode = IF(SUBSTRING_INDEX(CURRENT_USER(), '@', 1) = 'mofe_judge_old', '', @@SESSION.sql_mode)"
+  ```
+  つないだ後、旧ジャッジのユーザーで `SELECT CURRENT_USER(), @@SESSION.sql_mode;` の sql_mode が空であることを確かめる。
+- 判定用のイメージは作り直さない。作り直すと、今の `rust:slim-bookworm` では cafecoder-docker-rs の依存（`time` 0.1 系）がビルドできない（rustc 1.79 ならビルドできる）。
+
 ## 8. 起動、更新、止める
 ```sh
 cd /opt/mofe-judge
