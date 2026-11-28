@@ -12,7 +12,7 @@
 | S6   | 完了     | 2026-11-27 | judge 8fdaed5 |
 | S7   | 完了     | 2026-11-27 | judge 20f662f..284bd45（e2e.yml run 45963364584） |
 | S7b  | 完了     | 2026-11-28 | judge 22369ba..a0ef768（e2e.yml run 46045170011） / backend eb4252b..cfdee44 / frontend 7c53f4a..3355c82 |
-| S7c  | 未着手   |            |                                   |
+| S7c  | 完了     | 2026-11-28 | judge 66d7b64..c1f2408（e2e.yml run 46111571710） |
 | S8   | 未着手   |            |                                   |
 | S9   | 未着手   |            |                                   |
 | S10  | 未着手   |            |                                   |
@@ -158,8 +158,29 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
   - images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170092 、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46045170042 。
 - backend と frontend の feature/go-judge は push していない（Actions に関係しないため）。
 
+## S7c のメモ
+- worker: `src/notify/`（`discord.rs` の Discord と Message / Embed、`healthcheck.rs` の Healthcheck、`stall.rs` の StallMonitor、`mod.rs` の Notifier と集約）、`src/db/queue.rs`（判定待ちの件数と待ち時間、詰まりを確かめる worker、コンテストの slug）、`[notify]` の設定（`MOFE_NOTIFY_DISCORD_WEBHOOK`、`MOFE_NOTIFY_HEALTHCHECK_URL`、`MOFE_NOTIFY_SITE_URL`、`MOFE_NOTIFY_QUEUE_STALL_MINUTES`）。IE は `judge_submission`（Fatal と、最終結果が IE）と slot の `GaveUp` で送る。heartbeat で ping と詰まりの確認。止めるときは flush（最大 10 秒）。
+- 実装で決めたことは decisions.md（S7c）。主なもの: lease を失っていたら IE を書かず通知もしない（`finish` が LostLease を返す）、メンションは無効、e2e の webhook は compose のサービス（計画の host.docker.internal から変えた）。
+- **通知は Embed にした**（作業の途中でユーザーの要望。decisions.md）。IE は赤、詰まりは橙、解消は緑。content は1行の要約。
+- テスト（Mac、MariaDB 10.0.38 と fake-gcs あり）: 179 件すべて成功（追加 32 件: notify の単体 13 件、tests/notify.rs 15 件（Discord の 429・5xx・4xx・切り詰め、Healthchecks.io は DB か go-judge が失敗したら送らない、集約・あふれ・flush は時計を止めて）、db_judge の queue_snapshot・詰まりを確かめる worker・slug の 3 件、job の理由 1 件）。`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`SQLX_OFFLINE=true cargo build`、`cargo sqlx prepare --check -- --all-targets` も通る。
+- e2e（Mac、`SANDBOX=dev tools/e2e.sh`）: 18 件すべて期待どおり（足した ie_checker_ce を含む）。webhook には IE の通知が1通だけ届き、提出 18、コンテストの提出の画面へのリンク、checker のコンパイルエラーが入っていた。ほかの提出の通知と詰まりの通知は無い。go-judge に残った fileId 0 件、bench_ms 242。e2e は最初の heartbeat（起動の 30 秒後）より前に終わるので、Mac では ping は 0 回。
+- 本物の Discord（テスト用のチャンネル）と Healthchecks.io（period 1 分、grace 3 分）で確かめた（2026-11-28、e2e の環境を残し、`MOFE_NOTIFY_QUEUE_STALL_MINUTES=1`、`MOFE_NOTIFY_SITE_URL=https://mofecoder.com` の worker を起動）。届いた文面:
+  - 14:09:14 「🔴 **IE**: 提出 19」＋赤い Embed（title「IE: 提出 19」が `https://mofecoder.com/contests/e2e-contest/submissions/19` へのリンク、checker のコンパイルエラーのコードブロック、問題 3、worker: notify-check）。IE を5件まとめて入れたうち最初の1件で、すぐ届いた。
+  - 14:10:14 「🔴 **IE**: 4 件」＋赤い Embed 4つ（提出 20〜22 と、やり直しの上限の提出 23「判定のやり直しが上限を超えた（4 回目の確保…）」）。最初の1通から 60 秒後に1通にまとまった。
+  - 14:11:14 「⏳ **判定待ちが詰まっている**」＋橙の Embed（いちばん古い提出が 2 分待っている、判定待ち 1 件）。worker の accepting を切り、2 分前の WJ を入れた。検知は 14:11:07 の heartbeat で、前の通知の 60 秒の集約のあいだだったので 14:11:14 に送られた。
+  - 14:12:40 「✅ **判定待ちの詰まりが解消した**」＋緑の Embed（知らせてから 1 分）。accepting を戻して判定された後の heartbeat で、集約のあいだではないのですぐ送られた。
+  - その前（14:00〜14:03）に文だけの形でも IE・集約・詰まりが届くことを確かめ、ユーザーの要望で Embed に変えてから上をやり直した。
+  - 30 分おきの送り直しは単体テストだけで確かめた。
+  - Healthchecks.io: 1回目（14:09 起動、14:13:04 に SIGTERM で停止）は ping が届き、最後の ping（14:12:40）の約4分後に down になったが、チェックで Discord への連携を有効にしていなかったので Discord には来なかった。連携を有効にして2回目（14:21:22 起動、ping は 14:21:52 と 14:22:22、14:22:45 に停止）は、up と down の両方が Discord に届いた（down は最後の ping から period 1 分 ＋ grace 3 分の約4分後）。止めたときは ping を送らないことも、worker のログで確かめた。
+- 確認の後、ユーザーが文言を直した（「ジャッジが詰まっています」「ジャッジの詰まりが解消しました」「最初の通知から N 分」「提出 #N」、field「問題 ID」「ジャッジ待ち」、詰まりの footer は worker だけ。c1f2408）。上の届いた文面は直す前のもの。テストと e2e の判定を合わせ、テスト 179 件と Mac の e2e 18 件が通ることを確かめた。
+- x86_64（Actions）: すべて success。
+  - e32a766（文だけの形）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014655 （18 件すべて期待どおり、通知 1 通、実行が長く ping も 1 回届いた、bench_ms 282）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014695 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014665 。
+  - 090b389（Embed）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571710 （18 件すべて期待どおり、通知 1 通（Embed、リンク付き）、go-judge に残った fileId 0 件、bench_ms 181。ランナーの CPU は AMD EPYC 9V45 で、前回までの 7763 と違う）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571773 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571738 （sandbox と smoke が success、gcc は skip）。
+  - c1f2408（文言の修正）は push していない（文言とテストだけ。Mac で確かめた）。
+- 手元の確認に使ったコンテナ（mofe-notify-check と e2e の環境）は消した。webhook と ping の URL は `~/.config/mofe-judge/notify-check.env`（リポジトリの外）にある。
+
 ## 次にやること
-- S7c: IE と判定待ちの詰まりの通知（Discord）、停止の検知（Healthchecks.io）。
+- S9: 本番用の Discord のチャンネルと webhook、サーバごとの Healthchecks.io のチェック（period 1 分、grace 3 分、Discord への連携）をユーザーが用意する。deploy.md に設定（`[notify]`）、cutover.md にデプロイのときにチェックを一時停止する手順を書く。
 - S8: 言語一覧の移管（judge、backend、frontend。frontend の `feature/go-judge` は S7b で作った）。
 - S9: 出力のバケット（`mofe-judge-output`、lifecycle 3日、IAM）の作成コマンドを deploy.md に書く。frontend の `NUXT_PUBLIC_DEBUG_SUBMISSION=true` と backend / worker の `MOFE_GCS_OUTPUT_BUCKET` を本番に設定する。
 - S12 を始める前に、詳細設計 ②-8 の D5（インタラクティブの判定の優先順位）をユーザーが決める。
