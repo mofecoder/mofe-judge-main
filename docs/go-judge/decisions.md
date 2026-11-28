@@ -25,9 +25,11 @@
 ほかに結果が変わりうるもの: 集計が Min の問題（「判定」の score と Min）。
 
 ## 言語
-- **languages.toml のフィールド**（S2、S4、S7）: `key`、`name`、`mime`、`source`（ファイル名。active でなければ省略可）、`compile`（args の配列。無ければインタプリタ言語）、`artifacts`（copyOutCached する成果物）、`run`、`env`、`template`（雛形のディレクトリ）、`proc_limit`、`compile_cores`（既定 1。Rust、C#、Kotlin は 2）、`active`、`aliases`（過去の `lang` の値）、`libraries`（HTML。languages.ts と同じ）。判定用プログラムは `[testlib]`（`source`、`compile`、`artifact`、`env`、`version`）。
-- **key と aliases**（S2）: key は `cpp23`、`python` のような短い名前。旧 innerName（`cpp23_gcc:12.2.0` など）は aliases に入れる。
-- **言語一覧の受け渡し**（計画）: judge で `languages.json` を生成し、backend の `config/languages.json` にスクリプトでコピーする。frontend は `GET /api/languages` で受け取る（S8）。
+- **languages.toml のフィールド**（S2、S4、S7）: `key`、`name`、`mime`、`source`（ファイル名。active でなければ省略可）、`compile`（args の配列。無ければインタプリタ言語）、`artifacts`（copyOutCached する成果物）、`run`、`env`、`template`（雛形のディレクトリ）、`proc_limit`、`compile_cores`（既定 1。Rust、C#、Kotlin は 2）、`active`、`aliases`（`{ lang, name }` の配列。S8）、`libraries`（HTML。languages.ts と同じ）。判定用プログラムは `[testlib]`（`source`、`compile`、`artifact`、`env`、`version`）。
+- **key と aliases**（S2、S8）: key は `cpp23`、`python` のような短い名前。旧 innerName（`cpp23_gcc:12.2.0` など）は aliases に `{ lang = "cpp23_gcc:12.2.0", name = "C++23 (g++ 12.2.0)" }` の形で入れる。`name` は当時の表示名（languages.ts の name）で、過去の提出の画面の言語名を変えないため。worker は alias の提出も今の言語で判定する（リジャッジすると今のコンパイラになるが、表示は当時の名前のまま）。
+- **言語一覧の受け渡し**（S8）: `cargo run -- languages export-json languages.json` で作った `languages.json` をコミットし（worker.yml の check が再生成して `diff` する）、`tools/sync-languages.sh <backend のパス>` で backend の `config/languages.json` にコピーする。項目は key、name、mime、active、libraries、aliases、`compile_command`、`run_command`（/languages のページ用。args を空白でつなぎ、`["/bin/sh", "-c", script, …]` はスクリプトの部分だけ。無ければ null）。backend は `config/initializers/languages.rb` で読み、`Language`（`app/models/language.rb`）と `GET /api/languages`（認証なし、旧言語を含む全件）。frontend は `useLanguages()`（`findLanguage(lang)` は key か alias で引き、alias なら当時の名前）。
+- **提出の lang**（S8、ユーザーの決定）: active な言語の **key だけ**を受け付け、それ以外（alias、旧言語、未知、空）は 422「この言語では提出できません。」。そのため **S8 以降の backend は、旧 innerName を送る今の本番の frontend と組めない**（S5 の先行デプロイをするなら backend の cfdee44 までにする。S9 では backend と frontend を同時にデプロイする）。切り替えの直後に古いページを開いたままの人の提出も 422 になる（読み込み直せば直る）。frontend は localStorage の旧 innerName を alias で引いて今の言語を選ぶ。
+- **cs_mono6 の名前**（S8）: languages.ts に `cs_mono6` が2回（「C# Mono (6.10.0)」と「C# (Mono 6.8.0)」）あり、旧 frontend は後勝ちで「C# (Mono 6.8.0)」と表示していたので、languages.toml もそれにした。
 - **旧言語**（S4）: languages.ts の isOutdated の項目（重複を除いて 45 件）を `active = false` で入れる。key は旧 innerName、name と mime だけ。`perl:5.36.0` は今の Perl の alias。**リジャッジで旧言語を今の言語に読み替えない**（コンパイラの版が変わると結果が変わりうるため）。
 - **mime**（S4）: エディタの mode は languages.ts と同じ値（Kotlin、Nim、Raku は `text/plain`）。
 - **env**（S2）: 既定は `PATH=/usr/bin:/bin`、`HOME=/w`。`env` で同じ KEY を上書き・追加する。キャッシュ類（`DOTNET_CLI_HOME`、`GOCACHE` など）も `/w` か `/tmp` の下にする。
