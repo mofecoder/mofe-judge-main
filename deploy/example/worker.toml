@@ -1,0 +1,29 @@
+# /etc/mofe-judge/worker.toml（root、600）。値はダミー。
+# compose.yaml が環境変数で上書きするもの（MOFE_DB_WORKER_ID、MOFE_GOJUDGE_URL、MOFE_WORKER_LEGACY_JUDGE、
+# MOFE_WORKER_IMAGE_TAG、MOFE_SLOTS、MOFE_GOJUDGE_AUTH_TOKEN）はここに書かない。
+
+[db]
+# 本番の DB。TLS 1.2 に対応していなければ ?ssl-mode=disabled を付ける（deploy.md の「本番の DB を確かめる」）
+url = "mysql://mofe_judge:CHANGE_ME@db.internal:3306/mofe_production"
+
+[gcs]
+source_bucket = "cafecoder-submit-source"
+testcase_bucket = "cafecoder-testcase"
+# デバッグ提出の出力（S7b）。空なら保存しない
+output_bucket = "mofe-judge-output"
+# コンテナの中のパス（/etc/mofe-judge をそのままマウントする）
+credentials = "/etc/mofe-judge/gcs.json"
+
+[cache]
+dir = "/var/lib/mofe-judge/cache"
+sandbox_dir = "/cache"
+max_bytes = 21474836480   # 20 GiB
+
+[output]
+max_bytes = 1048576       # ストリーム1つにつき 1 MiB
+
+[notify]
+discord_webhook = "https://discord.com/api/webhooks/000000000000000000/CHANGE_ME"
+healthcheck_url = "https://hc-ping.com/00000000-0000-0000-0000-000000000000"
+site_url = "https://mofecoder.com"
+queue_stall_minutes = 5

@@ -1,0 +1,9 @@
+# shadow 比較の受け入れのリスト（S9b）。`mofe-judge-worker shadow-report --accept docs/go-judge/shadow-accepted.toml`
+#
+# 「それ以外」に出た提出を調べ、受け入れるものを書く。その分類に数える（A5 はここでしか入らない）。
+# リストにあるのに一致した、または別の分類だった提出は警告として出る。
+#
+# [[accept]]
+# id = 123                # submissions.id
+# class = "A7"            # A1 / A2 / A3 / A5 / A7 / min
+# reason = "未定義動作（初期化していない変数）で AC → WA"

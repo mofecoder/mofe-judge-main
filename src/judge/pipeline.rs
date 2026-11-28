@@ -199,27 +199,54 @@ async fn run_submission(
     job: &Job,
     runner: &Runner,
 ) -> Result<Option<String>, JudgeError> {
-    let db = &judge.db;
-    let lease = &job.lease;
-    let sets = db.testcase_sets(job.problem_id).await?;
-    let mut reporter = SubmissionReporter::new(db, lease, sets, judge.outputs.as_ref());
+    let sets = judge.db.testcase_sets(job.problem_id).await?;
+    let mut reporter = SubmissionReporter::new(&judge.db, &job.lease, sets, judge.outputs.as_ref());
     reporter.stage(Stage::Compiling).await?;
+    // 保存先が無ければ、列の値によらず保存しない。
+    let capture = match judge.outputs {
+        Some(_) => Capture::from_column(job.output_capture.as_deref(), judge.output_max_bytes),
+        None => Capture::none(),
+    };
+    let plan = prepare_plan(
+        judge,
+        runner,
+        slot,
+        job.problem_id,
+        &job.lang,
+        &job.path,
+        capture,
+    )
+    .await?;
+    execute(runner, slot, &plan, &mut reporter).await?;
+    Ok(reporter.internal_error().map(str::to_string))
+}
 
+/// 提出の判定の準備: 言語を引き、問題とテストケースを読み、ソースとテストケースを取ってきて、
+/// 判定方式（checker のコンパイル）を作る。worker と shadow 比較（S9b）で同じものを使う。
+pub async fn prepare_plan<'a>(
+    judge: &'a Judge,
+    runner: &Runner,
+    slot: &Slot<'_>,
+    problem_id: i64,
+    lang: &str,
+    path: &str,
+    capture: Capture,
+) -> Result<Plan<'a>, JudgeError> {
+    let db = &judge.db;
     let lang = judge
         .languages
-        .find(&job.lang)
+        .find(lang)
         .filter(|l| l.active)
-        .ok_or_else(|| JudgeError::Fatal(format!("言語 `{}` が無いか、使えない", job.lang)))?;
-    let problem = db.problem(job.problem_id).await?;
-    let testcases = db.testcases(job.problem_id).await?;
+        .ok_or_else(|| JudgeError::Fatal(format!("言語 `{lang}` が無いか、使えない")))?;
+    let problem = db.problem(problem_id).await?;
+    let testcases = db.testcases(problem_id).await?;
     if testcases.is_empty() {
         return Err(JudgeError::Fatal(format!(
-            "問題 {} にテストケースが無い",
-            job.problem_id
+            "問題 {problem_id} にテストケースが無い"
         )));
     }
 
-    let source = judge.gcs.get(&judge.source_bucket, &job.path, None).await?;
+    let source = judge.gcs.get(&judge.source_bucket, path, None).await?;
     let source = String::from_utf8_lossy(&source).into_owned();
     let names: Vec<String> = testcases.iter().map(|t| t.name.clone()).collect();
     let files = sync_testcases(
@@ -242,7 +269,7 @@ async fn run_submission(
         .collect();
     let method = method_for(judge, runner, &problem, &cpu_set(&[slot.core])).await?;
 
-    let plan = Plan {
+    Ok(Plan {
         lang,
         source,
         limits: RunLimits {
@@ -251,14 +278,8 @@ async fn run_submission(
         },
         cases,
         method,
-        // 保存先が無ければ、列の値によらず保存しない。
-        capture: match judge.outputs {
-            Some(_) => Capture::from_column(job.output_capture.as_deref(), judge.output_max_bytes),
-            None => Capture::none(),
-        },
-    };
-    execute(runner, slot, &plan, &mut reporter).await?;
-    Ok(reporter.internal_error().map(str::to_string))
+        capture,
+    })
 }
 
 /// 問題から判定方式を作る。S7 ではすべて Batch（S12 で judge_type を見る）。

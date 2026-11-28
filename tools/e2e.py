@@ -5,6 +5,8 @@
   wait    全提出の判定が終わるまで待つ（rejudge のケースは途中でリジャッジする）
   verify  期待値と比べて表を出す（GITHUB_STEP_SUMMARY があればそこにも書く）
   webhook Discord の webhook と Healthchecks.io の代わり（compose の webhook サービスで動く。S7c）
+  shadow  verify の後に、読み取り専用のユーザーで shadow 比較を流し、自分自身との比較で
+          「それ以外」が 0 件であることと、DB が変わっていないことを確かめる（S9b。SHADOW=1）
 
 DB は `docker compose exec mariadb` で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
 127.0.0.1:$E2E_WEBHOOK_PORT で触る。
@@ -35,6 +37,11 @@ OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（S7b。compose.e2e.
 DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
+SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力（S9b）
+# shadow 比較の読み取り専用のユーザー（docs/go-judge/deploy.md と同じ SQL。パスワードは e2e だけのもの）
+SHADOW_USER = "mofe_shadow"
+SHADOW_PASSWORD = "shadow-e2e"
+SHADOW_TABLES = ["submissions", "testcase_results", "testcases", "testcase_sets", "testcase_testcase_sets", "problems"]
 
 
 def load():
@@ -295,6 +302,13 @@ def check_notifications(problems, cases):
     return problems_found, lines
 
 
+def gojudge_files():
+    """go-judge に残っている fileId。"""
+    gojudge = f"http://127.0.0.1:{os.environ.get('E2E_GOJUDGE_PORT', '5051')}"
+    with urllib.request.urlopen(gojudge + "/file", timeout=10) as resp:
+        return json.loads(resp.read() or b"{}")
+
+
 def verify():
     problems, cases = load()
     state = json.loads(STATE.read_text()) if STATE.exists() else {"rejudged": []}
@@ -338,9 +352,7 @@ def verify():
         lines.append("")
         lines.append("通知が期待と違う: " + "、".join(notify_problems))
     lines.append("")
-    gojudge = f"http://127.0.0.1:{os.environ.get('E2E_GOJUDGE_PORT', '5051')}"
-    with urllib.request.urlopen(gojudge + "/file", timeout=10) as resp:
-        left = json.loads(resp.read() or b"{}")
+    left = gojudge_files()
     lines.append(f"go-judge に残った fileId: {len(left)} 件")
     if left:
         ok_all = False
@@ -353,6 +365,78 @@ def verify():
     if not ok_all:
         sys.exit("verify: 期待値と違うケースがある")
     print("verify: すべて期待値と一致")
+
+
+def shadow_grant_sql(db, password):
+    """読み取り専用のユーザーを作る SQL（deploy.md と同じ）。"""
+    lines = [f"CREATE USER '{SHADOW_USER}'@'%' IDENTIFIED BY '{password}';"]
+    lines += [f"GRANT SELECT ON `{db}`.`{t}` TO '{SHADOW_USER}'@'%';" for t in SHADOW_TABLES]
+    return "\n".join(lines)
+
+
+def db_snapshot():
+    """DB に書いていないことを確かめるための控え。"""
+    return {
+        "rows": rows(),
+        "workers": sql("SELECT * FROM judge_workers ORDER BY id"),
+        "checksum": sql("CHECKSUM TABLE submissions, testcase_results, judge_workers"),
+    }
+
+
+def shadow():
+    _, cases = load()
+    n = len(cases)
+    sql(shadow_grant_sql("mofe", SHADOW_PASSWORD))
+    # worker の heartbeat が judge_workers を書き換えないように止める。
+    subprocess.run(COMPOSE + ["--profile", "worker", "stop", "worker"], check=True)
+    before = db_snapshot()
+    ie = sorted(sid for sid, r in before["rows"].items() if r[1] == "IE")
+
+    run = COMPOSE + ["--profile", "worker", "run", "--rm", "-T", "--no-deps"]
+    url = f"mysql://{SHADOW_USER}:{SHADOW_PASSWORD}@mariadb:3306/mofe"
+    with open(SHADOW_JSONL, "wb") as out:
+        subprocess.run(
+            run + ["-e", f"MOFE_DB_URL={url}", "worker", "shadow", "--from", "1", "--to", str(n)],
+            stdout=out, check=True,
+        )
+    lines = [json.loads(line) for line in SHADOW_JSONL.read_text().splitlines() if line.strip()]
+    report = subprocess.run(
+        run + ["worker", "shadow-report", "-"],
+        input=SHADOW_JSONL.read_bytes(), capture_output=True,
+    )
+    text = report.stdout.decode()
+    print(text)
+    sys.stderr.write(report.stderr.decode())
+
+    problems = []
+    if report.returncode != 0:
+        problems.append(f"shadow-report の終了コード {report.returncode}")
+    if sorted(line["id"] for line in lines) != list(range(1, n + 1)):
+        problems.append(f"JSONL の id: {sorted(line['id'] for line in lines)}")
+    judged = [line for line in lines if line["skip"] is None and line["error"] is None]
+    skipped = sorted(line["id"] for line in lines if line["skip"] is not None)
+    errors = [(line["id"], line["error"]) for line in lines if line["error"] is not None]
+    if len(judged) != n - len(ie):
+        problems.append(f"判定した数 {len(judged)}（IE 以外は {n - len(ie)}）")
+    if skipped != ie:
+        problems.append(f"比べない提出 {skipped}（IE の提出は {ie}）")
+    if errors:
+        problems.append(f"エラー {errors}")
+    left = gojudge_files()
+    if left:
+        problems.append(f"go-judge に残った fileId {len(left)} 件")
+    after = db_snapshot()
+    for k in before:
+        if before[k] != after[k]:
+            problems.append(f"DB が変わった（{k}）")
+
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(f"### shadow（e2e の提出を自分自身と比べる）\n\n{text}\n")
+    if problems:
+        sys.exit("shadow: " + "、".join(problems))
+    print(f"shadow: 判定 {len(judged)} 件、比べない {len(skipped)} 件（IE）、「それ以外」0 件、DB は変わっていない")
 
 
 def webhook(port):
@@ -404,5 +488,7 @@ if __name__ == "__main__":
         verify()
     elif cmd == "webhook":
         webhook(int(os.environ.get("WEBHOOK_PORT", "8080")))
+    elif cmd == "shadow":
+        shadow()
     else:
-        sys.exit("usage: e2e.py seed|wait|verify|webhook")
+        sys.exit("usage: e2e.py seed|wait|verify|webhook|shadow")

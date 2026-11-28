@@ -4,6 +4,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use mofe_judge_worker::config::{self, Config};
 use mofe_judge_worker::lang::LanguagesFile;
+use mofe_judge_worker::shadow;
 use mofe_judge_worker::smoke;
 
 #[derive(Parser)]
@@ -27,6 +28,33 @@ enum Command {
     },
     /// tests/smoke/<key>/ のケースを go-judge で動かして確かめる
     Smoke(SmokeArgs),
+    /// 旧ジャッジが判定した提出を判定し直し、結果を JSONL に書く（DB には書かない。S9b）
+    Shadow(ShadowArgs),
+    /// shadow の JSONL を分けて Markdown を出す（「それ以外」があれば終了コード 1。S9b）
+    ShadowReport(ShadowReportArgs),
+}
+
+#[derive(clap::Args)]
+struct ShadowArgs {
+    /// 最初の提出 ID（含む）
+    #[arg(long)]
+    from: i64,
+    /// 最後の提出 ID（含む）
+    #[arg(long)]
+    to: i64,
+    /// JSONL の書き先（追記する）。省くと標準出力（ログは標準エラー）
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct ShadowReportArgs {
+    /// shadow の JSONL（複数可。`-` は標準入力。同じ id は後のものを使う）
+    #[arg(required = true)]
+    jsonl: Vec<PathBuf>,
+    /// 受け入れのリスト（docs/go-judge/shadow-accepted.toml）
+    #[arg(long)]
+    accept: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -71,6 +99,15 @@ enum LanguagesCommand {
         languages: PathBuf,
         path: Option<PathBuf>,
     },
+    /// 旧ジャッジが判定する lang（active な言語の alias）を出す
+    LegacyLangs {
+        /// languages.toml
+        #[arg(long, default_value = "languages.toml")]
+        languages: PathBuf,
+        /// SQL の IN (...) に入れる形（'a','b',...）で1行に出す
+        #[arg(long)]
+        sql: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -98,6 +135,32 @@ fn main() -> Result<()> {
             let ok = tokio::runtime::Runtime::new()?.block_on(smoke::run(&opts))?;
             if !ok {
                 anyhow::bail!("smoke: NG があります");
+            }
+            Ok(())
+        }
+        Some(Command::Shadow(a)) => {
+            let config = Config::load(&cli.config)?;
+            let opts = shadow::Options {
+                from: a.from,
+                to: a.to,
+                out: a.out,
+            };
+            tokio::runtime::Runtime::new()?.block_on(shadow::run(config, opts))
+        }
+        Some(Command::ShadowReport(a)) => {
+            let accept = match &a.accept {
+                Some(p) => shadow::report::AcceptList::load(p)?,
+                None => Default::default(),
+            };
+            let lines = shadow::report::read_lines(&a.jsonl)?;
+            let report = shadow::report::build(&lines, &accept);
+            print!("{}", report.markdown());
+            if !report.other.is_empty() {
+                eprintln!(
+                    "shadow-report: 「それ以外」が {} 件ある",
+                    report.other.len()
+                );
+                std::process::exit(1);
             }
             Ok(())
         }
@@ -130,6 +193,19 @@ fn languages(command: LanguagesCommand) -> Result<()> {
             match path {
                 Some(p) => std::fs::write(&p, json)?,
                 None => print!("{json}"),
+            }
+            Ok(())
+        }
+        LanguagesCommand::LegacyLangs { languages, sql } => {
+            let file = LanguagesFile::load_checked(&languages)?;
+            let langs = file.legacy_langs();
+            if sql {
+                let quoted: Vec<String> = langs.iter().map(|l| format!("'{l}'")).collect();
+                println!("{}", quoted.join(","));
+            } else {
+                for l in langs {
+                    println!("{l}");
+                }
             }
             Ok(())
         }

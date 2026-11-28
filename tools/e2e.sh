@@ -5,6 +5,7 @@
 #   SANDBOX=dev  tools/e2e.sh   # Mac など: dev-sandbox（images/dev-sandbox）をビルドして使う
 #   SANDBOX=prod tools/e2e.sh   # x86_64: 本番の sandbox イメージ（SANDBOX_IMAGE で変えられる）
 #
+# SHADOW=1 で、verify の後に shadow 比較（自分自身との比較。S9b）も確かめる。
 # KEEP=1 で終わった後もコンテナを残す（docker compose -f compose.e2e.yaml down -v で消す）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -31,7 +32,7 @@ cleanup() {
     compose logs --no-color --tail 200 worker || true
   fi
   if [ "${KEEP:-0}" != 1 ]; then compose --profile worker down -v --remove-orphans >/dev/null 2>&1 || true; fi
-  rm -f tests/e2e/.state.json
+  rm -f tests/e2e/.state.json tests/e2e/.shadow.jsonl
   exit "$status"
 }
 trap cleanup EXIT
@@ -43,3 +44,4 @@ python3 tools/e2e.py seed
 compose --profile worker up -d worker
 python3 tools/e2e.py wait
 python3 tools/e2e.py verify
+if [ "${SHADOW:-0}" = 1 ]; then python3 tools/e2e.py shadow; fi

@@ -2,3 +2,4 @@
 /.cache
 .DS_Store
 /tests/e2e/.state.json
+/tests/e2e/.shadow.jsonl

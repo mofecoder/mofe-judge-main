@@ -38,3 +38,39 @@ jobs:
         env:
           DATABASE_URL: mysql://root:root@127.0.0.1:3307/mofe_test
           SQLX_OFFLINE: false
+  # worker のイメージを ghcr に push する（S9b。本番は deploy/compose.yaml の WORKER_IMAGE にこのタグを書く）。
+  # push のたびに作る（sha のタグだけなので上書きは無い）。
+  image:
+    needs: [check, integration]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        run: echo "tag=ghcr.io/mofecoder/mofe-judge-worker:sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          file: images/worker/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tag }}
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+      - name: Summary
+        run: |
+          {
+            echo "### mofe-judge-worker"
+            echo "- tag: \`${{ steps.meta.outputs.tag }}\`"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

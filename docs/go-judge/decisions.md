@@ -26,11 +26,11 @@
 ほかに結果が変わりうるもの: 集計が Min の問題（「判定」の score と Min）。
 
 - **A7 の影響の範囲**（S9a）: 並行運用中（段階 2〜3）は旧ジャッジの言語を旧ジャッジが判定するので、利用者には見えない。段階 4 で `legacy_judge = false` にした後、旧 innerName の提出をリジャッジすると新しいコンパイラで判定される（S8 の決定）。shadow 比較の A7 の件数は、その影響の大きさとして言語ごとに PROGRESS.md に残す。
-- **shadow の差分の分け方**（S9a。S9b の `tools/shadow-report` はこの規則で分ける）: 比べるのは最終の status と point（時間は言語ごとの比を出すだけで差分に数えない）。
-  - **比べない（件数だけ数える）**: DB の status が IE、WJ、WR、CP、WIP の提出（旧ジャッジが判定し終えていないか失敗した。A4 もここに入る）。lang が旧言語か未知の値の提出（新しい worker では IE になるのが仕様）。
-  - **判定環境（A1〜A6、score と Min）**: 片方だけ TLE で、もう一方の時間が TL の 1/2 以上（A1、時間の境目）。新が OLE（A2）。旧が WA で新が IE、IE の理由が checker の終了コード 3（A3）。status が同じで point だけ違い、問題に集計が Min の集合があり、TLE / MLE / OLE / RE のケースがある（score と Min）。
+- **shadow の差分の分け方**（S9a、S9b。`mofe-judge-worker shadow-report` の `classify`（`src/shadow/report.rs`）がこの順で分ける）: 比べるのは最終の status と point（時間は言語ごとの比を出すだけで差分に数えない）。point の NULL は 0 とみなし、CE どうしは point によらず一致（旧ジャッジも CE で point = 0 を書く）。
+  - **比べない（件数だけ数える）**: DB の status が IE、WJ、WR、CP、WIP の提出（旧ジャッジが判定し終えていないか失敗した。A4 もここに入る）。lang が旧言語か未知の値の提出（新しい worker では IE になるのが仕様）。**旧ジャッジの testcase_results の testcase_id の集合と、今のテストケース（削除されていないもの）の id の集合が違う提出**（S9b、`testcases_changed`。テストケースを足したり消したりした後の提出は比べられない。CE の提出は testcase_results が無いので比べる）。
+  - **判定環境（A1〜A6、score と Min）**: 片方だけ TLE で、もう一方の時間が TL の 1/2 以上（A1、時間の境目）。新が OLE（A2）。旧が WA で新が IE、IE の理由が checker の終了コード 3（A3。新のケースの IE は checker の結果だけなので、新のケースに IE があれば A3 とみなす。S9b）。status が同じで point だけ違い、問題に集計が Min の集合があり、TLE / MLE / OLE / RE のケースがある（score と Min）。
   - **言語の版（A7）**: CE かどうかが変わった（旧が CE で新が CE 以外、またはその逆。C# の依存（A6）もここに数える）。言語ごとに数える。
-  - **それ以外**: 上のどれにも当たらない差分。S9c の完了の条件は「それ以外が 0 件」。原因を調べ、直すか、受け入れるなら提出 ID と分類と理由を受け入れのリスト（S9b で形を決める）に書いて、その分類に数える（例: 未定義動作で AC → WA になった提出を A7 に）。A5（テストケース間のファイル）は自動では見分けないので、ここに出たものを調べて受け入れる。
+  - **それ以外**: 上のどれにも当たらない差分。S9c の完了の条件は「それ以外が 0 件」。原因を調べ、直すか、受け入れるなら提出 ID と分類と理由を受け入れのリスト（`docs/go-judge/shadow-accepted.toml`。下の S9b）に書いて、その分類に数える（例: 未定義動作で AC → WA になった提出を A7 に）。A5（テストケース間のファイル）は自動では見分けないので、ここに出たものを調べて受け入れる。
 
 ## 言語
 - **languages.toml のフィールド**（S2、S4、S7）: `key`、`name`、`mime`、`source`（ファイル名。active でなければ省略可）、`compile`（args の配列。無ければインタプリタ言語）、`artifacts`（copyOutCached する成果物）、`run`、`env`、`template`（雛形のディレクトリ）、`proc_limit`、`compile_cores`（既定 1。Rust、C#、Kotlin は 2）、`active`、`aliases`（`{ lang, name }` の配列。S8）、`libraries`（HTML。languages.ts と同じ）。判定用プログラムは `[testlib]`（`source`、`compile`、`artifact`、`env`、`version`）。
@@ -79,7 +79,7 @@
 - **worker_id**（S6、S9a）: `[db] worker_id`（`MOFE_DB_WORKER_ID`）。無ければ `<hostname 37文字まで>-<ULID>`。**本番ではサーバごとに固定する**（`judge-1`、`judge-2`。deploy/compose.yaml で設定する）。既定のままだと起動のたびに `judge_workers` の行が増え（消す処理は無い）、手で切り替えた accepting も再起動で既定（1）の新しい行に戻る。固定すれば `register_worker` の `ON DUPLICATE KEY UPDATE` で同じ行を使い、accepting が残る。2台に同じ id を付けない（heartbeat と accepting が混ざる）。判定待ちの詰まりを確かめる役は id がいちばん小さい worker（`judge-1`）。
 - **accepting**（S7）: heartbeat（30 秒ごと）で読み、slot はジョブを取る前に見る。judge_workers の行が消えていれば登録し直し、accepting は残す。bench_ms は起動ごとに NULL に戻してから書く。
 - **lease を失ったときの止め方**（S7）: `/run` を呼ぶ前に中断の印を確かめる協調的な中断（`judge::runner::Cancel`）。`select!` で実行中の `/run` を捨てると、go-judge が作った fileId が残るため。遅れは `/run` 1回分（最長 30 秒）で、書き込みはトークンで守られる。
-- **TLS**: S9 で確かめること（下）。
+- **TLS**: S9 で確かめること（下。手順は deploy.md の「本番の DB を確かめる」）。
 
 ## GCS
 - **バケット**（S6、S7b）: `source_bucket`（既定 `cafecoder-submit-source`。提出のソースと `checker_sources/…`）、`testcase_bucket`（既定 `cafecoder-testcase`。`<uuid>/input|output/<name>`）、`output_bucket`（既定は空＝保存しない。本番は `mofe-judge-output`）。env は `MOFE_GCS_SOURCE_BUCKET`、`MOFE_GCS_TESTCASE_BUCKET`、`MOFE_GCS_OUTPUT_BUCKET`。
@@ -165,7 +165,18 @@
           OR (s.status = 'WJ' AND EXISTS (SELECT 1 FROM testcase_results r WHERE r.submission_id = s.id)));
   ```
   `judge_token IS NOT NULL` は判定中に強制終了した行、後ろの条件は abandon で WJ に戻った行。`updated_at` は変えない（待ち行列の順番を保つ）。
-- **切り替えの順番**は PROGRESS.md の「後の段階で使う情報」（S9b で cutover.md に書く）。
+- **切り替えの順番**は [cutover.md](cutover.md)（S9b。段階 1〜4 の前提の確認、操作、確かめる SQL、ロールバック）。
+
+## shadow 比較とデプロイ（S9b）
+- **shadow サブコマンド**: `mofe-judge-worker shadow --from <id> --to <id> [--out <file>]`（`src/shadow/mod.rs`）。worker と同じ `build_judge`（`src/worker.rs`。go-judge を待ち、判定用プログラムのコンパイラの版を取る）と `prepare_plan` / `execute`（`src/judge/pipeline.rs`）で判定し、結果の書き先だけ `ShadowReporter`（DB に書かない）にする。`Notifier::disabled()`、出力は保存しない。`register_worker`、ベンチマーク、heartbeat、evict はしない。slot は worker と同じ（`MOFE_SLOTS` か自動）。提出は 1,000 件ずつ id 順に読み、slot ごとに判定し、1件ごとに JSONL を1行書いて flush する（`--out` は追記、省くと標準出力。行の順は id 順とは限らない）。lease が無いので `Cancel` は Ctrl-C / SIGTERM だけに使い、判定中だったものは書かずにやめて「続きは --from N で再開する」を出す。**DB には書かない**ので、読み取り専用のユーザー（6 テーブルに SELECT だけ。deploy.md と `tools/e2e.py` の `shadow_grant_sql`）で動かす。
+- **JSONL の形**は `src/shadow/mod.rs` の `ShadowLine`（`id`、`lang`、`key`、`problem_id`、`time_limit_ms`、`aggregate_min`、`skip`（`old_status` / `lang` / `testcases_changed`）、`error`、`old`（status、point、time_ms、memory_kb、cases）、`new`（同じものと `compile_error` の先頭 2,000 バイト。cases に name と score））。`error` は `JudgeError` の Retry と Fatal（go-judge や GCS の失敗）で、そのとき `new` は null。shadow-report も同じ型で読む。
+- **shadow-report はサブコマンド**（`mofe-judge-worker shadow-report <jsonl>... [--accept <toml>]`、`src/shadow/report.rs`）。計画の `tools/shadow-report` から変えた: JSONL の型を共有でき、分け方の規則を `cargo test` で確かめられ、本番では worker のイメージだけで動く。ファイルは複数（`-` は標準入力）、同じ id は後のものを使う。出力は Markdown（件数、分類ごとの件数、「それ以外」の一覧、status の不一致の表、point だけの不一致、言語ごとの時間の比（旧と新の status が同じで、CE でも TLE でもなく、旧が 10 ms 以上の提出の 新 / 旧。件数、中央値、最大））。**「それ以外」が 1 件以上なら終了コード 1**。
+- **受け入れのリスト**: `docs/go-judge/shadow-accepted.toml` の `[[accept]]`（`id`、`class` = `A1` / `A2` / `A3` / `A5` / `A7` / `min`、`reason`（空は不可）。同じ id を2回書けない）。「それ以外」の提出だけをその分類に移す（A5 はここでしか入らない）。リストにあるのに一致・別の分類だった、または JSONL に無い id は警告に出す。
+- **e2e**: `SHADOW=1 tools/e2e.sh`（e2e.yml は常に `SHADOW: 1`）。verify の後に worker を止め、読み取り専用のユーザーで `shadow --from 1 --to 18` → `shadow-report -` を流し、終了コード 0、判定した数 = IE 以外の数（17）、skip は IE の提出だけ、エラー 0、go-judge の fileId 0、`rows()`・`judge_workers`・`CHECKSUM TABLE` が変わらないことを確かめる。
+- **worker のイメージ**: `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`。worker.yml の `image` job（check と integration の後、push のときだけ。feature/go-judge と main のたび、sha のタグだけで上書きしない。`linux/amd64`、`cache: type=gha,scope=worker`）。
+- **デプロイの置き場所**: `deploy/compose.yaml`（sandbox、worker、shadow（profile））と `deploy/example/`。サーバでは `/opt/mofe-judge/compose.yaml` と `.env`。イメージは `.env` の `WORKER_TAG` と `SANDBOX_TAG`（リポジトリは `WORKER_REPO` / `SANDBOX_REPO` で変えられる）で指定する（計画の `WORKER_IMAGE` / `SANDBOX_IMAGE` から変えた: compose はタグの部分を切り出せないので、`MOFE_WORKER_IMAGE_TAG` を `worker:<WORKER_TAG>+sandbox:<SANDBOX_TAG>` で作るため）。worker はコア 0（`cpuset: "0"`）、sandbox は `SANDBOX_CPUSET`（コア 0 以外、slot のコアを含む）、`-parallelism=${GOJUDGE_PARALLELISM}`（slot 数）、`shm_size`（slot 数 × 128 MiB ＋ 512 MiB が目安）、go-judge のポートは公開しない。worker は `stop_grace_period: 60s`、sandbox と worker は `restart: unless-stopped`、ログは json-file 50 MB × 5。
+- **秘密のファイル**: `/etc/mofe-judge/`（root、600。`MOFE_ETC` で変えられる）に `worker.toml`、`gcs.json`、`gojudge.env`（`ES_AUTH_TOKEN` と `MOFE_GOJUDGE_AUTH_TOKEN` を同じ値で）、`shadow.env`（読み取り専用の `MOFE_DB_URL`）。ディレクトリごと worker と shadow に読み取り専用でマウントする。go-judge は `ES_AUTH_TOKEN` で `/run` と `/file` を守る（`/version` と `/config` は守らない。gojudge-facts.md）。
+- **`languages legacy-langs [--sql]`**: 旧ジャッジの言語（`legacy_langs()`）を1行ずつ、`--sql` なら `'a','b',…` の1行で出す（cutover.md の SQL に使う）。`legacy_langs_match_legacy_judge` が旧ジャッジの `LANG_CMD` との一致を確かめている。
 
 ## S9c で確かめること
 - 本番の MariaDB 10.0.19 で、S5 と S7b の migration（`judge_workers` など）が通るか。本番の `SHOW CREATE TABLE` があれば、テストの schema を本番に合わせる。

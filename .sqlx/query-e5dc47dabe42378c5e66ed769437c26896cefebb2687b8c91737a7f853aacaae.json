@@ -1,0 +1,82 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT testcase_id, status, execution_time, execution_memory\n             FROM testcase_results\n             WHERE submission_id = ? AND deleted_at IS NULL\n             ORDER BY testcase_id, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "testcase_id",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | MULTIPLE_KEY | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 20
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_results",
+            "name": "testcase_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 45,
+          "max_size": 64
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_results",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "execution_time",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_results",
+            "name": "execution_time"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "execution_memory",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.testcase_results",
+            "name": "execution_memory"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "e5dc47dabe42378c5e66ed769437c26896cefebb2687b8c91737a7f853aacaae"
+}

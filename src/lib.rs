@@ -6,6 +6,7 @@ pub mod gojudge;
 pub mod judge;
 pub mod lang;
 pub mod notify;
+pub mod shadow;
 pub mod slot;
 pub mod smoke;
 pub mod storage;

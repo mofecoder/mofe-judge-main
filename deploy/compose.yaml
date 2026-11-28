@@ -1,0 +1,79 @@
+# ジャッジサーバ（本番）の compose（S9b）。手順は docs/go-judge/deploy.md。
+#
+#   サーバでは /opt/mofe-judge/compose.yaml と、その隣の .env（deploy/example/compose.env を元にする）に置く。
+#   docker compose pull && docker compose up -d            # 起動・更新
+#   docker compose run --rm shadow shadow --from 1 --to 1000 --out /shadow/a.jsonl   # shadow 比較（段階 2）
+#
+# 秘密のファイルは ${MOFE_ETC}（既定 /etc/mofe-judge。root、600）に置く:
+#   worker.toml（DB、GCS、通知）、gcs.json（サービスアカウント鍵）、gojudge.env（go-judge の auth token）、
+#   shadow.env（読み取り専用の DB の URL）
+# go-judge のポートは公開しない（compose の内部ネットワークだけ）。
+name: mofe-judge
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: "5"
+
+services:
+  sandbox:
+    image: ${SANDBOX_REPO:-ghcr.io/mofecoder/mofe-judge-sandbox}:${SANDBOX_TAG:?SANDBOX_TAG を .env に書く}
+    privileged: true
+    # 判定に使うコア（コア 0 以外。slot のコアを含める）。worker はコア 0 で動く。
+    cpuset: ${SANDBOX_CPUSET:?SANDBOX_CPUSET を .env に書く}
+    # go-judge の fileId（/dev/shm/go-judge）: slot 数 × 128 MiB ＋ 512 MiB が目安（deploy.md）。
+    shm_size: ${SANDBOX_SHM_SIZE:-2g}
+    volumes:
+      - /var/lib/mofe-judge/cache:/cache:ro
+    command: ["-src-prefix=/cache", "-parallelism=${GOJUDGE_PARALLELISM:?GOJUDGE_PARALLELISM を .env に書く}"]
+    # ES_AUTH_TOKEN（/run と /file に Bearer が要る。/version と /config は要らない）
+    env_file: ${MOFE_ETC:-/etc/mofe-judge}/gojudge.env
+    restart: unless-stopped
+    logging: *logging
+
+  worker:
+    image: ${WORKER_REPO:-ghcr.io/mofecoder/mofe-judge-worker}:${WORKER_TAG:?WORKER_TAG を .env に書く}
+    cpuset: "0"
+    depends_on: [sandbox]
+    volumes:
+      - /var/lib/mofe-judge/cache:/var/lib/mofe-judge/cache
+      - ${MOFE_ETC:-/etc/mofe-judge}:/etc/mofe-judge:ro
+    # MOFE_GOJUDGE_AUTH_TOKEN
+    env_file: ${MOFE_ETC:-/etc/mofe-judge}/gojudge.env
+    environment:
+      # サーバごとに固定する（judge-1、judge-2。decisions.md の worker_id）
+      MOFE_DB_WORKER_ID: ${MOFE_DB_WORKER_ID:?MOFE_DB_WORKER_ID を .env に書く}
+      MOFE_GOJUDGE_URL: http://sandbox:5050
+      # 並行運用中（段階 2〜4）は true。段階 4 で旧ジャッジを止めた後に false（cutover.md）
+      MOFE_WORKER_LEGACY_JUDGE: ${MOFE_WORKER_LEGACY_JUDGE:-true}
+      MOFE_WORKER_IMAGE_TAG: worker:${WORKER_TAG}+sandbox:${SANDBOX_TAG}
+      # 空なら thread_siblings_list から選ぶ（コア 0 の物理コアは除く）
+      MOFE_SLOTS: ${MOFE_SLOTS:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    # SIGTERM で判定中の提出をやり直しに回す（abandon）まで待つ。
+    stop_grace_period: 60s
+    restart: unless-stopped
+    logging: *logging
+
+  # shadow 比較（段階 2。cutover.md）。`docker compose run --rm shadow shadow --from … --to … --out /shadow/…`
+  # worker と同じ設定で、DB だけ読み取り専用のユーザー（shadow.env の MOFE_DB_URL）にする。
+  shadow:
+    profiles: [shadow]
+    image: ${WORKER_REPO:-ghcr.io/mofecoder/mofe-judge-worker}:${WORKER_TAG:?WORKER_TAG を .env に書く}
+    cpuset: "0"
+    depends_on: [sandbox]
+    volumes:
+      - /var/lib/mofe-judge/cache:/var/lib/mofe-judge/cache
+      - /var/lib/mofe-judge/shadow:/shadow
+      - ${MOFE_ETC:-/etc/mofe-judge}:/etc/mofe-judge:ro
+    env_file:
+      - ${MOFE_ETC:-/etc/mofe-judge}/gojudge.env
+      - ${MOFE_ETC:-/etc/mofe-judge}/shadow.env
+    environment:
+      MOFE_GOJUDGE_URL: http://sandbox:5050
+      # 空なら worker と同じコアを使う（worker の判定と重なると時間が揺れる）
+      MOFE_SLOTS: ${SHADOW_SLOTS:-}
+      RUST_LOG: ${RUST_LOG:-info}
+    entrypoint: ["mofe-judge-worker"]
+    logging: *logging

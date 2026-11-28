@@ -44,12 +44,8 @@ pub async fn next_job(db: &Db) -> Result<AcquireOutcome, DbError> {
     db.acquire().await
 }
 
-pub async fn run(config: Config) -> Result<()> {
-    let languages = LanguagesFile::load_checked(&config.worker.languages)?;
-    let testlib = languages
-        .testlib
-        .clone()
-        .with_context(|| format!("{}: [testlib] が無い", config.worker.languages.display()))?;
+/// slot に使うコア（`[slots]` か、無ければ thread_siblings_list から選ぶ）。
+pub fn resolve_slots(config: &Config) -> Result<Vec<u32>> {
     let slots = if config.slots.is_empty() {
         detect_slots(Path::new("/sys/devices/system/cpu"))
             .context("slot に使うコアを選べない（MOFE_SLOTS で指定できる）")?
@@ -59,6 +55,54 @@ pub async fn run(config: Config) -> Result<()> {
     if slots.is_empty() {
         bail!("slot に使えるコアが無い（コア 0 の物理コアは使わない。MOFE_SLOTS で指定できる）");
     }
+    Ok(slots)
+}
+
+/// 判定に使うもの（[`Judge`]）を組み立てる。go-judge につながるまで待ち、判定用プログラムの
+/// コンパイラの版を取る。worker（`run`）と shadow 比較（S9b）で使う。
+/// judge_workers への登録、ベンチマーク、heartbeat はしない。
+pub async fn build_judge(
+    config: &Config,
+    db: Db,
+    languages: LanguagesFile,
+    slots: &[u32],
+    notifier: Notifier,
+    outputs: Option<OutputStore>,
+) -> Result<Judge> {
+    let testlib = languages
+        .testlib
+        .clone()
+        .with_context(|| format!("{}: [testlib] が無い", config.worker.languages.display()))?;
+    let gcs = Gcs::new(&config.gcs).await?;
+    let cache = Cache::new(&config.cache.dir, &config.cache.sandbox_dir);
+    let client = Client::new(&config.gojudge.url, config.gojudge.auth_token.clone());
+    wait_for_gojudge(&client).await?;
+    let toolchain = {
+        let runner = Runner::new(client.clone(), Cancel::default());
+        let v = program::toolchain_version(&runner, &testlib, Some(&cpu_set(&slots[..1]))).await;
+        runner.cleanup().await;
+        v?
+    };
+    tracing::info!(toolchain, "判定用プログラムのコンパイラ");
+    Ok(Judge {
+        client,
+        db,
+        gcs,
+        cache,
+        languages,
+        testlib,
+        toolchain,
+        source_bucket: config.gcs.source_bucket.clone(),
+        testcase_bucket: config.gcs.testcase_bucket.clone(),
+        outputs,
+        output_max_bytes: config.output.max_bytes,
+        notifier,
+    })
+}
+
+pub async fn run(config: Config) -> Result<()> {
+    let languages = LanguagesFile::load_checked(&config.worker.languages)?;
+    let slots = resolve_slots(&config)?;
     let db_url = config
         .db
         .url
@@ -74,7 +118,6 @@ pub async fn run(config: Config) -> Result<()> {
             "旧ジャッジと並べて動かす（旧ジャッジの言語の提出は取らない）"
         );
     }
-    let gcs = Gcs::new(&config.gcs).await?;
     let outputs = OutputStore::new(&config.gcs).await?;
     match &outputs {
         Some(o) => tracing::info!(
@@ -92,45 +135,22 @@ pub async fn run(config: Config) -> Result<()> {
         queue_stall_minutes = config.notify.queue_stall_minutes,
         "通知"
     );
-    let cache = Cache::new(&config.cache.dir, &config.cache.sandbox_dir);
-    let client = Client::new(&config.gojudge.url, config.gojudge.auth_token.clone());
-    wait_for_gojudge(&client).await?;
-
-    let toolchain = {
-        let runner = Runner::new(client.clone(), Cancel::default());
-        let v = program::toolchain_version(&runner, &testlib, Some(&cpu_set(&slots[..1]))).await;
-        runner.cleanup().await;
-        v?
-    };
+    let judge = build_judge(&config, db, languages, &slots, notifier.clone(), outputs).await?;
     let info = WorkerInfo {
         hostname: hostname(),
         image_tag: config.worker.image_tag.clone(),
         cpu_model: cpu_model(),
         slots: slots.len() as i32,
     };
-    db.register_worker(&info).await?;
+    judge.db.register_worker(&info).await?;
     tracing::info!(
         worker_id,
         ?slots,
-        toolchain,
+        toolchain = judge.toolchain,
         image_tag = info.image_tag,
         "worker を起動した"
     );
-
-    let judge = Arc::new(Judge {
-        client,
-        db,
-        gcs,
-        cache,
-        languages,
-        testlib,
-        toolchain,
-        source_bucket: config.gcs.source_bucket.clone(),
-        testcase_bucket: config.gcs.testcase_bucket.clone(),
-        outputs,
-        output_max_bytes: config.output.max_bytes,
-        notifier: notifier.clone(),
-    });
+    let judge = Arc::new(judge);
 
     match bench(&judge, &slots).await {
         Ok(ms) => {

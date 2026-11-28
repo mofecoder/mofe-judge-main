@@ -4,7 +4,9 @@ mod common;
 
 use common::TestDb;
 use mofe_judge_worker::config::GcsConfig;
-use mofe_judge_worker::db::{AcquireOutcome, DbError, Job, WorkerInfo};
+use mofe_judge_worker::db::{
+    AcquireOutcome, DbError, Job, ShadowSubmission, ShadowTestcaseResult, WorkerInfo,
+};
 use mofe_judge_worker::judge::capture::{Captured, Stream};
 use mofe_judge_worker::judge::job::{Reporter, Stage, SubmissionReporter};
 use mofe_judge_worker::judge::method::{Case, CaseResult};
@@ -557,5 +559,73 @@ async fn contest_slug_of_problem() {
         Some("mofecon5")
     );
     assert_eq!(db.contest_slug_of_problem(9999).await.unwrap(), None);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn shadow_reads_submissions_and_results() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let a = t.insert_submission(p, "AC", 30).await;
+    let deleted = t.insert_submission(p, "WA", 20).await;
+    let b = t.insert_submission(p, "CE", 10).await;
+    let c = t.insert_submission(p, "TLE", 5).await;
+    t.exec(&format!(
+        "UPDATE submissions SET point = 100, execution_time = 15, execution_memory = 3000 WHERE id = {a};
+         UPDATE submissions SET deleted_at = NOW(6) WHERE id = {deleted};
+         INSERT INTO testcase_results (submission_id, testcase_id, status, execution_time,
+                                       execution_memory, created_at, updated_at, deleted_at) VALUES
+           ({a}, 12, 'AC', 15, 3000, NOW(6), NOW(6), NULL),
+           ({a}, 11, 'AC', 3, 2000, NOW(6), NOW(6), NULL),
+           ({a}, 13, 'WA', 1, 1, NOW(6), NOW(6), NOW(6));"
+    ))
+    .await;
+    let db = t.db("shadow");
+    let subs = db.shadow_submissions(a, c, 1000).await.unwrap();
+    let ids: Vec<i64> = subs.iter().map(|s| s.id).collect();
+    assert_eq!(ids, vec![a, b, c]);
+    assert_eq!(
+        subs[0],
+        ShadowSubmission {
+            id: a,
+            problem_id: p,
+            path: "src/x.cpp".into(),
+            lang: "cpp23".into(),
+            status: "AC".into(),
+            point: Some(100),
+            execution_time: Some(15),
+            execution_memory: Some(3000),
+        }
+    );
+    assert_eq!(subs[1].point, None);
+    // 範囲と件数の上限。
+    let ids: Vec<i64> = db
+        .shadow_submissions(b, c, 1)
+        .await
+        .unwrap()
+        .iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(ids, vec![b]);
+
+    let results = db.shadow_testcase_results(a).await.unwrap();
+    assert_eq!(
+        results,
+        vec![
+            ShadowTestcaseResult {
+                testcase_id: 11,
+                status: "AC".into(),
+                execution_time: 3,
+                execution_memory: 2000,
+            },
+            ShadowTestcaseResult {
+                testcase_id: 12,
+                status: "AC".into(),
+                execution_time: 15,
+                execution_memory: 3000,
+            },
+        ]
+    );
+    assert!(db.shadow_testcase_results(b).await.unwrap().is_empty());
     t.drop_db().await;
 }

@@ -9,6 +9,7 @@ mod lease;
 mod problem;
 mod queue;
 mod results;
+mod shadow;
 mod worker;
 
 use std::fmt;
@@ -21,6 +22,7 @@ pub use acquire::{AcquireOutcome, Job};
 pub use lease::Verdict;
 pub use problem::{DEFAULT_CHECKER_PATH, Problem, Testcase};
 pub use results::NewTestcaseResult;
+pub use shadow::{ShadowSubmission, ShadowTestcaseResult};
 pub use worker::WorkerInfo;
 
 /// lease の長さ（秒）。SQL の `INTERVAL 90 SECOND` と同じ値。

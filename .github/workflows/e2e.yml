@@ -44,5 +44,6 @@ jobs:
       - name: e2e
         env:
           SANDBOX: prod
+          SHADOW: 1
           SANDBOX_IMAGE: ${{ inputs.sandbox_image || 'ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42' }}
         run: tools/e2e.sh
