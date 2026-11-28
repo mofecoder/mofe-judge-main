@@ -1,5 +1,6 @@
 use crate::entities::Problem;
 use crate::entities::{Submission, Testcase};
+use crate::lang_cmd::LANG_CMD;
 use anyhow::Result;
 use async_trait::async_trait;
 use chrono::prelude::*;
@@ -14,8 +15,13 @@ pub trait SubmissionRepository: Sized {
 pub struct CafeCoderDb {}
 
 impl CafeCoderDb {
+    /// 判定待ちの提出のうち、もっとも古いもの1件を `FOR UPDATE` で取る。
+    /// 新しいジャッジ（mofe-judge-worker）と並べて動かすため、自分が実行できる言語
+    /// （`LANG_CMD` のキー）の提出だけを取る。それ以外の言語は新しいジャッジが取る。
     pub async fn get_submission(conn: &mut MySqlConnection) -> Result<Submission> {
-        let submissions = sqlx::query_as(
+        let langs: Vec<&str> = LANG_CMD.keys().map(String::as_str).collect();
+        let placeholders = vec!["?"; langs.len()].join(", ");
+        let sql = format!(
             r#"
             SELECT
                 id
@@ -36,15 +42,19 @@ impl CafeCoderDb {
             WHERE
                 (status = 'WJ' OR status = 'WR')
                 AND deleted_at IS NULL
+                AND lang IN ({placeholders})
             ORDER BY
                 updated_at ASC
             LIMIT
                 1
             FOR UPDATE
             "#,
-        )
-        .fetch_one(&mut *conn)
-        .await?;
+        );
+        let mut query = sqlx::query_as(&sql);
+        for lang in langs {
+            query = query.bind(lang);
+        }
+        let submissions = query.fetch_one(&mut *conn).await?;
 
         Ok(submissions)
     }
