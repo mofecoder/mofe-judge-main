@@ -176,7 +176,7 @@ S0〜S7 をレビューして見つけたものを、S8 の前に直した（pus
 - x86_64（Actions）: すべて success。
   - e32a766（文だけの形）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014655 （18 件すべて期待どおり、通知 1 通、実行が長く ping も 1 回届いた、bench_ms 282）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014695 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46110014665 。
   - 090b389（Embed）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571710 （18 件すべて期待どおり、通知 1 通（Embed、リンク付き）、go-judge に残った fileId 0 件、bench_ms 181。ランナーの CPU は AMD EPYC 9V45 で、前回までの 7763 と違う）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571773 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46111571738 （sandbox と smoke が success、gcc は skip）。
-  - c1f2408（文言の修正）は push していない（文言とテストだけ。Mac で確かめた）。
+  - a4deee5（文言の修正 c1f2408 を含む）: e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46112691391 （18 件すべて期待どおり、通知 1 通「🔴 **IE**: 提出 #18」、ping 1 回、go-judge に残った fileId 0 件、bench_ms 278、AMD EPYC 7763）、worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46112691388 、images.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46112691392 。
 - 手元の確認に使ったコンテナ（mofe-notify-check と e2e の環境）は消した。webhook と ping の URL は `~/.config/mofe-judge/notify-check.env`（リポジトリの外）にある。
 
 ## 次にやること
