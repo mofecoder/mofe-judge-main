@@ -19,6 +19,8 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo run -- languages check languages.toml
+      # languages.json（backend に配る言語一覧）が languages.toml と合っているか（S8）
+      - run: cargo run -- languages export-json | diff - languages.json
   integration:
     runs-on: ubuntu-latest
     steps:

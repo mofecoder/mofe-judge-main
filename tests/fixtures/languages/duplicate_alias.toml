@@ -4,7 +4,7 @@ name = "N"
 mime = "text/plain"
 source = "Main.x"
 run = ["x"]
-aliases = ["old"]
+aliases = [{ lang = "old", name = "Old" }]
 
 [[language]]
 key = "b"
@@ -12,4 +12,4 @@ name = "N"
 mime = "text/plain"
 source = "Main.x"
 run = ["x"]
-aliases = ["old"]
+aliases = [{ lang = "old", name = "Old" }]

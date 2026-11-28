@@ -11,4 +11,4 @@ name = "N"
 mime = "text/plain"
 source = "Main.x"
 run = ["x"]
-aliases = ["a"]
+aliases = [{ lang = "a", name = "A" }]

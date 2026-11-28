@@ -65,12 +65,22 @@ pub struct Language {
     pub compile_cores: Option<u32>,
     #[serde(default = "default_true")]
     pub active: bool,
-    /// 過去の lang の値（例: `cpp23_gcc:12.2.0`）
+    /// 過去の lang の値（例: `cpp23_gcc:12.2.0`）と、そのときの表示名
     #[serde(default)]
-    pub aliases: Vec<String>,
+    pub aliases: Vec<Alias>,
     /// 使えるライブラリ（HTML）
     #[serde(default)]
     pub libraries: String,
+}
+
+/// 過去の `submissions.lang` の値。worker は今の言語で判定し、画面は当時の名前を出す（S8）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alias {
+    /// submissions.lang に入っている値（例: `cpp23_gcc:12.2.0`）
+    pub lang: String,
+    /// そのときの表示名（例: `C++23 (g++ 12.2.0)`）
+    pub name: String,
 }
 
 fn default_true() -> bool {
@@ -88,6 +98,16 @@ impl Language {
     }
 }
 
+/// 画面に出すコマンド（/languages のページ）。args を空白でつなぐ。
+/// `["/bin/sh", "-c", script, ...]` の形ならスクリプトの部分だけを出す。
+pub fn display_command(args: &[String]) -> Option<String> {
+    match args {
+        [] => None,
+        [sh, c, script, ..] if sh == "/bin/sh" && c == "-c" => Some(script.clone()),
+        _ => Some(args.join(" ")),
+    }
+}
+
 /// languages.json（backend の config/languages.json）の要素。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LanguageInfo<'a> {
@@ -96,7 +116,9 @@ pub struct LanguageInfo<'a> {
     pub mime: &'a str,
     pub active: bool,
     pub libraries: &'a str,
-    pub aliases: &'a [String],
+    pub aliases: &'a [Alias],
+    pub compile_command: Option<String>,
+    pub run_command: Option<String>,
 }
 
 impl LanguagesFile {
@@ -124,7 +146,7 @@ impl LanguagesFile {
     pub fn find(&self, key_or_alias: &str) -> Option<&Language> {
         self.languages
             .iter()
-            .find(|l| l.key == key_or_alias || l.aliases.iter().any(|a| a == key_or_alias))
+            .find(|l| l.key == key_or_alias || l.aliases.iter().any(|a| a.lang == key_or_alias))
     }
 
     pub fn validate(&self) -> Vec<String> {
@@ -136,7 +158,10 @@ impl LanguagesFile {
             }
         }
         for l in &self.languages {
-            for a in &l.aliases {
+            for Alias { lang: a, name } in &l.aliases {
+                if a.is_empty() || name.is_empty() {
+                    errors.push(format!("{}: alias の lang と name は空にできません", l.key));
+                }
                 match names.insert(a, &l.key) {
                     Some(owner) if self.languages.iter().any(|x| x.key == *a) => errors.push(
                         format!("{}: alias `{a}` が key `{owner}` と衝突しています", l.key),
@@ -213,6 +238,8 @@ impl LanguagesFile {
                 active: l.active,
                 libraries: &l.libraries,
                 aliases: &l.aliases,
+                compile_command: l.compile.as_deref().and_then(display_command),
+                run_command: l.run.as_deref().and_then(display_command),
             })
             .collect()
     }
@@ -221,5 +248,36 @@ impl LanguagesFile {
         let mut s = serde_json::to_string_pretty(&self.infos()).expect("serialize");
         s.push('\n');
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_command;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn display_command_joins_args() {
+        assert_eq!(
+            display_command(&s(&["./Main", "a b"])).as_deref(),
+            Some("./Main a b")
+        );
+        assert_eq!(display_command(&[]), None);
+    }
+
+    #[test]
+    fn display_command_shows_only_the_sh_script() {
+        assert_eq!(
+            display_command(&s(&["/bin/sh", "-c", "a && b", "x"])).as_deref(),
+            Some("a && b")
+        );
+        // `-c` が無ければそのまま
+        assert_eq!(
+            display_command(&s(&["/bin/sh", "x.sh"])).as_deref(),
+            Some("/bin/sh x.sh")
+        );
     }
 }

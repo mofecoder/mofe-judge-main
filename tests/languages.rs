@@ -32,6 +32,9 @@ fn repo_languages_toml_is_valid() {
     assert_eq!(f.languages.iter().filter(|l| l.active).count(), 19);
     // languages.ts の重複（perl:5.36.0 が今と旧の両方にある）は今の Perl の alias にした
     assert_eq!(f.find("perl:5.36.0").unwrap().key, "perl");
+    // alias は当時の表示名を持つ（S8。画面で過去の提出の言語名を変えないため）
+    let cpp = f.find("cpp23").unwrap();
+    assert_eq!(cpp.aliases[0].name, "C++23 (g++ 12.2.0)");
     // 旧言語は旧 innerName を key にして、今の言語に読み替えない
     let old = f.find("java:17.0.7").unwrap();
     assert_eq!((old.key.as_str(), old.active), ("java:17.0.7", false));
@@ -48,6 +51,7 @@ fn validation_rules() {
     assert_one_error("proc_limit_zero", "proc_limit");
     assert_one_error("compile_cores_zero", "compile_cores");
     assert_one_error("active_without_source", "source はファイル名");
+    assert_one_error("alias_without_name", "alias の lang と name");
     assert!(errors("inactive_without_run_ok").is_empty());
 }
 
@@ -69,9 +73,33 @@ fn export_json() {
             "mime": "text/x-c++src",
             "active": true,
             "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
-            "aliases": ["cpp23_gcc:12.2.0"],
+            "aliases": [{"lang": "cpp23_gcc:12.2.0", "name": "C++23 (g++ 12.2.0)"}],
+            "compile_command": "/opt/gcc/bin/g++ Main.cpp -O2 -lm -std=gnu++23 -I/opt/ac-library -I/opt/testlib -DONLINE_JUDGE -Wall -Wextra -o Main",
+            "run_command": "./Main",
         })
     );
+    let by_key = |k: &str| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["key"] == k)
+            .unwrap()
+            .clone()
+    };
+    // インタプリタ言語は compile_command が null
+    let python = by_key("python");
+    assert_eq!(python["compile_command"], serde_json::Value::Null);
+    assert_eq!(python["run_command"], "/opt/python/bin/python3 Main.py");
+    // `/bin/sh -c` の形はスクリプトの部分だけ
+    assert_eq!(
+        by_key("java")["compile_command"],
+        "javac -J-XX:+UseSerialGC Main.java && jar cfe Main.jar Main *.class"
+    );
+    // 旧言語はコマンドを持たない
+    let old = by_key("java:17.0.7");
+    assert_eq!(old["compile_command"], serde_json::Value::Null);
+    assert_eq!(old["run_command"], serde_json::Value::Null);
+    assert_eq!(old["aliases"], json!([]));
     let keys: Vec<_> = v
         .as_array()
         .unwrap()
