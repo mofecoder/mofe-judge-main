@@ -266,7 +266,7 @@ async fn first_is_sent_now_then_batched_for_60_seconds() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, Duration::ZERO, "最初の1件はすぐ送る");
     let m = &sent[0].1;
-    assert_eq!(m.content, "🔴 **IE**: 提出 1");
+    assert_eq!(m.content, "🔴 **IE**: 提出 #1");
     assert_eq!(titles(m), ["IE: 提出 1"]);
     assert_eq!(
         m.embeds[0].url.as_deref(),
@@ -322,7 +322,7 @@ async fn overflow_is_dropped_and_counted() {
     assert_eq!(sent.len(), 2, "{sent:?}");
     assert_eq!(
         sent[0].1.content,
-        "🔴 **IE**: 提出 1\n（送りきれずに 44 件を捨てた）"
+        "🔴 **IE**: 提出 #1\n（送りきれずに 44 件を捨てた）"
     );
     // 2通目は残りの 255 件。Embed は 10 件だけで、ほかは件数。
     let m = &sent[1].1;
@@ -391,12 +391,12 @@ async fn notifier_posts_to_discord() {
     }
     let reqs = server.received_requests().await.unwrap();
     let body = body_of(&reqs[0]);
-    assert_eq!(body["content"], "🔴 **IE**: 提出 42");
+    assert_eq!(body["content"], "🔴 **IE**: 提出 #42");
     assert_eq!(body["embeds"][0]["title"], "IE: 提出 42");
     assert_eq!(body["embeds"][0]["color"], 0xD93F3F);
     assert_eq!(
         body["embeds"][0]["fields"][0],
-        json!({"name": "問題", "value": "1", "inline": true})
+        json!({"name": "問題 ID", "value": "1", "inline": true})
     );
     assert_eq!(body["allowed_mentions"], json!({ "parse": [] }));
 }

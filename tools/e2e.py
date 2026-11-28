@@ -283,7 +283,7 @@ def check_notifications(problems, cases):
     for sid in sorted(set(seen) - set(want)):
         problems_found.append(f"提出 {sid} の通知が届いた")
     for msg in got["discord"]:
-        if "判定待ち" in message_text(msg):
+        if "詰まり" in message_text(msg) or "詰まって" in message_text(msg):
             problems_found.append("判定待ちの詰まりの通知が届いた")
         if msg.get("allowed_mentions") != {"parse": []}:
             problems_found.append(f"allowed_mentions: {msg.get('allowed_mentions')}")

@@ -87,7 +87,7 @@ impl Event {
                 color: COLOR_IE,
                 fields: problem_id
                     .map(|p| Field {
-                        name: "問題".into(),
+                        name: "問題 ID".into(),
                         value: p.to_string(),
                         inline: true,
                     })
@@ -101,27 +101,27 @@ impl Event {
                 repeat,
             } => Embed {
                 title: if *repeat {
-                    "判定待ちが詰まったまま".into()
+                    "ジャッジがまだ詰まっています".into()
                 } else {
-                    "判定待ちが詰まっている".into()
+                    "ジャッジが詰まっています".into()
                 },
                 description: Some(format!(
-                    "いちばん古い提出が **{}**待っている",
+                    "いちばん古い提出が **{}**待っています",
                     duration_ja(*oldest_wait_secs)
                 )),
                 color: COLOR_STALLED,
                 fields: vec![Field {
-                    name: "判定待ち".into(),
+                    name: "ジャッジ待ち".into(),
                     value: format!("{waiting} 件"),
                     inline: true,
                 }],
-                footer: footer("リジャッジ（WR）は数えない · "),
+                footer: footer(""),
                 ..Default::default()
             },
             Self::QueueRecovered { after_secs } => Embed {
-                title: "判定待ちの詰まりが解消した".into(),
+                title: "ジャッジの詰まりが解消しました".into(),
                 description: Some(format!(
-                    "知らせてから {}",
+                    "最初の通知から {}",
                     duration_ja(i64::try_from(*after_secs).unwrap_or(i64::MAX))
                 )),
                 color: COLOR_RECOVERED,
@@ -166,16 +166,16 @@ pub fn render_batch(events: &[Event], dropped: u64, worker_id: &str) -> Message 
     let mut ie = Vec::new();
     for e in &sorted {
         match e {
-            Event::QueueStalled { .. } => lines.push("⏳ **判定待ちが詰まっている**".to_string()),
+            Event::QueueStalled { .. } => lines.push("⏳ **ジャッジが詰まっています**".to_string()),
             Event::QueueRecovered { .. } => {
-                lines.push("✅ **判定待ちの詰まりが解消した**".to_string())
+                lines.push("✅ **ジャッジの詰まりが解消しました**".to_string())
             }
             Event::InternalError { submission_id, .. } => ie.push(*submission_id),
         }
     }
     match ie.as_slice() {
         [] => {}
-        [id] => lines.push(format!("🔴 **IE**: 提出 {id}")),
+        [id] => lines.push(format!("🔴 **IE**: 提出 #{id}")),
         ids => lines.push(format!("🔴 **IE**: {} 件", ids.len())),
     }
     if embeds.len() < events.len() {
@@ -201,7 +201,7 @@ pub trait Sink: Send + Sync + 'static {
 impl Sink for Discord {
     async fn send(&self, message: Message) {
         if let Err(e) = self.post(&message).await {
-            tracing::warn!("Discord に通知を送れない: {e}");
+            tracing::warn!("Discord に通知を送信できません: {e}");
         }
     }
 }
@@ -399,7 +399,7 @@ mod tests {
     #[test]
     fn render_single_ie() {
         let m = render_batch(&[ie(12)], 0, "judge-1");
-        assert_eq!(m.content, "🔴 **IE**: 提出 12");
+        assert_eq!(m.content, "🔴 **IE**: 提出 #12");
         assert_eq!(
             m.embeds,
             vec![Embed {
@@ -408,7 +408,7 @@ mod tests {
                 description: Some("```\nchecker のコンパイルに失敗した\n```".into()),
                 color: COLOR_IE,
                 fields: vec![Field {
-                    name: "問題".into(),
+                    name: "問題 ID".into(),
                     value: "7".into(),
                     inline: true
                 }],
@@ -484,27 +484,24 @@ mod tests {
         let m = render_batch(&events, 0, "w");
         assert_eq!(
             m.content,
-            "⏳ **判定待ちが詰まっている**\n🔴 **IE**: 提出 1"
+            "⏳ **ジャッジが詰まっています**\n🔴 **IE**: 提出 #1"
         );
         let e = &m.embeds[0];
-        assert_eq!(e.title, "判定待ちが詰まっている");
+        assert_eq!(e.title, "ジャッジが詰まっています");
         assert_eq!(
             e.description.as_deref(),
-            Some("いちばん古い提出が **6 分**待っている")
+            Some("いちばん古い提出が **6 分**待っています")
         );
         assert_eq!(e.fields[0].value, "12 件");
         assert_eq!(e.color, COLOR_STALLED);
-        assert_eq!(
-            e.footer.as_ref().unwrap().text,
-            "リジャッジ（WR）は数えない · worker: w"
-        );
+        assert_eq!(e.footer.as_ref().unwrap().text, "worker: w");
         assert_eq!(m.embeds[1].title, "IE: 提出 1");
 
         let r = render_batch(&[Event::QueueRecovered { after_secs: 45 }], 0, "w");
-        assert_eq!(r.content, "✅ **判定待ちの詰まりが解消した**");
+        assert_eq!(r.content, "✅ **ジャッジの詰まりが解消しました**");
         assert_eq!(
             r.embeds[0].description.as_deref(),
-            Some("知らせてから 45 秒")
+            Some("最初の通知から 45 秒")
         );
         assert_eq!(r.embeds[0].color, COLOR_RECOVERED);
     }
