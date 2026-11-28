@@ -17,7 +17,7 @@
 | S7c  | 完了     | 2026-11-28 | judge 66d7b64..c1f2408（e2e.yml run 46111571710） |
 | S8   | 完了     | 2026-11-28 | judge 750f809 / backend 0fd28bd / frontend 4c33449 |
 | S8b  | 完了     | 2026-11-28 | judge 85edf31（e2e は Mac の 18 件） / judge legacy/coexist dec90ba / backend 51ce958 / frontend cfd0eca |
-| S9a  | 未着手   |            |                                   |
+| S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 未着手   |            |                                   |
 | S9c  | 未着手   |            |                                   |
 | S10  | 未着手   |            |                                   |
@@ -30,7 +30,7 @@
 - 結合テスト: `docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`（今 184 件）。クエリを変えたら `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）。
 - e2e: `SANDBOX=dev tools/e2e.sh`（Mac、18 件）。x86_64 は e2e.yml（`SANDBOX=prod`）。最後に通った run は https://github.com/mofecoder/mofe-judge-main/actions/runs/46112691391 （a4deee5、18 件、通知 1 通、fileId 0 件、bench_ms 278）。CI ランナーの bench_ms は 180〜280 で、本番の値とは別物。
 - backend の migration（feature/go-judge）: S5 `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`20261126151037_create_judge_workers.rb`、S7b `20261128120000_add_output_capture.rb`。`tests/schema/schema.sql` は backend eb4252b の開発 DB から `tools/dump-schema.sh` で作った。`bin/rails test`（`docker compose exec -T app bundle exec rails test`）は 543 件。
-- **backend と frontend の feature/go-judge、judge の legacy/coexist は push していない。S5、S7b、S8、S8b とも本番には未デプロイ。**
+- **backend 51ce958、frontend cfd0eca、judge legacy/coexist e45cc7b を push 済み（マージはしていない）。S5、S7b、S8、S8b とも本番には未デプロイ。**
 - backend は active な項目の key だけを受け付ける（S8）が、`MOFE_JUDGE_LANGUAGES=old`（既定）なら旧 innerName が旧ジャッジの項目の key なので、今の本番の frontend とも組める（S8b）。言語を変えたら judge で `languages.json` を作り直し、`tools/sync-languages.sh ~/develop/mofe/backend`。並行運用中は languages.toml の alias を変えない（`legacy_langs_match_legacy_judge` が落ちる）。
 - 旧ジャッジ（legacy/coexist）のビルド: sqlx 0.7.1 は `SQLX_OFFLINE` で使える `.sqlx/` が無いので、今までどおり `DATABASE_URL` のある環境で `cargo build --release`（x86_64、ユーザーが行う）。Mac の確認は `DATABASE_URL=mysql://root:root@127.0.0.1:3307/mofe_test cargo check`（rustc 1.100.0。submodule の cafecoder-docker-rs が要る）。
 - **S9 の切り替えの順番（S8b、S9a。S9b で cutover.md に書く。本番の操作はすべてユーザーの確認を取る）**:
