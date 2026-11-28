@@ -149,6 +149,17 @@ impl LanguagesFile {
             .find(|l| l.key == key_or_alias || l.aliases.iter().any(|a| a.lang == key_or_alias))
     }
 
+    /// 旧ジャッジが判定する言語（active な言語の alias の lang）。旧ジャッジの `LANG_CMD` の
+    /// キーと同じ集合（tests/languages.rs で確かめる）。並行運用（S8b）で `legacy_judge` が
+    /// true の worker は、この lang の提出を取らない。
+    pub fn legacy_langs(&self) -> Vec<&str> {
+        self.languages
+            .iter()
+            .filter(|l| l.active)
+            .flat_map(|l| l.aliases.iter().map(|a| a.lang.as_str()))
+            .collect()
+    }
+
     pub fn validate(&self) -> Vec<String> {
         let mut errors = Vec::new();
         let mut names: HashMap<&str, &str> = HashMap::new();
@@ -161,6 +172,10 @@ impl LanguagesFile {
             for Alias { lang: a, name } in &l.aliases {
                 if a.is_empty() || name.is_empty() {
                     errors.push(format!("{}: alias の lang と name は空にできません", l.key));
+                }
+                // 旧ジャッジの言語の一覧を FIND_IN_SET に渡すため（S8b）
+                if a.contains(',') {
+                    errors.push(format!("{}: alias `{a}` に `,` は使えません", l.key));
                 }
                 match names.insert(a, &l.key) {
                     Some(owner) if self.languages.iter().any(|x| x.key == *a) => errors.push(

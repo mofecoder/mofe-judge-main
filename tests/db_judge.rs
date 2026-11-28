@@ -480,6 +480,33 @@ async fn queue_snapshot_counts_waiting_wj_only() {
     t.drop_db().await;
 }
 
+/// 旧ジャッジと並べて動かすとき（S8b）は、旧ジャッジの言語の判定待ちを数えない。
+#[tokio::test]
+async fn queue_snapshot_skips_excluded_langs() {
+    let t = test_db!();
+    let p = t.insert_problem("u", None).await;
+    let old = t.insert_submission(p, "WJ", 900).await;
+    t.exec(&format!(
+        "UPDATE submissions SET lang = 'cpp23_gcc:12.2.0' WHERE id = {old}"
+    ))
+    .await;
+    t.insert_submission(p, "WJ", 300).await; // cpp23
+    let all = t.db("w").queue_snapshot().await.unwrap();
+    assert_eq!(all.waiting, 2);
+    assert!(all.oldest_wait_secs.unwrap() >= 900);
+
+    let q = t
+        .db("w")
+        .excluding_langs(["c17_gcc:12.2.0", "cpp23_gcc:12.2.0"])
+        .queue_snapshot()
+        .await
+        .unwrap();
+    assert_eq!(q.waiting, 1);
+    let oldest = q.oldest_wait_secs.unwrap();
+    assert!((300..=305).contains(&oldest), "{oldest}");
+    t.drop_db().await;
+}
+
 /// 詰まりを確かめるのは、heartbeat が 90 秒以内の worker のうち id がいちばん小さいもの（S7c）。
 #[tokio::test]
 async fn queue_watcher_is_smallest_alive_worker() {

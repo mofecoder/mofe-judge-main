@@ -112,6 +112,8 @@ impl Db {
     /// WJ と WR を1つの文で `ORDER BY (status = 'WR'), updated_at` にすると index
     /// `[status, updated_at]` が使えず、判定待ちの行をすべて読んでロックするので、分けて呼ぶ。
     /// 新規とリジャッジ後は judge_attempts が 0 なので 1 になる。abandon の後は数え続ける。
+    /// 旧ジャッジの言語（`excluded_langs`。S8b）の行は index の順に読んで飛ばす。
+    /// lease 切れの回収（`try_reclaim`）はこの worker たちが取った行しか対象にしないので除かない。
     async fn try_take_status(&self, token: &JudgeToken, status: &str) -> Result<bool> {
         let r = sqlx::query!(
             "UPDATE submissions
@@ -119,11 +121,14 @@ impl Db {
                  lease_until = NOW(6) + INTERVAL 90 SECOND,
                  judge_attempts = judge_attempts + 1
              WHERE status = ? AND judge_token IS NULL AND deleted_at IS NULL
+               AND (? = '' OR FIND_IN_SET(lang, ?) = 0)
              ORDER BY updated_at
              LIMIT 1",
             token.as_str(),
             self.worker_id,
             status,
+            self.excluded_langs,
+            self.excluded_langs,
         )
         .execute(&self.pool)
         .await?;

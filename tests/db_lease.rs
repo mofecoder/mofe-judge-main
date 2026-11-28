@@ -405,3 +405,64 @@ async fn reads_problem_and_testcases() {
     assert_eq!(names, ["b.txt", "a.txt"]);
     t.drop_db().await;
 }
+
+/// 旧ジャッジと並べて動かす（S8b）: `legacy_judge` の worker は旧ジャッジの言語（active な言語の
+/// alias）の WJ / WR を取らない。旧言語（`cpp17_gcc10`）と新しい key は取る。そうでない worker は全部取る。
+#[tokio::test]
+async fn legacy_judge_skips_legacy_langs() {
+    let t = test_db!();
+    let languages = mofe_judge_worker::lang::LanguagesFile::load_checked(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("languages.toml"),
+    )
+    .unwrap();
+    let p = t.insert_problem("u", None).await;
+    let mut ids = Vec::new();
+    for (lang, status, age) in [
+        ("cpp23_gcc:12.2.0", "WJ", 500),
+        ("cpp23", "WJ", 400),
+        ("cpp17_gcc10", "WJ", 300),
+        ("python:3.12.4", "WR", 600),
+        ("python", "WR", 200),
+    ] {
+        let id = t.insert_submission(p, status, age).await;
+        t.exec(&format!(
+            "UPDATE submissions SET lang = '{lang}' WHERE id = {id}"
+        ))
+        .await;
+        ids.push(id);
+    }
+    let [old_cpp, cpp23, cpp17, old_py_wr, py_wr] = ids[..] else {
+        unreachable!()
+    };
+
+    let new = t.db("new").excluding_langs(languages.legacy_langs());
+    assert!(new.excluded_langs().contains("cpp23_gcc:12.2.0"));
+    let mut got = Vec::new();
+    loop {
+        match new.acquire().await.unwrap() {
+            AcquireOutcome::Acquired(j) => got.push((j.lease.id, j.lang)),
+            AcquireOutcome::Empty => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(
+        got,
+        vec![
+            (cpp23, "cpp23".to_string()),
+            (cpp17, "cpp17_gcc10".to_string()),
+            (py_wr, "python".to_string()),
+        ]
+    );
+    for id in [old_cpp, old_py_wr] {
+        let r = t.submission(id).await;
+        assert_eq!((r.judge_token, r.judge_attempts), (None, 0), "{id}");
+    }
+
+    // legacy_judge でない worker（既定）は旧ジャッジの言語も取る。
+    let all = t.db("all");
+    assert_eq!(all.excluded_langs(), "");
+    assert_eq!(acquired(all.acquire().await.unwrap()).lease.id, old_cpp);
+    assert_eq!(acquired(all.acquire().await.unwrap()).lease.id, old_py_wr);
+    assert_eq!(all.acquire().await.unwrap(), AcquireOutcome::Empty);
+    t.drop_db().await;
+}

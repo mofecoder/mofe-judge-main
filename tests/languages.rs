@@ -52,7 +52,48 @@ fn validation_rules() {
     assert_one_error("compile_cores_zero", "compile_cores");
     assert_one_error("active_without_source", "source はファイル名");
     assert_one_error("alias_without_name", "alias の lang と name");
+    assert_one_error("alias_with_comma", "alias `old,1` に `,` は使えません");
     assert!(errors("inactive_without_run_ok").is_empty());
+}
+
+/// 旧ジャッジ（judge の main の src/lang_cmd.rs）の `LANG_CMD` のキー。旧ジャッジはこの lang の
+/// 提出だけを取るので、`legacy_judge` の worker が飛ばす言語（`legacy_langs`）と一致していないと、
+/// どちらも取らない提出か、両方が取りうる提出ができる（S8b）。
+const LEGACY_LANG_CMD: [&str; 19] = [
+    "c17_gcc:12.2.0",
+    "cpp20_gcc:12.2.0",
+    "cpp23_gcc:12.2.0",
+    "java:17.0.11",
+    "python:3.12.4",
+    "go:1.22.5",
+    "cs_dotnet:8.0",
+    "nim:2.0.8",
+    "rust:1.79.0",
+    "ruby:3.3.2",
+    "kotlin:2.0.0",
+    "fortran:12.2.0",
+    "crystal:1.12.2",
+    "text_cat:9.1",
+    "perl:5.36.0",
+    "raku:2022.12",
+    "bash:5.2.15",
+    "pypy310:7.3.16",
+    "dc:1.4.1",
+];
+
+#[test]
+fn legacy_langs_match_legacy_judge() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let mut got = f.legacy_langs();
+    let len = got.len();
+    got.sort_unstable();
+    got.dedup();
+    assert_eq!(got.len(), len, "alias が重複している");
+    let mut want = LEGACY_LANG_CMD.to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want);
+    // 旧言語（active でない）は旧ジャッジでも判定できないので、新しい worker が取って IE にする
+    assert!(!got.contains(&"cpp17_gcc10"));
 }
 
 #[test]

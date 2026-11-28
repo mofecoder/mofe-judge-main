@@ -65,7 +65,15 @@ pub async fn run(config: Config) -> Result<()> {
         .clone()
         .context("DB の URL（MOFE_DB_URL）が無い")?;
     let worker_id = config.db.resolve_worker_id();
-    let db = Db::connect(&db_url, worker_id.clone(), slots.len() as u32 * 2 + 4).await?;
+    let mut db = Db::connect(&db_url, worker_id.clone(), slots.len() as u32 * 2 + 4).await?;
+    if config.worker.legacy_judge {
+        // 旧ジャッジと並べて動かす（S8b）。旧ジャッジの言語の提出は取らない。
+        db = db.excluding_langs(languages.legacy_langs());
+        tracing::info!(
+            langs = db.excluded_langs(),
+            "旧ジャッジと並べて動かす（旧ジャッジの言語の提出は取らない）"
+        );
+    }
     let gcs = Gcs::new(&config.gcs).await?;
     let outputs = OutputStore::new(&config.gcs).await?;
     match &outputs {

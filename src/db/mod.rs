@@ -81,6 +81,9 @@ pub struct Lease {
 pub struct Db {
     pub pool: MySqlPool,
     pub worker_id: String,
+    /// 取らない提出の lang をカンマでつないだもの（`FIND_IN_SET` に渡す）。空なら全部取る。
+    /// 旧ジャッジと並べて動かすとき（`[worker] legacy_judge`、S8b）に、旧ジャッジの言語を入れる。
+    excluded_langs: String,
 }
 
 impl Db {
@@ -94,7 +97,27 @@ impl Db {
     }
 
     pub fn new(pool: MySqlPool, worker_id: String) -> Self {
-        Self { pool, worker_id }
+        Self {
+            pool,
+            worker_id,
+            excluded_langs: String::new(),
+        }
+    }
+
+    /// これらの lang の判定待ちの提出を取らない（判定待ちの詰まりにも数えない）。
+    /// lang に `,` を含むものは渡せない（languages.toml の検証で防いでいる）。
+    pub fn excluding_langs<'a>(mut self, langs: impl IntoIterator<Item = &'a str>) -> Self {
+        let langs: Vec<&str> = langs.into_iter().collect();
+        assert!(
+            langs.iter().all(|l| !l.is_empty() && !l.contains(',')),
+            "除く lang は空でなく `,` を含まない: {langs:?}"
+        );
+        self.excluded_langs = langs.join(",");
+        self
+    }
+
+    pub fn excluded_langs(&self) -> &str {
+        &self.excluded_langs
     }
 }
 

@@ -88,6 +88,9 @@ pub struct WorkerConfig {
     pub image_tag: String,
     /// languages.toml
     pub languages: PathBuf,
+    /// 旧ジャッジと並べて動かすか（S8b）。true なら、旧ジャッジが判定する言語
+    /// （languages.toml の active な言語の alias）の提出を取らない。
+    pub legacy_judge: bool,
 }
 
 impl Default for WorkerConfig {
@@ -95,6 +98,7 @@ impl Default for WorkerConfig {
         Self {
             image_tag: "dev".into(),
             languages: DEFAULT_LANGUAGES.into(),
+            legacy_judge: false,
         }
     }
 }
@@ -289,6 +293,12 @@ impl Config {
                 }
                 "MOFE_WORKER_IMAGE_TAG" => self.worker.image_tag = value,
                 "MOFE_WORKER_LANGUAGES" => self.worker.languages = value.into(),
+                "MOFE_WORKER_LEGACY_JUDGE" => {
+                    self.worker.legacy_judge = value
+                        .trim()
+                        .parse()
+                        .context("MOFE_WORKER_LEGACY_JUDGE は true か false")?
+                }
                 "MOFE_SLOTS" if value.trim().is_empty() => self.slots = vec![],
                 "MOFE_SLOTS" => {
                     self.slots = value
@@ -333,6 +343,7 @@ mod tests {
             "{s}"
         );
         assert!(s.contains(r#"auth_token: Some("***")"#), "{s}");
+        assert!(s.contains("legacy_judge: false"), "{s}");
         assert_eq!(mask_password("mysql://root@h/db"), "mysql://root@h/db");
         assert_eq!(mask_password("not a url"), "not a url");
     }
@@ -368,6 +379,7 @@ max_bytes = 100
 [worker]
 image_tag = "2611"
 languages = "/l.toml"
+legacy_judge = true
 [output]
 max_bytes = 2048
 [notify]
@@ -396,6 +408,7 @@ queue_stall_minutes = 10
         assert_eq!(c.cache.max_bytes, 100);
         assert_eq!(c.worker.image_tag, "2611");
         assert_eq!(c.worker.languages, PathBuf::from("/l.toml"));
+        assert!(c.worker.legacy_judge);
     }
 
     #[test]
@@ -423,6 +436,7 @@ queue_stall_minutes = 10
             ("MOFE_GCS_TESTCASE_BUCKET", "tc"),
             ("MOFE_WORKER_IMAGE_TAG", "sha-1"),
             ("MOFE_WORKER_LANGUAGES", "/x.toml"),
+            ("MOFE_WORKER_LEGACY_JUDGE", "true"),
             ("MOFE_GCS_OUTPUT_BUCKET", "out"),
             ("MOFE_OUTPUT_MAX_BYTES", "4096"),
             ("MOFE_NOTIFY_DISCORD_WEBHOOK", "https://d/h"),
@@ -442,6 +456,7 @@ queue_stall_minutes = 10
         assert_eq!(c.gcs.testcase_bucket, "tc");
         assert_eq!(c.worker.image_tag, "sha-1");
         assert_eq!(c.worker.languages, PathBuf::from("/x.toml"));
+        assert!(c.worker.legacy_judge);
         assert_eq!(c.gcs.output_bucket, "out");
         assert_eq!(c.output.max_bytes, 4096);
         assert_eq!(c.notify.discord_webhook, "https://d/h");
@@ -467,6 +482,10 @@ queue_stall_minutes = 10
         );
         assert_eq!(n.queue_stall_minutes, 5);
         assert_eq!(g.endpoint, GCS_DEFAULT_ENDPOINT);
+        assert!(
+            !WorkerConfig::default().legacy_judge,
+            "既定は旧ジャッジと並べない"
+        );
     }
 
     #[test]
@@ -486,5 +505,12 @@ queue_stall_minutes = 10
     fn bad_env_value_is_error() {
         let mut c = Config::default();
         assert!(c.apply_env(env(&[("MOFE_SLOTS", "a")])).is_err());
+        assert!(
+            c.apply_env(env(&[("MOFE_WORKER_LEGACY_JUDGE", "1")]))
+                .is_err()
+        );
+        c.apply_env(env(&[("MOFE_WORKER_LEGACY_JUDGE", "false")]))
+            .unwrap();
+        assert!(!c.worker.legacy_judge);
     }
 }

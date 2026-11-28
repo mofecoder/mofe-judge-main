@@ -5,12 +5,16 @@ use crate::notify::QueueSnapshot;
 
 impl Db {
     /// 判定待ち（WJ。リジャッジの WR は数えない）の件数と、いちばん古いものの待ち時間（DB の時刻）。
+    /// 旧ジャッジの言語（`excluded_langs`。S8b）は数えない（旧ジャッジの詰まりは監視しない）。
     pub async fn queue_snapshot(&self) -> Result<QueueSnapshot> {
         let r = sqlx::query!(
             r#"SELECT COUNT(*) AS "waiting!: i64",
                       TIMESTAMPDIFF(SECOND, MIN(updated_at), NOW(6)) AS "oldest: i64"
                FROM submissions
-               WHERE status = 'WJ' AND judge_token IS NULL AND deleted_at IS NULL"#
+               WHERE status = 'WJ' AND judge_token IS NULL AND deleted_at IS NULL
+                 AND (? = '' OR FIND_IN_SET(lang, ?) = 0)"#,
+            self.excluded_langs,
+            self.excluded_langs,
         )
         .fetch_one(&self.pool)
         .await?;
