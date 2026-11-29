@@ -81,6 +81,16 @@ pub struct Alias {
     pub lang: String,
     /// そのときの表示名（例: `C++23 (g++ 12.2.0)`）
     pub name: String,
+    /// 以下の 3 つは旧ジャッジ（S8b）の言語として /languages に出すためのもの。判定には使わない。
+    /// 旧ジャッジのコンパイルのコマンド（main の `src/lang_cmd.rs`）。無ければ出さない
+    #[serde(default)]
+    pub compile_command: Option<String>,
+    /// 旧ジャッジの実行のコマンド
+    #[serde(default)]
+    pub run_command: Option<String>,
+    /// 旧ジャッジで使えたライブラリ（HTML）
+    #[serde(default)]
+    pub libraries: String,
 }
 
 fn default_true() -> bool {
@@ -169,7 +179,7 @@ impl LanguagesFile {
             }
         }
         for l in &self.languages {
-            for Alias { lang: a, name } in &l.aliases {
+            for Alias { lang: a, name, .. } in &l.aliases {
                 if a.is_empty() || name.is_empty() {
                     errors.push(format!("{}: alias の lang と name は空にできません", l.key));
                 }

@@ -56,29 +56,74 @@ fn validation_rules() {
     assert!(errors("inactive_without_run_ok").is_empty());
 }
 
-/// 旧ジャッジ（judge の main の src/lang_cmd.rs）の `LANG_CMD` のキー。旧ジャッジはこの lang の
-/// 提出だけを取るので、`legacy_judge` の worker が飛ばす言語（`legacy_langs`）と一致していないと、
-/// どちらも取らない提出か、両方が取りうる提出ができる（S8b）。
-const LEGACY_LANG_CMD: [&str; 19] = [
-    "c17_gcc:12.2.0",
-    "cpp20_gcc:12.2.0",
-    "cpp23_gcc:12.2.0",
-    "java:17.0.11",
-    "python:3.12.4",
-    "go:1.22.5",
-    "cs_dotnet:8.0",
-    "nim:2.0.8",
-    "rust:1.79.0",
-    "ruby:3.3.2",
-    "kotlin:2.0.0",
-    "fortran:12.2.0",
-    "crystal:1.12.2",
-    "text_cat:9.1",
-    "perl:5.36.0",
-    "raku:2022.12",
-    "bash:5.2.15",
-    "pypy310:7.3.16",
-    "dc:1.4.1",
+/// 旧ジャッジ（judge の main の src/lang_cmd.rs）の `LANG_CMD`（lang、compile、run）。
+/// `Command::new` が足すリダイレクトは除く。旧ジャッジはこの lang の提出だけを取るので、
+/// `legacy_judge` の worker が飛ばす言語（`legacy_langs`）と一致していないと、どちらも取らない
+/// 提出か、両方が取りうる提出ができる（S8b）。コマンドは /languages の【旧】の項目に出す。
+const LEGACY_LANG_CMD: [(&str, &str, &str); 19] = [
+    (
+        "c17_gcc:12.2.0",
+        "gcc-12 ./Main.c -O2 -lm -std=gnu17 -o Main.out -DONLINE_JUDGE -Wall -Wextra",
+        "./Main.out",
+    ),
+    (
+        "cpp20_gcc:12.2.0",
+        "g++-12 ./Main.cpp -O2 -lm -std=gnu++20 -I/opt/ac-library -I/opt/testlib -o Main.out -DONLINE_JUDGE -Wall -Wextra",
+        "./Main.out",
+    ),
+    (
+        "cpp23_gcc:12.2.0",
+        "g++-12 ./Main.cpp -O2 -lm -std=gnu++2b -I/opt/ac-library -I/opt/testlib -o Main.out -DONLINE_JUDGE -Wall -Wextra",
+        "./Main.out",
+    ),
+    ("java:17.0.11", "javac ./Main.java", "java Main"),
+    (
+        "python:3.12.4",
+        "python3.12 -m py_compile ./Main.py",
+        "python3.12 ./Main.py",
+    ),
+    ("go:1.22.5", "go build -o Main.out ./Main.go", "./Main.out"),
+    (
+        "cs_dotnet:8.0",
+        "dotnet publish -o . -c Release -v q --nologo 1>&2",
+        "./Main",
+    ),
+    (
+        "nim:2.0.8",
+        "nim cpp -d:release --opt:speed --multimethods:on -o:Main.out Main.nim",
+        "./Main.out",
+    ),
+    (
+        "rust:1.79.0",
+        "mv Main.rs src/main.rs && cargo build --release --quiet --offline",
+        "./target/release/Rust",
+    ),
+    ("ruby:3.3.2", "ruby -w -c ./Main.rb", "ruby ./Main.rb"),
+    (
+        "kotlin:2.0.0",
+        "kotlinc ./Main.kt -include-runtime -d Main.jar",
+        "kotlin Main.jar",
+    ),
+    (
+        "fortran:12.2.0",
+        "gfortran -O2 Main.f90 -o Main.out",
+        "./Main.out",
+    ),
+    (
+        "crystal:1.12.2",
+        "crystal build --release --no-debug --no-color -o Main.out ./Main.cr",
+        "./Main.out",
+    ),
+    ("text_cat:9.1", ":", "cat Main.txt"),
+    ("perl:5.36.0", "perl -W -c ./Main.pl", "perl -X ./Main.pl"),
+    ("raku:2022.12", "perl6 -c ./Main.p6", "perl6 ./Main.p6"),
+    ("bash:5.2.15", "bash -n ./Main.sh", "bash ./Main.sh"),
+    (
+        "pypy310:7.3.16",
+        "pypy3 -m py_compile ./Main.py",
+        "pypy3 ./Main.py",
+    ),
+    ("dc:1.4.1", ":", "dc Main.dc"),
 ];
 
 #[test]
@@ -89,11 +134,24 @@ fn legacy_langs_match_legacy_judge() {
     got.sort_unstable();
     got.dedup();
     assert_eq!(got.len(), len, "alias が重複している");
-    let mut want = LEGACY_LANG_CMD.to_vec();
+    let mut want: Vec<_> = LEGACY_LANG_CMD.iter().map(|(l, _, _)| *l).collect();
     want.sort_unstable();
     assert_eq!(got, want);
     // 旧言語（active でない）は旧ジャッジでも判定できないので、新しい worker が取って IE にする
     assert!(!got.contains(&"cpp17_gcc10"));
+
+    // alias のコマンドは旧ジャッジのもの（compile が `:` なら出さない）
+    for (lang, compile, run) in LEGACY_LANG_CMD {
+        let a = f
+            .languages
+            .iter()
+            .flat_map(|l| &l.aliases)
+            .find(|a| a.lang == lang)
+            .unwrap();
+        let want_compile = (compile != ":").then_some(compile);
+        assert_eq!(a.compile_command.as_deref(), want_compile, "{lang}");
+        assert_eq!(a.run_command.as_deref(), Some(run), "{lang}");
+    }
 }
 
 #[test]
@@ -114,7 +172,13 @@ fn export_json() {
             "mime": "text/x-c++src",
             "active": true,
             "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
-            "aliases": [{"lang": "cpp23_gcc:12.2.0", "name": "C++23 (g++ 12.2.0)"}],
+            "aliases": [{
+                "lang": "cpp23_gcc:12.2.0",
+                "name": "C++23 (g++ 12.2.0)",
+                "compile_command": "g++-12 ./Main.cpp -O2 -lm -std=gnu++2b -I/opt/ac-library -I/opt/testlib -o Main.out -DONLINE_JUDGE -Wall -Wextra",
+                "run_command": "./Main.out",
+                "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
+            }],
             "compile_command": "/opt/gcc/bin/g++ Main.cpp -O2 -lm -std=gnu++23 -I/opt/ac-library -I/opt/testlib -DONLINE_JUDGE -Wall -Wextra -o Main",
             "run_command": "./Main",
         })
@@ -141,6 +205,11 @@ fn export_json() {
     assert_eq!(old["compile_command"], serde_json::Value::Null);
     assert_eq!(old["run_command"], serde_json::Value::Null);
     assert_eq!(old["aliases"], json!([]));
+    // 旧ジャッジの Text は compile が `:` なので、alias の compile_command も null
+    let text_alias = &by_key("text")["aliases"][0];
+    assert_eq!(text_alias["compile_command"], serde_json::Value::Null);
+    assert_eq!(text_alias["run_command"], "cat Main.txt");
+    assert_eq!(text_alias["libraries"], "");
     let keys: Vec<_> = v
         .as_array()
         .unwrap()
