@@ -21,7 +21,7 @@
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
 | S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
-| S10  | 段階 A 済み（backend の migration 待ち） | | 段階 A: judge 55a7a47（DB に触れない部分。本番は S9c の後） |
+| S10  | 開発済み（push と x86_64 の CI は未。本番は S9c の後） | | judge 55a7a47（段階 A）、9aaed97 と次のコミット（段階 B。e2e は Mac の 18 件 ＋ コードテスト 9 件） / backend 17a50a1（migration）、f17e6a0（API と削除） |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
 
@@ -59,7 +59,9 @@
 
 ## S10 コードテスト（2026-11-30。S9c の本番より先に開発する。本番へのデプロイは S9c の後）
 - **段階 A**（DB に触れない部分）を済ませた: go-judge の実機確認（gojudge-facts.md の S10。stderr も `pipe: true` の collector のまま copyOutCached にでき、Content-Length が元の大きさ、メモリに数えられない）、`pipeline::compile_source`（提出と共有）、`request::code_test_run`、`judge::code_test`、IE の通知の種類（`notify::JobKind`）。backend への依頼は decisions.md の「コードテスト（S10）」。
-- **段階 B**（backend の migration の後）: 開発 DB に migration が当たったら `tools/dump-schema.sh` → schema.sql を作り直し、依頼と合っているかを確かめる → `LeaseTarget::CodeTests`、lease.rs と acquire.rs の code_tests の枝、`Job` を提出とコードテストの enum に、`pipeline::judge_code_test`、`next_job` の順番 → db_lease / db_judge の結合テスト → e2e の `[[code_test]]`（`tools/e2e.py` の seed / wait / verify と `WORKER_GRANTS`）→ deploy.md の 9 と PROGRESS.md → push の許可を取って e2e.yml と worker.yml。
+- **段階 B** を済ませた（backend 17a50a1 の migration を開発 DB に当てて `tools/dump-schema.sh`。依頼と列、index、mediumtext が一致）: DB（`LeaseTarget::CodeTests`、確保の順番、`Job` の enum、`CodeTestGaveUp`、`release_code_test`）、`pipeline::judge_code_test`（lease の扱いは `run_leased` で提出と共有）、結合テスト（db_lease 7 件、db_judge 2 件。全体で 231 件）、e2e の `[[code_test]]` 9 件。
+- **e2e（Mac、dev-sandbox）**: 提出 18 件とコードテスト 9 件がすべて期待どおり（OK と stdin を返す、100,000 文字を超える stdout は 100,000 文字 / size 150,001、終了コード 3 と SIGABRT の 134、TLE 5,201 ms、OLE の size は NULL、CE、無い言語の IE と通知「IE: コードテスト 9」（リンクなし））。通知 2 通、fileId 0 件、bench_ms 257。SHADOW「それ以外」0 件で DB（code_tests を含む）は変わらない。STOP は 0.2 秒、RESILIENCE は restart 8 秒、pause 43 秒、黙って捨てる 36 秒で回復。
+- **残り**: push の許可を取って e2e.yml（x86_64）と worker.yml を流し、run の URL と worker のイメージのタグをここに書く。本番（S9c の後）は deploy.md の 9。
 
 ## 次にやること
 - S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。

@@ -42,6 +42,7 @@ TESTCASE_BUCKET = "e2e-testcase"
 OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（S7b。compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
 DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
+CODE_TEST_FINAL = {"OK", "CE", "TLE", "MLE", "OLE", "RE", "IE"}  # S10
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
 SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力（S9b）
 # DB の接続先（compose.e2e.yaml の mysql の固定 IP。証明書の SAN もこの IP）。worker と同じく証明書を検証する。
@@ -58,6 +59,7 @@ WORKER_GRANTS = [
     ("SELECT", "testcase_sets"),
     ("SELECT", "testcase_testcase_sets"),
     ("SELECT", "contests"),
+    ("SELECT, UPDATE", "code_tests"),  # S10（deploy.md の 9。手順書の当日 10 には無い）
 ]
 # shadow 比較の読み取り専用のユーザー（手順書の当日 10 と同じ SQL。パスワードは e2e だけのもの）
 SHADOW_USER = "mofe_shadow"
@@ -78,10 +80,21 @@ def load():
     return problems, data["case"]
 
 
+def load_code_tests():
+    """コードテスト（S10）のケース。id は 1 から順に振る。"""
+    with open(E2E / "cases.toml", "rb") as f:
+        data = tomllib.load(f)
+    code_tests = data.get("code_test", [])
+    for i, c in enumerate(code_tests, 1):
+        c["id"] = i
+    return code_tests
+
+
 def sql(query):
     """SQL を実行して、行（タブ区切りの列）のリストを返す。"""
     r = subprocess.run(
-        COMPOSE + ["exec", "-T", "mysql", "mysql", "-uroot", "-proot", "-N", "-B", "mofe"],
+        # 文字コードを付けないとクライアントが latin1 になり、日本語が二重に符号化される。
+        COMPOSE + ["exec", "-T", "mysql", "mysql", "--default-character-set=utf8mb4", "-uroot", "-proot", "-N", "-B", "mofe"],
         input=query, capture_output=True, text=True,
     )
     if r.returncode != 0:
@@ -173,9 +186,20 @@ def seed():
             f" VALUES ({c['id']}, 1, {p['id']}, {q(path)}, 'WJ', {q(c['lang'])}, {capture},"
             f" NOW(6) - INTERVAL {age} SECOND, NOW(6) - INTERVAL {age} SECOND);"
         )
+    code_tests = load_code_tests()
+    for c in code_tests:
+        path = f"code_test_sources/e2e/{c['id']}"
+        upload(SOURCE_BUCKET, path, (E2E / "sources" / c["source"]).read_bytes())
+        stdin = q(c["stdin"]) if "stdin" in c else "NULL"
+        age = len(code_tests) - c["id"] + 1
+        stmts.append(
+            "INSERT INTO code_tests (id, user_id, path, status, lang, standard_in, created_at, updated_at)"
+            f" VALUES ({c['id']}, 1, {q(path)}, 'WJ', {q(c['lang'])}, {stdin},"
+            f" NOW(6) - INTERVAL {age} SECOND, NOW(6) - INTERVAL {age} SECOND);"
+        )
     sql("\n".join(stmts))
     STATE.write_text(json.dumps({"rejudged": []}))
-    print(f"seed: 問題 {len(problems)} 件、提出 {n} 件")
+    print(f"seed: 問題 {len(problems)} 件、提出 {n} 件、コードテスト {len(code_tests)} 件")
 
 
 def rejudge(sid):
@@ -202,8 +226,27 @@ def rows():
     }
 
 
+def code_test_rows():
+    """コードテスト（S10）の行。出力は HEX で受け取る（mysql -B は改行などをエスケープするため）。"""
+    cols = ["id", "status", "token_null", "judge_worker", "exit_code", "stdout_hex", "stdout_chars",
+            "stdout_size", "stderr_hex", "stderr_size", "compile_error", "time", "memory"]
+    rs = sql(
+        "SELECT id, status, judge_token IS NULL, IFNULL(judge_worker, ''), IFNULL(exit_code, 'NULL'),"
+        " IFNULL(HEX(standard_out), 'NULL'), IFNULL(CHAR_LENGTH(standard_out), 'NULL'),"
+        " IFNULL(stdout_size, 'NULL'), IFNULL(HEX(standard_error), 'NULL'), IFNULL(stderr_size, 'NULL'),"
+        " IFNULL(HEX(compile_error), 'NULL'), IFNULL(execution_time, 'NULL'), IFNULL(execution_memory, 'NULL')"
+        " FROM code_tests ORDER BY id"
+    )
+    return {int(r[0]): dict(zip(cols, r)) for r in rs}
+
+
+def unhex(h):
+    return None if h == "NULL" else bytes.fromhex(h).decode("utf-8")
+
+
 def wait(timeout):
     _, cases = load()
+    code_tests = load_code_tests()
     state = json.loads(STATE.read_text())
     pending_rejudge = {c["id"] for c in cases if c.get("rejudge")} - set(state["rejudged"])
     deadline = time.time() + timeout
@@ -219,12 +262,17 @@ def wait(timeout):
                 STATE.write_text(json.dumps(state))
                 print(f"wait: 提出 {sid} を判定中にリジャッジした（testcase_results {r[5]} 件の時点）")
         done = [r for r in rs.values() if r[1] in FINAL and r[3] == "1"]
-        if len(done) == len(cases) and not pending_rejudge:
-            print(f"wait: 全 {len(cases)} 件の判定が終わった")
+        ct_done = [r for r in code_test_rows().values() if r["status"] in CODE_TEST_FINAL and r["token_null"] == "1"]
+        if len(done) == len(cases) and len(ct_done) == len(code_tests) and not pending_rejudge:
+            print(f"wait: 全 {len(cases)} 件の判定と {len(code_tests)} 件のコードテストが終わった")
             return
         time.sleep(0.2)
     rs = rows()
-    sys.exit("wait: 時間切れ。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items()))
+    cts = code_test_rows()
+    sys.exit(
+        "wait: 時間切れ。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items())
+        + "。コードテスト " + ", ".join(f"{i}:{r['status']}" for i, r in cts.items())
+    )
 
 
 def check_outputs(c):
@@ -282,21 +330,28 @@ def message_text(msg):
     return "\n".join(p for p in parts if p)
 
 
-def check_notifications(problems, cases):
-    """IE の通知（S7c）: notify = true の提出がちょうど1回ずつ出てきて、ほかの提出は出てこない。
+def check_notifications(problems, cases, code_tests):
+    """IE の通知（S7c、S10）: notify = true の提出とコードテストがちょうど1回ずつ出てきて、ほかは出てこない。
     (問題点のリスト, 表に出す行) を返す。通知は判定の後に送られるので、少し待つ。"""
     want = {c["id"]: c for c in cases if c.get("notify")}
-    deadline = time.time() + 20
-    while True:
-        got = notifications()
-        # 提出 ID は Embed の title（「IE: 提出 18」）から読む。
-        seen = [
+    want_ct = {c["id"]: c for c in code_tests if c.get("notify")}
+
+    def ids(got, kind):
+        # ID は Embed の title（「IE: 提出 18」「IE: コードテスト 9」）から読む。
+        return [
             int(m)
             for msg in got["discord"]
             for e in msg.get("embeds", [])
-            for m in re.findall(r"提出 (\d+)", e.get("title", ""))
+            for m in re.findall(kind + r" (\d+)", e.get("title", ""))
         ]
-        if set(want) <= set(seen) or time.time() > deadline:
+
+    # 最初の1通の後は 60 秒（BATCH_WINDOW）まとめてから送るので、それより長く待つ。
+    deadline = time.time() + 75
+    while True:
+        got = notifications()
+        seen = ids(got, "提出")
+        seen_ct = ids(got, "コードテスト")
+        if (set(want) <= set(seen) and set(want_ct) <= set(seen_ct)) or time.time() > deadline:
             break
         time.sleep(0.5)
     problems_found = []
@@ -311,6 +366,16 @@ def check_notifications(problems, cases):
             problems_found.append(f"{c['name']}: リンク {link} が無い")
     for sid in sorted(set(seen) - set(want)):
         problems_found.append(f"提出 {sid} の通知が届いた")
+    for i, c in want_ct.items():
+        n = seen_ct.count(i)
+        if n != 1:
+            problems_found.append(f"{c['name']}: 通知 {n} 回")
+    for i in sorted(set(seen_ct) - set(want_ct)):
+        problems_found.append(f"コードテスト {i} の通知が届いた")
+    for msg in got["discord"]:
+        for e in msg.get("embeds", []):
+            if "コードテスト" in e.get("title", "") and e.get("url"):
+                problems_found.append(f"{e['title']}: リンクがある（{e['url']}）")
     for msg in got["discord"]:
         if "詰まり" in message_text(msg) or "詰まって" in message_text(msg):
             problems_found.append("判定待ちの詰まりの通知が届いた")
@@ -366,7 +431,12 @@ def verify():
     lines.append("")
     for w in bench:
         lines.append(f"judge_workers: id={w[0]} image_tag={w[1]} cpu_model={w[2]!r} slots={w[3]} **bench_ms={w[4]}**")
-    notify_problems, notify_lines = check_notifications(problems, cases)
+    code_tests = load_code_tests()
+    ct_ok, ct_lines = verify_code_tests(code_tests)
+    ok_all &= ct_ok
+    lines.append("")
+    lines.extend(ct_lines)
+    notify_problems, notify_lines = check_notifications(problems, cases, code_tests)
     lines.append("")
     lines.extend(notify_lines)
     if notify_problems:
@@ -387,6 +457,43 @@ def verify():
     if not ok_all:
         sys.exit("verify: 期待値と違うケースがある")
     print("verify: すべて期待値と一致")
+
+
+def verify_code_tests(code_tests):
+    """コードテスト（S10）の最終結果を期待値と比べる。(すべて一致したか, 表の行) を返す。"""
+    rs = code_test_rows()
+    lines = [
+        "| コードテスト | 言語 | 期待 | 結果 | exit_code | stdout（文字 / size） | stderr（size） | 時間 ms | メモリ KB | 判定 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    ok_all = True
+    for c in code_tests:
+        r = rs[c["id"]]
+        notes = []
+        if r["status"] != c["status"]:
+            notes.append(f"status {r['status']}")
+        if r["token_null"] != "1" or r["judge_worker"] == "":
+            notes.append("judge_token か judge_worker")
+        for key, col in (("exit_code", "exit_code"), ("stdout_size", "stdout_size"), ("stderr_size", "stderr_size")):
+            if key in c and r[col] != str(c[key]):
+                notes.append(f"{key} {r[col]}（期待 {c[key]}）")
+        for key, col in (("stdout", "stdout_hex"), ("stderr", "stderr_hex")):
+            if key in c and unhex(r[col]) != c[key]:
+                notes.append(f"{key} {unhex(r[col])!r}")
+        if "stdout_chars" in c and r["stdout_chars"] != str(c["stdout_chars"]):
+            notes.append(f"stdout の文字数 {r['stdout_chars']}")
+        if "compile_error" in c and c["compile_error"] not in (unhex(r["compile_error"]) or ""):
+            notes.append("compile_error")
+        if "min_time" in c and (r["time"] == "NULL" or int(r["time"]) < c["min_time"]):
+            notes.append(f"時間 {r['time']}")
+        ok = not notes
+        ok_all &= ok
+        lines.append(
+            f"| {c['name']} | {c['lang']} | {c['status']} | {r['status']} | {r['exit_code']}"
+            f" | {r['stdout_chars']} / {r['stdout_size']} | {r['stderr_size']} | {r['time']} | {r['memory']}"
+            f" | {'OK' if ok else 'NG'}{'（' + '、'.join(notes) + '）' if notes else ''} |"
+        )
+    return ok_all, lines
 
 
 def worker_grant_sql(db, password):
@@ -413,7 +520,7 @@ def db_snapshot():
     return {
         "rows": rows(),
         "workers": sql("SELECT * FROM judge_workers ORDER BY id"),
-        "checksum": sql("CHECKSUM TABLE submissions, testcase_results, judge_workers"),
+        "checksum": sql("CHECKSUM TABLE submissions, testcase_results, judge_workers, code_tests"),
     }
 
 

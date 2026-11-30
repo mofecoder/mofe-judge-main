@@ -248,3 +248,105 @@ status = "IE"
 point = "NULL"
 results = 0
 notify = true
+
+# コードテスト（S10）。code_tests の行を足すだけでケースを増やせる。提出より先に確保される。
+#
+# [[code_test]]
+#   name     表に出す名前
+#   lang     languages.toml の key（無い言語は IE）
+#   source   tests/e2e/sources/ のファイル（source バケットの code_test_sources/e2e/<id> に置く）
+#   stdin    standard_in（省くと NULL）
+#   status   期待する最終結果（OK / CE / TLE / MLE / OLE / RE / IE）
+#   exit_code、stdout_size、stderr_size  期待する値（"NULL" は NULL）
+#   stdout、stderr  期待する中身（そのまま比べる）
+#   stdout_chars    standard_out の文字数（中身を書かないとき）
+#   compile_error   compile_error に含まれる文字列
+#   min_time        execution_time（ms）の下限
+#   notify   true なら IE の通知（「IE: コードテスト N」、リンクなし）がちょうど1回届くこと
+
+[[code_test]]
+name = "ct_hello_cpp"
+lang = "cpp23"
+source = "ac.cpp"
+stdin = "1 2\n"
+status = "OK"
+exit_code = 0
+stdout = "3\n"
+stdout_size = 2
+stderr = ""
+stderr_size = 0
+
+[[code_test]]
+name = "ct_echo_python"
+lang = "python"
+source = "code_test_echo.py"
+stdin = "あいう 123\n"
+status = "OK"
+exit_code = 0
+stdout = "あいう 123\n"
+stdout_size = 14
+stderr = "err: 8\n"
+stderr_size = 7
+
+[[code_test]]
+name = "ct_big_stdout_python"
+lang = "python"
+source = "code_test_big.py"
+status = "OK"
+exit_code = 0
+stdout_chars = 100000
+stdout_size = 150001
+stderr_size = 0
+
+[[code_test]]
+name = "ct_re_exit_python"
+lang = "python"
+source = "code_test_exit3.py"
+status = "RE"
+exit_code = 3
+stdout = "before\n"
+stdout_size = 7
+
+# SIGABRT（6）は 128 + 6
+[[code_test]]
+name = "ct_re_signal_cpp"
+lang = "cpp23"
+source = "re.cpp"
+stdin = "1 2\n"
+status = "RE"
+exit_code = 134
+
+[[code_test]]
+name = "ct_tle_cpp"
+lang = "cpp23"
+source = "tle_busy.cpp"
+status = "TLE"
+exit_code = "NULL"
+min_time = 5000
+
+# stdout が 64 MiB を超えると OLE で、大きさは分からない。
+[[code_test]]
+name = "ct_ole_cpp"
+lang = "cpp23"
+source = "ole.cpp"
+status = "OLE"
+exit_code = "NULL"
+stdout_chars = 100000
+stdout_size = "NULL"
+
+[[code_test]]
+name = "ct_ce_cpp"
+lang = "cpp23"
+source = "ce.cpp"
+status = "CE"
+exit_code = "NULL"
+stdout_size = "NULL"
+compile_error = "error"
+
+[[code_test]]
+name = "ct_ie_unknown_lang"
+lang = "no-such-lang"
+source = "ac.py"
+status = "IE"
+exit_code = "NULL"
+notify = true
