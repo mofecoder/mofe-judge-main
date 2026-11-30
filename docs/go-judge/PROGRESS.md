@@ -21,7 +21,7 @@
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
 | S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
-| S10  | 段階 A 済み（backend の migration 待ち） | | 段階 A: judge（このコミット。DB に触れない部分。本番は S9c の後） |
+| S10  | 段階 A 済み（backend の migration 待ち） | | 段階 A: judge 55a7a47（DB に触れない部分。本番は S9c の後） |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
 
