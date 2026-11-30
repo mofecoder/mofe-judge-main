@@ -21,7 +21,7 @@
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
 | S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
-| S10  | 開発済み（push と x86_64 の CI は未。本番は S9c の後） | | judge 55a7a47（段階 A）、9aaed97 と次のコミット（段階 B。e2e は Mac の 18 件 ＋ コードテスト 9 件） / backend 17a50a1（migration）、f17e6a0（API と削除） |
+| S10  | 開発済み（本番は S9c の後。deploy.md の 9） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
 
@@ -61,7 +61,9 @@
 - **段階 A**（DB に触れない部分）を済ませた: go-judge の実機確認（gojudge-facts.md の S10。stderr も `pipe: true` の collector のまま copyOutCached にでき、Content-Length が元の大きさ、メモリに数えられない）、`pipeline::compile_source`（提出と共有）、`request::code_test_run`、`judge::code_test`、IE の通知の種類（`notify::JobKind`）。backend への依頼は decisions.md の「コードテスト（S10）」。
 - **段階 B** を済ませた（backend 17a50a1 の migration を開発 DB に当てて `tools/dump-schema.sh`。依頼と列、index、mediumtext が一致）: DB（`LeaseTarget::CodeTests`、確保の順番、`Job` の enum、`CodeTestGaveUp`、`release_code_test`）、`pipeline::judge_code_test`（lease の扱いは `run_leased` で提出と共有）、結合テスト（db_lease 7 件、db_judge 2 件。全体で 231 件）、e2e の `[[code_test]]` 9 件。
 - **e2e（Mac、dev-sandbox）**: 提出 18 件とコードテスト 9 件がすべて期待どおり（OK と stdin を返す、100,000 文字を超える stdout は 100,000 文字 / size 150,001、終了コード 3 と SIGABRT の 134、TLE 5,201 ms、OLE の size は NULL、CE、無い言語の IE と通知「IE: コードテスト 9」（リンクなし））。通知 2 通、fileId 0 件、bench_ms 257。SHADOW「それ以外」0 件で DB（code_tests を含む）は変わらない。STOP は 0.2 秒、RESILIENCE は restart 8 秒、pause 43 秒、黙って捨てる 36 秒で回復。
-- **残り**: push の許可を取って e2e.yml（x86_64）と worker.yml を流し、run の URL と worker のイメージのタグをここに書く。本番（S9c の後）は deploy.md の 9。
+- **x86_64**（93f1c85。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46456806793 、AMD EPYC 9V74、bench_ms 235）: 提出 18 件とコードテスト 9 件がすべて期待どおり（TLE 5,401 ms）。通知 2 通、fileId 0 件、shadow「それ以外」0 件で DB は変わらない。STOP は 0.2 秒と 0.1 秒、RESILIENCE は restart 86 秒、pause 50 秒、黙って捨てる 109 秒で回復（操作の時間切れは 0 回）。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46456806940 （check、integration、image）、gojudge-facts.yml と images.yml も成功。
+- **S10 の worker のイメージ**: `ghcr.io/mofecoder/mofe-judge-worker:sha-93f1c85`（manifest list `sha256:24e77f9063521132290dfc6fbb331fef2908d86383d7af16141624ceeb74430a`）。code_tests を見る最初のイメージ。S9c の本番が `sha-bb73a2b` のまま進むなら、S10 のデプロイ（deploy.md の 9）でこれ以降に入れ替える。
+- **本番**（S9c の後、ユーザーの確認を取る）: deploy.md の 9（migration → `GRANT SELECT, UPDATE ON code_tests` → worker のイメージ → backend の API と frontend の画面）。
 
 ## 次にやること
 - S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。
