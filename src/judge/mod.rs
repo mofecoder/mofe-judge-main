@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod code_test;
 pub mod job;
+pub mod knockout;
 pub mod method;
 pub mod pipeline;
 pub mod program;

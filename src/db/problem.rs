@@ -14,6 +14,8 @@ pub struct Problem {
     /// ミリ秒。
     pub execution_time_limit: i32,
     pub checker_path: String,
+    /// TLE ノックアウトを使えるか（NULL は既定。`judge::knockout::enabled`）
+    pub tle_knockout: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +28,8 @@ impl Db {
     pub async fn problem(&self, problem_id: i64) -> Result<Problem> {
         super::timed(async {
             let row = sqlx::query!(
-                "SELECT uuid, execution_time_limit, checker_path FROM problems WHERE id = ?",
+                "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`
+                 FROM problems WHERE id = ?",
                 problem_id
             )
             .fetch_one(&self.pool)
@@ -40,6 +43,7 @@ impl Db {
                     .checker_path
                     .filter(|p| !p.is_empty())
                     .unwrap_or_else(|| DEFAULT_CHECKER_PATH.into()),
+                tle_knockout: row.tle_knockout,
             })
         })
         .await

@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, user_id, problem_id, path, lang, status, judge_attempts, output_capture\n             FROM submissions\n             WHERE judge_token = ? AND deleted_at IS NULL\n             FOR UPDATE",
+  "query": "SELECT id, user_id, problem_id, path, lang, status, judge_attempts, output_capture,\n                    tle_knockout AS `tle_knockout: bool`\n             FROM submissions\n             WHERE judge_token = ? AND deleted_at IS NULL\n             FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -130,6 +130,22 @@
             "name": "output_capture"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "tle_knockout: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.submissions",
+            "name": "tle_knockout"
+          }
+        }
       }
     ],
     "parameters": {
@@ -143,8 +159,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "f7c8bfbc485a014d55a9240acd0a72478052ddf662cab9034bd24898349f492c"
+  "hash": "d7df3a6dd3ae682f631fc45706dc443f7413ad0919d91358e32e096ab411ae0f"
 }

@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use super::capture::Capture;
 use super::code_test;
 use super::job::{CodeTestDbReporter, Reporter, Stage, SubmissionReporter};
+use super::knockout::{self, Knockout};
 use super::method::{Batch, Case, CaseContext, CaseResult, JudgeMethod};
 use super::program;
 use super::runner::{Cancel, CancelReason, JudgeError, Runner};
@@ -88,6 +89,8 @@ pub struct Plan<'a> {
     pub method: JudgeMethod,
     /// 何を保存するか（S7b）
     pub capture: Capture,
+    /// 問題の TLE ノックアウトの設定（`problems.tle_knockout`。NULL は既定）
+    pub problem_tle_knockout: Option<bool>,
 }
 
 /// 1件の判定がどう終わったか（ログとテスト用）。
@@ -312,6 +315,7 @@ async fn run_submission(
     runner: &Runner,
 ) -> Result<Option<String>, JudgeError> {
     let sets = judge.db.testcase_sets(job.problem_id).await?;
+    let knockout_sets = job.tle_knockout.then(|| sets.clone());
     let mut reporter = SubmissionReporter::new(&judge.db, &job.lease, sets, judge.outputs.as_ref());
     reporter.stage(Stage::Compiling).await?;
     // 保存先が無ければ、列の値によらず保存しない。
@@ -329,7 +333,10 @@ async fn run_submission(
         capture,
     )
     .await?;
-    execute(runner, slot, &plan, &mut reporter).await?;
+    let knockout = knockout_sets
+        .filter(|sets| knockout::enabled(job.tle_knockout, plan.problem_tle_knockout, sets))
+        .map(|sets| Knockout::new(&sets));
+    execute(runner, slot, &plan, knockout, &mut reporter).await?;
     Ok(reporter.internal_error().map(str::to_string))
 }
 
@@ -391,6 +398,7 @@ pub async fn prepare_plan<'a>(
         cases,
         method,
         capture,
+        problem_tle_knockout: problem.tle_knockout,
     })
 }
 
@@ -464,10 +472,12 @@ pub async fn compile_source(
 }
 
 /// コンパイル → ケースごとの実行と記録 → finish。ジョブの種類によらない。
+/// `knockout` があれば、TLE の後は部分点が得られなくなったケースを飛ばす（結果を書かない）。
 pub async fn execute<R: Reporter>(
     runner: &Runner,
     slot: &Slot<'_>,
     plan: &Plan<'_>,
+    mut knockout: Option<Knockout>,
     reporter: &mut R,
 ) -> Result<(), JudgeError> {
     let lang = plan.lang;
@@ -489,9 +499,20 @@ pub async fn execute<R: Reporter>(
     };
     let mut results: Vec<(Case, CaseResult)> = Vec::with_capacity(plan.cases.len());
     let mut worst = JudgeStatus::AC;
+    let mut skipped = 0usize;
     for case in &plan.cases {
+        if knockout
+            .as_ref()
+            .is_some_and(|k| !k.should_run(case.testcase_id))
+        {
+            skipped += 1;
+            continue;
+        }
         let outcome = plan.method.execute(&cx, case).await?;
         let r = outcome.result;
+        if let Some(k) = &mut knockout {
+            k.record(case.testcase_id, r.status);
+        }
         reporter.testcase(case, &r, &outcome.outputs).await?;
         let next = worst.worse(r.status);
         if next != worst {
@@ -499,6 +520,13 @@ pub async fn execute<R: Reporter>(
             reporter.provisional(worst).await?;
         }
         results.push((case.clone(), r));
+    }
+    if skipped > 0 {
+        tracing::info!(
+            skipped,
+            ran = results.len(),
+            "TLE ノックアウトでテストケースを飛ばした"
+        );
     }
     reporter.finish(&results).await
 }

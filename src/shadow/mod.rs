@@ -73,6 +73,8 @@ pub enum SkipReason {
     Lang,
     /// 旧ジャッジの testcase_results のテストケースと、今のテストケースが違う
     TestcasesChanged,
+    /// TLE ノックアウトを選んだ提出（新しいジャッジだけが判定する。shadow は全部のケースを実行する）
+    TleKnockout,
 }
 
 impl SkipReason {
@@ -81,6 +83,7 @@ impl SkipReason {
             Self::OldStatus => "old_status",
             Self::Lang => "lang",
             Self::TestcasesChanged => "testcases_changed",
+            Self::TleKnockout => "tle_knockout",
         }
     }
 }
@@ -432,6 +435,10 @@ async fn shadow_one(
         line.skip = Some(SkipReason::OldStatus);
         return Some(line);
     }
+    if s.tle_knockout {
+        line.skip = Some(SkipReason::TleKnockout);
+        return Some(line);
+    }
     let Some(lang) = judge.languages.find(&s.lang).filter(|l| l.active) else {
         line.skip = Some(SkipReason::Lang);
         return Some(line);
@@ -475,7 +482,7 @@ async fn shadow_one(
         .await?;
         line.time_limit_ms = Some(plan.limits.time_limit_ms);
         let mut reporter = ShadowReporter::new(sets);
-        execute(&runner, &slot, &plan, &mut reporter).await?;
+        execute(&runner, &slot, &plan, None, &mut reporter).await?;
         Ok::<_, JudgeError>(reporter.into_result())
     }
     .await;

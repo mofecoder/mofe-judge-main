@@ -7,9 +7,11 @@ use std::time::Duration;
 use mofe_judge_worker::gojudge::Client;
 use mofe_judge_worker::judge::capture::{Capture, Captured};
 use mofe_judge_worker::judge::job::{Reporter, Stage};
+use mofe_judge_worker::judge::knockout::Knockout;
 use mofe_judge_worker::judge::method::{Batch, Case, CaseResult, JudgeMethod};
 use mofe_judge_worker::judge::pipeline::{Plan, Slot, execute};
 use mofe_judge_worker::judge::runner::{Cancel, JudgeError, Runner};
+use mofe_judge_worker::judge::scoring::{AggregateType, TestcaseSet};
 use mofe_judge_worker::judge::status::JudgeStatus;
 use mofe_judge_worker::lang::LanguagesFile;
 use mofe_judge_worker::lang::request::RunLimits;
@@ -155,6 +157,7 @@ fn batch_plan<'a>(langs: &'a LanguagesFile, capture: Capture) -> Plan<'a> {
             checker: "/cache/checker/abc".into(),
         }),
         capture,
+        problem_tle_knockout: None,
     }
 }
 
@@ -198,6 +201,7 @@ async fn batch_cases_are_reported_in_order() {
             checker: "/cache/checker/abc".into(),
         }),
         capture: Capture::none(),
+        problem_tle_knockout: None,
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
@@ -209,6 +213,7 @@ async fn batch_cases_are_reported_in_order() {
             pool: &pool,
         },
         &plan,
+        None,
         &mut rec,
     )
     .await
@@ -229,6 +234,78 @@ async fn batch_cases_are_reported_in_order() {
     assert_eq!(runner.tracked(), 0);
 }
 
+/// TLE ノックアウト: 02 が TLE。04 だけを含む集合は 02 も含むので飛ばし、03 は実行する。
+#[tokio::test]
+async fn knockout_skips_cases_that_cannot_score() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/run"))
+        .respond_with(|req: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            let cmd = &body["cmd"][0];
+            let resp = if cmd["args"][0] == "./checker" {
+                json!([{"status":"Accepted","exitStatus":0,
+                        "files":{"stdout":"","stderr":"ok"}}])
+            } else if cmd["files"][0]["src"].as_str().unwrap().contains("/02.") {
+                json!([{"status":"Time Limit Exceeded","exitStatus":0,"time":1_100_000_000,
+                        "runTime":1_100_000_000,"memory":2_048_000,"files":{"stderr":""},
+                        "fileIds":{"stdout":"OUT"}}])
+            } else {
+                json!([{"status":"Accepted","exitStatus":0,"time":3_000_000,"runTime":3_000_000,
+                        "memory":2_048_000,"files":{"stderr":""},"fileIds":{"stdout":"OUT"}}])
+            };
+            ResponseTemplate::new(200).set_body_json(resp)
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let langs = languages();
+    let mut plan = batch_plan(&langs, Capture::none());
+    plan.cases.push(Case {
+        testcase_id: 4,
+        name: "04".into(),
+        input: "/cache/tc/u/04.1.in".into(),
+        answer: "/cache/tc/u/04.1.out".into(),
+    });
+    let set = |points, ids: &[i64]| TestcaseSet {
+        id: 0,
+        points,
+        aggregate: AggregateType::None,
+        testcase_ids: ids.to_vec(),
+    };
+    let sets = [set(50, &[1, 2, 4]), set(50, &[1, 3])];
+    let pool = CorePool::new([]);
+    let slot = Slot {
+        core: 3,
+        pool: &pool,
+    };
+    let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+    let mut rec = Recorder::default();
+    execute(&runner, &slot, &plan, Some(Knockout::new(&sets)), &mut rec)
+        .await
+        .unwrap();
+    assert_eq!(
+        rec.0,
+        [
+            "stage Running",
+            "testcase 01 AC None 3ms 2000KB",
+            "testcase 02 TLE Some(0) 1100ms 2000KB",
+            "provisional TLE",
+            "testcase 03 AC None 3ms 2000KB",
+            "finish 3",
+        ]
+    );
+    // ノックアウトしなければ全部実行する。
+    let mut rec = Recorder::default();
+    execute(&runner, &slot, &plan, None, &mut rec)
+        .await
+        .unwrap();
+    assert_eq!(rec.0.last().unwrap(), "finish 4");
+}
+
 #[tokio::test]
 async fn compile_error_stops_before_running() {
     let server = server(json!([{"status":"Nonzero Exit Status","exitStatus":1,
@@ -247,6 +324,7 @@ async fn compile_error_stops_before_running() {
             checker: "/cache/checker/abc".into(),
         }),
         capture: Capture::none(),
+        problem_tle_knockout: None,
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default())
@@ -259,6 +337,7 @@ async fn compile_error_stops_before_running() {
             pool: &pool,
         },
         &plan,
+        None,
         &mut rec,
     )
     .await
@@ -291,6 +370,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
             checker: "/cache/checker/abc".into(),
         }),
         capture: Capture::none(),
+        problem_tle_knockout: None,
     };
     let pool = CorePool::new([5]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
@@ -302,6 +382,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
             pool: &pool,
         },
         &plan,
+        None,
         &mut rec,
     )
     .await
@@ -337,6 +418,7 @@ async fn capture_all_passes_streams() {
             pool: &pool,
         },
         &plan,
+        None,
         &mut rec,
     )
     .await
@@ -378,6 +460,7 @@ async fn capture_none_takes_nothing() {
             pool: &pool,
         },
         &plan,
+        None,
         &mut rec,
     )
     .await

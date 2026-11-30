@@ -13,6 +13,8 @@ pub struct ShadowSubmission {
     pub point: Option<i32>,
     pub execution_time: Option<i32>,
     pub execution_memory: Option<i32>,
+    /// TLE ノックアウトを選んだ提出（比べない）
+    pub tle_knockout: bool,
 }
 
 /// 旧ジャッジが書いた testcase_results の1行。
@@ -35,7 +37,8 @@ impl Db {
         super::timed(async {
             let rows = sqlx::query_as!(
                 ShadowSubmission,
-                "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory
+                "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory,
+                        tle_knockout AS `tle_knockout: bool`
                  FROM submissions
                  WHERE deleted_at IS NULL AND id BETWEEN ? AND ?
                  ORDER BY id

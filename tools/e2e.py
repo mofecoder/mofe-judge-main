@@ -146,18 +146,19 @@ def seed():
             )
         checker_path = p.get("checker_path")
         upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
+        knockout = {True: "TRUE", False: "FALSE"}.get(p.get("tle_knockout"), "NULL")
         stmts.append(
             "INSERT INTO problems (id, uuid, contest_id, difficulty, statement, `constraints`, input_format,"
-            " output_format, checker_path, execution_time_limit, created_at, updated_at) VALUES"
+            " output_format, checker_path, execution_time_limit, tle_knockout, created_at, updated_at) VALUES"
             f" ({p['id']}, {q(p['uuid'])}, {contests.get(p.get('contest'), 'NULL')}, 'e2e', '', '', '', '',"
-            f" {q(checker_path) if checker_path else 'NULL'}, {p['time_limit']}, NOW(6), NOW(6));"
+            f" {q(checker_path) if checker_path else 'NULL'}, {p['time_limit']}, {knockout}, NOW(6), NOW(6));"
         )
         ids = {}
         for name in p["testcases"]:
             tc_id += 1
             ids[name] = tc_id
             for kind, d in (("input", "in"), ("output", "out")):
-                upload(TESTCASE_BUCKET, f"{p['uuid']}/{kind}/{name}", (E2E / "problems" / p["name"] / d / name).read_bytes())
+                upload(TESTCASE_BUCKET, f"{p['uuid']}/{kind}/{name}", (E2E / "problems" / p.get("files", p["name"]) / d / name).read_bytes())
             stmts.append(
                 f"INSERT INTO testcases (id, problem_id, name, created_at, updated_at)"
                 f" VALUES ({tc_id}, {p['id']}, {q(name)}, NOW(6), NOW(6));"
@@ -181,9 +182,11 @@ def seed():
         # 先に並べたケースほど古い（先に確保される）。
         age = n - c["id"] + 1
         capture = q(c["output_capture"]) if "output_capture" in c else "NULL"
+        knockout = "TRUE" if c.get("tle_knockout") else "FALSE"
         stmts.append(
-            "INSERT INTO submissions (id, user_id, problem_id, path, status, lang, output_capture, created_at, updated_at)"
-            f" VALUES ({c['id']}, 1, {p['id']}, {q(path)}, 'WJ', {q(c['lang'])}, {capture},"
+            "INSERT INTO submissions (id, user_id, problem_id, path, status, lang, output_capture, tle_knockout,"
+            " created_at, updated_at)"
+            f" VALUES ({c['id']}, 1, {p['id']}, {q(path)}, 'WJ', {q(c['lang'])}, {capture}, {knockout},"
             f" NOW(6) - INTERVAL {age} SECOND, NOW(6) - INTERVAL {age} SECOND);"
         )
     code_tests = load_code_tests()
@@ -224,6 +227,17 @@ def rows():
             " FROM submissions s ORDER BY s.id"
         )
     }
+
+
+def ran_testcases(sid):
+    """提出の testcase_results のテストケースの名前（名前順）。"""
+    return [
+        r[0]
+        for r in sql(
+            "SELECT t.name FROM testcase_results r JOIN testcases t ON t.id = r.testcase_id"
+            f" WHERE r.submission_id = {sid} ORDER BY t.name"
+        )
+    ]
 
 
 def code_test_rows():
@@ -416,6 +430,13 @@ def verify():
             notes.extend(output_problems)
         elif "output_capture" in c:
             notes.append(f"出力 {len(c['outputs']['streams'])} ストリーム × {results} 件")
+        if "ran" in c:
+            ran = ran_testcases(c["id"])
+            if ran == c["ran"]:
+                notes.append(f"TLE ノックアウト: {'、'.join(ran)} を実行")
+            else:
+                ok = False
+                notes.append(f"実行したケース {ran}（期待 {c['ran']}）")
         if c.get("rejudge"):
             if c["id"] in state["rejudged"]:
                 notes.append("判定中にリジャッジ")
@@ -532,6 +553,9 @@ def shadow():
     subprocess.run(COMPOSE + ["--profile", "worker", "stop", "worker"], check=True)
     before = db_snapshot()
     ie = sorted(sid for sid, r in before["rows"].items() if r[1] == "IE")
+    # TLE ノックアウトを選んだ提出も比べない（shadow は全部のケースを実行するため）。
+    knockout = sorted(c["id"] for c in cases if c.get("tle_knockout"))
+    uncompared = sorted(ie + knockout)
 
     run = COMPOSE + ["--profile", "worker", "run", "--rm", "-T", "--no-deps"]
     url = f"mysql://{SHADOW_USER}:{SHADOW_PASSWORD}@{DB_TLS}"
@@ -557,10 +581,10 @@ def shadow():
     judged = [line for line in lines if line["skip"] is None and line["error"] is None]
     skipped = sorted(line["id"] for line in lines if line["skip"] is not None)
     errors = [(line["id"], line["error"]) for line in lines if line["error"] is not None]
-    if len(judged) != n - len(ie):
-        problems.append(f"判定した数 {len(judged)}（IE 以外は {n - len(ie)}）")
-    if skipped != ie:
-        problems.append(f"比べない提出 {skipped}（IE の提出は {ie}）")
+    if len(judged) != n - len(uncompared):
+        problems.append(f"判定した数 {len(judged)}（IE と TLE ノックアウト以外は {n - len(uncompared)}）")
+    if skipped != uncompared:
+        problems.append(f"比べない提出 {skipped}（IE の提出は {ie}、TLE ノックアウトは {knockout}）")
     if errors:
         problems.append(f"エラー {errors}")
     left = gojudge_files()
@@ -577,7 +601,7 @@ def shadow():
             f.write(f"### shadow（e2e の提出を自分自身と比べる）\n\n{text}\n")
     if problems:
         sys.exit("shadow: " + "、".join(problems))
-    print(f"shadow: 判定 {len(judged)} 件、比べない {len(skipped)} 件（IE）、「それ以外」0 件、DB は変わっていない")
+    print(f"shadow: 判定 {len(judged)} 件、比べない {len(skipped)} 件（IE、TLE ノックアウト）、「それ以外」0 件、DB は変わっていない")
 
 
 # ---- stop と resilience（S9c）: seed の提出の後ろに提出を足して使う ----

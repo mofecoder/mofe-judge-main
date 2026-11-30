@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT uuid, execution_time_limit, checker_path FROM problems WHERE id = ?",
+  "query": "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`\n                 FROM problems WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -50,6 +50,22 @@
             "name": "checker_path"
           }
         }
+      },
+      {
+        "ordinal": 3,
+        "name": "tle_knockout: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "tle_knockout"
+          }
+        }
       }
     ],
     "parameters": {
@@ -58,8 +74,9 @@
     "nullable": [
       true,
       false,
+      true,
       true
     ]
   },
-  "hash": "a400ffdf636b2c74c58f1024d0685b139d0d5065ddbbec8182c869f75b53de93"
+  "hash": "ddf1096973273a7ca2263a9005f3aff45ffc877b96b73c7f44ca795492267e40"
 }

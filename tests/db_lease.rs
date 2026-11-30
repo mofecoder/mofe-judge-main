@@ -392,10 +392,14 @@ async fn reads_problem_and_testcases() {
     assert_eq!(problem.uuid, "uuid-1");
     assert_eq!(problem.execution_time_limit, 1500);
     assert_eq!(problem.checker_path, DEFAULT_CHECKER_PATH);
-    assert_eq!(
-        db.problem(p2).await.unwrap().checker_path,
-        "checker_sources/custom.cpp"
-    );
+    assert_eq!(problem.tle_knockout, None);
+    t.exec(&format!(
+        "UPDATE problems SET tle_knockout = FALSE WHERE id = {p2}"
+    ))
+    .await;
+    let problem = db.problem(p2).await.unwrap();
+    assert_eq!(problem.checker_path, "checker_sources/custom.cpp");
+    assert_eq!(problem.tle_knockout, Some(false));
     let names: Vec<_> = db
         .testcases(p1)
         .await

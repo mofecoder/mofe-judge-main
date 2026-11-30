@@ -9,6 +9,8 @@
 #   testcases   テストケースの名前（id 順）
 #   sets        testcase_sets（aggregate: 0 None、1 Sum、2 Max、3 Min）
 #   contest     コンテストの slug（省くとコンテストに属さない）。IE の通知のリンクに使う（S7c）
+#   files       テストケースのディレクトリ（tests/e2e/problems/<files>）。省くと name
+#   tle_knockout  problems.tle_knockout（true / false。省くと NULL = 既定）
 #   （S12 で judge_type と interactor を足す）
 #
 # [[case]]
@@ -24,6 +26,8 @@
 #     truncated  途中まで（truncated: true）のストリーム。ほかは false
 #     saved      { stream = バイト数 }。保存したバイト数
 #     contains   { "<testcase>" = { stream = "文字列" } }。保存した中身に含まれる文字列
+#   tle_knockout  true なら submissions.tle_knockout = TRUE（TLE ノックアウト）
+#   ran      実行したテストケースの名前（testcase_results のテストケース。省くと確かめない）
 #   notify   true なら IE の通知が Discord（e2e では webhook サービス）にちょうど1回届くこと（S7c）。
 #            ほかのケースの提出は通知に出てこないこと
 
@@ -60,6 +64,49 @@ contest = "e2e-contest"
 testcases = ["01"]
 sets = [
   { name = "all", points = 100, aggregate = 0, sample = false, testcases = ["01"] },
+]
+
+# TLE ノックアウト。knockout.cpp は 02 が TLE、03 が WA、ほかは AC。点はどれも B の 30。
+# ノックアウトすると 02 の TLE の後は、まだ点が得られる集合（A は 03 の WA まで、B）のケースだけ実行する。
+[[problem]]
+name = "knockout"
+uuid = "e2e-knockout"
+time_limit = 1000
+checker = "wcmp.cpp"
+testcases = ["01", "02", "03", "04", "05", "06"]
+sets = [
+  { name = "sample", points = 0, aggregate = 0, sample = true, testcases = ["01"] },
+  { name = "A", points = 20, aggregate = 0, sample = false, testcases = ["01", "03", "04"] },
+  { name = "B", points = 30, aggregate = 0, sample = false, testcases = ["01", "05"] },
+  { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
+]
+
+# 問題でノックアウトを無効にした。
+[[problem]]
+name = "knockout_disabled"
+uuid = "e2e-knockout"
+files = "knockout"
+time_limit = 1000
+checker = "wcmp.cpp"
+tle_knockout = false
+testcases = ["01", "02", "03", "04", "05", "06"]
+sets = [
+  { name = "B", points = 30, aggregate = 0, sample = false, testcases = ["01", "05"] },
+  { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
+]
+
+# 合計の集合があるので、既定（NULL）では無効。
+[[problem]]
+name = "knockout_sum"
+uuid = "e2e-knockout"
+files = "knockout"
+time_limit = 1000
+checker = "wcmp.cpp"
+testcases = ["01", "02", "03", "04", "05", "06"]
+sets = [
+  { name = "S", points = 0, aggregate = 1, sample = false, testcases = ["01", "03", "04"] },
+  { name = "B", points = 30, aggregate = 0, sample = false, testcases = ["01", "05"] },
+  { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
 ]
 
 # 判定中のリジャッジは最初に置く（すぐ確保され、途中でリジャッジできるように）。
@@ -248,6 +295,50 @@ status = "IE"
 point = "NULL"
 results = 0
 notify = true
+
+# TLE ノックアウト。04 と 06 は点の得られない集合にしか無いので実行しない。
+[[case]]
+name = "knockout"
+problem = "knockout"
+lang = "cpp23"
+source = "knockout.cpp"
+status = "WA"
+point = 30
+results = 4
+tle_knockout = true
+ran = ["01", "02", "03", "05"]
+
+# 選ばなければ全部実行する（点は同じ）。
+[[case]]
+name = "knockout_not_chosen"
+problem = "knockout"
+lang = "cpp23"
+source = "knockout.cpp"
+status = "WA"
+point = 30
+results = 6
+
+# 問題で無効なら、選んでも全部実行する。
+[[case]]
+name = "knockout_problem_disabled"
+problem = "knockout_disabled"
+lang = "cpp23"
+source = "knockout.cpp"
+status = "WA"
+point = 30
+results = 6
+tle_knockout = true
+
+# 合計の集合がある問題は既定で無効。
+[[case]]
+name = "knockout_sum_default"
+problem = "knockout_sum"
+lang = "cpp23"
+source = "knockout.cpp"
+status = "WA"
+point = 30
+results = 6
+tle_knockout = true
 
 # コードテスト（S10）。code_tests の行を足すだけでケースを増やせる。提出より先に確保される。
 #

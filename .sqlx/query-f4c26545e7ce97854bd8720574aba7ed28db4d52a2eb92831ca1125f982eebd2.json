@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory\n                 FROM submissions\n                 WHERE deleted_at IS NULL AND id BETWEEN ? AND ?\n                 ORDER BY id\n                 LIMIT ?",
+  "query": "SELECT id, problem_id, path, lang, status, point, execution_time, execution_memory,\n                        tle_knockout AS `tle_knockout: bool`\n                 FROM submissions\n                 WHERE deleted_at IS NULL AND id BETWEEN ? AND ?\n                 ORDER BY id\n                 LIMIT ?",
   "describe": {
     "columns": [
       {
@@ -130,6 +130,22 @@
             "name": "execution_memory"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "tle_knockout: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 1
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.submissions",
+            "name": "tle_knockout"
+          }
+        }
       }
     ],
     "parameters": {
@@ -143,8 +159,9 @@
       false,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "84613a6b267f90f7ad9aebb97098f97439e14b25da104256d654fa63c89404c0"
+  "hash": "f4c26545e7ce97854bd8720574aba7ed28db4d52a2eb92831ca1125f982eebd2"
 }

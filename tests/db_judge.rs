@@ -400,7 +400,7 @@ async fn register_heartbeat_and_bench() {
     t.drop_db().await;
 }
 
-/// 確保した提出の output_capture を読む（S7b）。
+/// 確保した提出の output_capture（S7b）と tle_knockout を読む。
 #[tokio::test]
 async fn acquire_reads_output_capture() {
     let t = test_db!();
@@ -408,16 +408,19 @@ async fn acquire_reads_output_capture() {
     let plain = t.insert_submission(p, "WJ", 20).await;
     let debug = t.insert_submission(p, "WJ", 10).await;
     t.exec(&format!(
-        "UPDATE submissions SET output_capture = 'all' WHERE id = {debug}"
+        "UPDATE submissions SET output_capture = 'all', tle_knockout = TRUE WHERE id = {debug}"
     ))
     .await;
     let db = t.db("w");
     let a = acquired(db.acquire().await.unwrap());
     let b = acquired(db.acquire().await.unwrap());
-    assert_eq!((a.lease.id, a.output_capture), (plain, None));
     assert_eq!(
-        (b.lease.id, b.output_capture.as_deref()),
-        (debug, Some("all"))
+        (a.lease.id, a.output_capture, a.tle_knockout),
+        (plain, None, false)
+    );
+    assert_eq!(
+        (b.lease.id, b.output_capture.as_deref(), b.tle_knockout),
+        (debug, Some("all"), true)
     );
     t.drop_db().await;
 }
@@ -664,6 +667,7 @@ async fn shadow_reads_submissions_and_results() {
     t.exec(&format!(
         "UPDATE submissions SET point = 100, execution_time = 15, execution_memory = 3000 WHERE id = {a};
          UPDATE submissions SET deleted_at = NOW(6) WHERE id = {deleted};
+         UPDATE submissions SET tle_knockout = TRUE WHERE id = {c};
          INSERT INTO testcase_results (submission_id, testcase_id, status, execution_time,
                                        execution_memory, created_at, updated_at, deleted_at) VALUES
            ({a}, 12, 'AC', 15, 3000, NOW(6), NOW(6), NULL),
@@ -686,9 +690,11 @@ async fn shadow_reads_submissions_and_results() {
             point: Some(100),
             execution_time: Some(15),
             execution_memory: Some(3000),
+            tle_knockout: false,
         }
     );
     assert_eq!(subs[1].point, None);
+    assert!(subs[2].tle_knockout);
     // 範囲と件数の上限。
     let ids: Vec<i64> = db
         .shadow_submissions(b, c, 1)

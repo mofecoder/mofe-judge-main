@@ -176,8 +176,30 @@
 - **パイプライン**（段階 B）: `pipeline::judge_code_test`。lease の延長、SIGTERM の abandon、後片付け、Fatal の IE は `run_leased` で提出と共有する。書き先は `job::CodeTestDbReporter`（CP、WIP、CE、結果）。CE の `compile_error` は 65,535 バイト以内に文字の境目で切り、BMP の外の文字はそのまま（code_tests は utf8mb4。提出の compile_error と違う）。言語が無いか active でないとき、ソースが GCS に無いときは Fatal（IE と通知）。
 - **e2e**（段階 B）: `tests/e2e/cases.toml` の `[[code_test]]`（9 件。cpp23 と python で OK、stdin を返す、100,000 文字を超える stdout、終了コード 3 とシグナルの RE、TLE、OLE、CE、無い言語の IE と通知）。`tools/e2e.py` の seed / wait / verify は常に流す（e2e.yml は変えない）。worker のユーザーの権限に `SELECT, UPDATE ON code_tests`。shadow の「DB が変わらない」の CHECKSUM に code_tests を足した。`tools/e2e.py` の `mysql` は `--default-character-set=utf8mb4`（付けないと latin1 になり、seed の日本語が二重に符号化される）。IE の通知は最初の1通の後 60 秒まとめるので、verify は通知を 75 秒まで待つ（コードテストの IE が先に届くと、提出の IE は 60 秒後の2通目になる）。
 
+## TLE ノックアウト
+提出ごとに選べる（デバッグ提出と同じく提出の列。選べるのは提出できる人全員）。TLE が出たら、部分点が得られなくなったケースを実行せずに終える。judge（worker）は済ませた。backend と frontend は下の依頼（プロンプトは別に渡す）。**本番の順番**: migration → この変更を含む worker のイメージ → backend と frontend。**この変更を含む worker は列が無いと確保で失敗する**ので、migration より先に入れ替えない（入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。
+
+### 規則（ユーザーの決定）
+- 最初の TLE までは全部実行する（TLE の前の WA などでは打ち切らない）。
+- TLE の後は、ケースを含む集合のうち「集合 ⊆ AC のケース ∪ 実行していないケース」のものが1つでもあれば実行し、無ければ飛ばす。どの集合にも属さないケースは飛ばす。点が 0 の集合（サンプルなど）も、条件を満たせば実行する。
+- 合計・最大・最小の集合も同じ規則（飛ばしたケースの点が失われることがある）。そのため、問題の設定が既定（NULL）のときは、集計が合計・最大・最小の集合が1つでもあれば無効。問題で明示的に有効にしたときは使い、frontend が警告を出す。
+- 飛ばしたケースの testcase_results は書かない。採点は結果の無いケースとして扱う（今の `scoring` のまま）。通常の集合だけの問題では、点はノックアウトしないときと同じ。最終結果は実行したケースの中で最も悪いもの（飛ばしたケースが WA になるはずでも TLE と出ることがある）。
+
+### backend への依頼（backend のセッションが読む）
+- **migration**: `submissions.tle_knockout`（boolean、NOT NULL、既定 false）、`problems.tle_knockout`（boolean、NULL 可。NULL は既定）。judge の `tests/schema/schema.sql` には手で足してある（`tinyint(1) NOT NULL DEFAULT '0'` と `tinyint(1) DEFAULT NULL`、どちらも表の最後）。当てたらコミット ID を judge のセッションに伝える（`tools/dump-schema.sh` で作り直す）。
+- **問題で使えるか**（worker の `knockout::enabled` と同じ）: `problems.tle_knockout` が true / false ならそれ。NULL なら、削除されていない testcase_sets の aggregate_type がすべて `all`（0）なら true（集合が無くても true）。
+- **提出**: `POST …/submit` に `?tle_knockout=1`。問題で使えて、lang が旧ジャッジの項目でないときだけ true を保存する。旧ジャッジの言語なら 422「旧ジャッジの言語では TLE ノックアウトを使えません。」（旧ジャッジは列を読まない）。問題で使えないときは 422 にせず false で保存する（画面が古いだけなので）。worker は判定のときに問題の設定と合わせてもう一度決める（リジャッジの前に問題で無効にしたときなど）。リジャッジは列を変えない。
+- **提出の詳細**: 今は `r_count < t_count` で結果を隠すが、ノックアウトした提出は判定が終わっても件数が足りない。`tle_knockout` で、判定が終わっている（`judge_token` が NULL で、status が WJ / WR / CP / WIP でない）なら隠さない。飛ばしたケース（結果の無いケース）を返し、集合ごとの集計でも数える。`tleKnockout` を提出の一覧と詳細に返す。
+- **問題の管理**: `tle_knockout`（true / false / null）を更新できるようにし、管理の API で生の値と、既定の値（集合から決まるもの）と、実際に使えるかを返す。コンテストの問題（task）の API で、実際に使えるかを返す。
+
+### worker の決めたこと
+- **読む列**: `submissions.tle_knockout`（確保のとき）、`problems.tle_knockout`（準備のとき）。権限は今のまま（表の SELECT）。
+- **コード**: `judge::knockout`（`enabled`、`default_for`、`Knockout`）。`pipeline::execute` が `Option<Knockout>` を受け取り、飛ばすケースは実行も記録もしない。`Plan.problem_tle_knockout`。条件は「AC 以外の結果が出たケースを含まない集合がある」と同じ（飛ばしたケースを含む集合は、その時点ですでに条件を満たさない）。
+- **shadow 比較**: `tle_knockout` を選んだ提出は比べない（`SkipReason::TleKnockout`、`tle_knockout`）。shadow は全部のケースを実行するため。旧ジャッジの提出はどれも false。
+- **e2e**: 問題 `knockout`（02 が TLE、03 が WA）と、問題で無効・合計の集合がある問題。提出 4 件（ノックアウトする、選ばない、問題で無効、合計で既定の無効）。`ran` で実行したケースを確かめる。問題の `files` でテストケースのディレクトリを共有する。
+
 ## e2e とテスト
-- **e2e**（S7、S7c、S9c）: `tools/e2e.sh`（証明書を作り（`tools/gen-test-certs.sh`）、compose の起動と後片付け）と `tools/e2e.py`（標準ライブラリだけ。DB は `docker compose exec mysql` の `mysql`（root）、GCS は fake-gcs の 4453 番、go-judge は 5051 番で fileId が残っていないことを見る）。ケースは `tests/e2e/cases.toml`（今 提出 18 件、コードテスト 9 件。S12 は行と問題を足す）。worker は `images/worker/Dockerfile`（rust:1-trixie でビルドし debian:trixie-slim に languages.toml と置く。S9 の worker イメージの元）。e2e の webhook は compose の `webhook` サービス（`tools/e2e.py webhook`、`E2E_WEBHOOK_PORT` 既定 4460 の `GET /received`）。e2e.yml は `SANDBOX=prod`。DB は本番と同じく IP でつなぐので、compose.e2e.yaml の mysql に固定の IP（172.30.99.10。証明書の SAN もこの IP）を付ける。worker は手順書の当日 10 と同じ role と権限を持つ REQUIRE SSL のユーザー（seed が作る）で `verify_identity` の URL を使う（手順書の権限が足りていることも確かめられる）。shadow の読み取り専用のユーザーも REQUIRE SSL。
+- **e2e**（S7、S7c、S9c）: `tools/e2e.sh`（証明書を作り（`tools/gen-test-certs.sh`）、compose の起動と後片付け）と `tools/e2e.py`（標準ライブラリだけ。DB は `docker compose exec mysql` の `mysql`（root）、GCS は fake-gcs の 4453 番、go-judge は 5051 番で fileId が残っていないことを見る）。ケースは `tests/e2e/cases.toml`（今 提出 22 件（TLE ノックアウトの 4 件を含む）、コードテスト 9 件。S12 は行と問題を足す）。worker は `images/worker/Dockerfile`（rust:1-trixie でビルドし debian:trixie-slim に languages.toml と置く。S9 の worker イメージの元）。e2e の webhook は compose の `webhook` サービス（`tools/e2e.py webhook`、`E2E_WEBHOOK_PORT` 既定 4460 の `GET /received`）。e2e.yml は `SANDBOX=prod`。DB は本番と同じく IP でつなぐので、compose.e2e.yaml の mysql に固定の IP（172.30.99.10。証明書の SAN もこの IP）を付ける。worker は手順書の当日 10 と同じ role と権限を持つ REQUIRE SSL のユーザー（seed が作る）で `verify_identity` の URL を使う（手順書の権限が足りていることも確かめられる）。shadow の読み取り専用のユーザーも REQUIRE SSL。
 - **e2e の段**（S9c）: `SHADOW=1`（S9b）、`STOP=1`（判定中の worker を止める。Spot の回収の再現。`tests/e2e/sources/slow_compile.cpp` は constexpr の評価でコンパイルに約 16 秒（Mac）かかる）、`RESILIENCE=1`（判定中に `docker compose restart mysql`、`docker compose pause mysql` を 60 秒。worker が止まったままにならず、判定し終えて heartbeat が戻ることを確かめる）。
 - **結合テスト**（S6、S9c）: `tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL`、`MOFE_TEST_GCS_ENDPOINT` を付けて `cargo test`。環境変数が無ければ skip。worker.yml の integration は mysql:8.4 で db_lease、db_judge、db_tls、storage_gcs と `cargo sqlx prepare --check -- --all-targets`。
 
