@@ -357,6 +357,28 @@ async fn flush_sends_pending_now() {
     assert_eq!(rec.sent().len(), 2);
 }
 
+/// コードテスト（S10）の IE は、サイトの URL があってもリンクと問題 ID を付けない。提出と同じ通知にまとめる。
+#[tokio::test(start_paused = true)]
+async fn code_test_ie_has_no_link() {
+    let rec = Recorder::new();
+    let (n, _task) = Notifier::spawn(rec.clone(), "judge-1", "https://mofe.example", BATCH_WINDOW);
+    n.code_test_internal_error(7, "言語 `x` が無いか、使えない");
+    advance(1).await;
+    n.internal_error(8, Some(10), Some("con"), "a");
+    n.code_test_internal_error(9, "b");
+    advance(61).await;
+    let sent = rec.sent();
+    assert_eq!(sent.len(), 2);
+    let m = &sent[0].1;
+    assert_eq!(m.content, "🔴 **IE**: コードテスト #7");
+    assert_eq!(titles(m), ["IE: コードテスト 7"]);
+    assert_eq!(m.embeds[0].url, None);
+    assert!(m.embeds[0].fields.is_empty());
+    let m = &sent[1].1;
+    assert_eq!(m.content, "🔴 **IE**: 2 件");
+    assert_eq!(titles(m), ["IE: 提出 8", "IE: コードテスト 9"]);
+}
+
 #[tokio::test]
 async fn disabled_notifier_does_nothing() {
     let n = Notifier::disabled();

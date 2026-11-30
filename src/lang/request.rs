@@ -154,6 +154,36 @@ pub fn run(
     }
 }
 
+/// コードテストの制限（S10）。TL 5 秒（cpuLimit 5.2 秒、clockLimit 6 秒）、メモリは提出と同じ。
+pub const CODE_TEST_LIMITS: RunLimits = RunLimits {
+    time_limit_ms: 5_000,
+    memory_limit: DEFAULT_MEMORY_LIMIT,
+};
+/// コードテストの stderr（`pipe: true` で copyOutCached。メモリに数えられない。gojudge-facts.md の S10）。
+pub const CODE_TEST_STDERR_MAX: u64 = RUN_STDOUT_MAX;
+
+/// コードテストの実行のリクエスト（S10）。stdin は `content`、stdout と stderr はどちらも
+/// copyOutCached で受け取り、先頭だけ `GET /file` で読む（元の大きさは Content-Length）。
+pub fn code_test_run(
+    lang: &Language,
+    stdin: &str,
+    copy_in: BTreeMap<String, CmdFile>,
+    cpu_set: Option<&str>,
+) -> Request {
+    let mut req = run(
+        lang,
+        CmdFile::content(stdin),
+        copy_in,
+        CODE_TEST_LIMITS,
+        cpu_set,
+    );
+    let cmd = &mut req.cmd[0];
+    cmd.files[2] = Some(CmdFile::pipe_collector("stderr", CODE_TEST_STDERR_MAX));
+    cmd.copy_out = vec![];
+    cmd.copy_out_cached = vec!["stdout".into(), "stderr".into()];
+    req
+}
+
 /// 実行のリクエストの stderr の上限を変える（デバッグ提出で `user_stderr` を保存するとき）。
 pub fn with_stderr_max(mut req: Request, max: u64) -> Request {
     for cmd in &mut req.cmd {

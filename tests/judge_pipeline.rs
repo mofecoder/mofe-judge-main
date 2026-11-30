@@ -395,3 +395,175 @@ async fn capture_none_takes_nothing() {
         .count();
     assert_eq!(gets, 0);
 }
+
+// ---- コードテスト（S10） ----
+
+mod code_test {
+    use mofe_judge_worker::judge::code_test::{self, CodeTestReporter, CodeTestResult};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Rec(Vec<String>);
+
+    impl CodeTestReporter for Rec {
+        async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError> {
+            self.0.push(format!("stage {stage:?}"));
+            Ok(())
+        }
+        async fn compile_error(&mut self, message: &str) -> Result<(), JudgeError> {
+            self.0.push(format!("compile_error {}", message.trim()));
+            Ok(())
+        }
+        async fn finish(&mut self, r: &CodeTestResult) -> Result<(), JudgeError> {
+            self.0.push(format!(
+                "finish {} exit={:?} {}ms {}KB stdout={:?}/{:?} stderr={:?}/{:?}",
+                r.status,
+                r.exit_code,
+                r.time_ms,
+                r.memory_kb,
+                r.stdout.text,
+                r.stdout.size,
+                r.stderr.text,
+                r.stderr.size
+            ));
+            Ok(())
+        }
+    }
+
+    /// `/run` は `run` を返し、`GET /file/<id>` は id ごとの本文を返す go-judge。
+    async fn server(run: Value, files: &[(&str, &str)]) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/run"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(run))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        for (id, body) in files {
+            Mock::given(method("GET"))
+                .and(path(format!("/file/{id}")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(body.to_string()))
+                .mount(&server)
+                .await;
+        }
+        server
+    }
+
+    async fn run(server: &MockServer, lang: &str, source: &str) -> (Rec, Runner) {
+        let langs = languages();
+        let pool = CorePool::new([]);
+        let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+        let mut rec = Rec::default();
+        code_test::execute(
+            &runner,
+            &Slot {
+                core: 2,
+                pool: &pool,
+            },
+            langs.find(lang).unwrap(),
+            source,
+            "1 2\n",
+            &mut rec,
+        )
+        .await
+        .unwrap();
+        (rec, runner)
+    }
+
+    #[tokio::test]
+    async fn runs_once_and_reads_both_outputs() {
+        let server = server(
+            json!([{"status":"Nonzero Exit Status","exitStatus":3,"time":3_000_000,
+                    "runTime":7_500_000,"memory":2_048_000,
+                    "fileIds":{"stdout":"OUT","stderr":"ERR"}}]),
+            &[("OUT", "3\n"), ("ERR", "あ")],
+        )
+        .await;
+        let (rec, runner) = run(&server, "python", "print(1)").await;
+        assert_eq!(
+            rec.0,
+            [
+                "stage Compiling",
+                "stage Running",
+                r#"finish RE exit=Some(3) 7ms 2000KB stdout="3\n"/Some(2) stderr="あ"/Some(3)"#,
+            ]
+        );
+        let reqs = server.received_requests().await.unwrap();
+        let body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+        let cmd = &body["cmd"][0];
+        assert_eq!(cmd["files"][0], json!({"content": "1 2\n"}));
+        assert_eq!(cmd["copyOutCached"], json!(["stdout", "stderr"]));
+        assert_eq!(cmd["cpuSetLimit"], "2");
+        assert_eq!(cmd["copyIn"], json!({"Main.py": {"content": "print(1)"}}));
+        let mut del = deleted(&server).await;
+        del.sort();
+        assert_eq!(del, ["ERR", "OUT"]);
+        assert_eq!(runner.tracked(), 0);
+    }
+
+    /// stdout が上限を超えたら OLE、大きさは分からない（ファイルは max + 1 バイト）。
+    #[tokio::test]
+    async fn stdout_over_limit_has_no_size() {
+        let server = server(
+            json!([{"status":"Output Limit Exceeded","exitStatus":0,
+                    "fileIds":{"stdout":"OUT","stderr":"ERR"},
+                    "fileError":[{"name":"stdout","type":"CollectSizeExceeded"}]}]),
+            &[("OUT", "xxxx"), ("ERR", "")],
+        )
+        .await;
+        let (rec, _) = run(&server, "python", "").await;
+        assert_eq!(
+            rec.0[2],
+            r#"finish OLE exit=None 0ms 0KB stdout="xxxx"/None stderr=""/Some(0)"#
+        );
+    }
+
+    #[tokio::test]
+    async fn compile_error_does_not_run() {
+        let server = server(
+            json!([{"status":"Nonzero Exit Status","exitStatus":1,
+                    "files":{"stdout":"","stderr":"Main.cpp:1: error: x\n"}}]),
+            &[],
+        )
+        .await;
+        let (rec, _) = run(&server, "cpp23", "int main(){").await;
+        assert_eq!(
+            rec.0,
+            ["stage Compiling", "compile_error Main.cpp:1: error: x"]
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    /// 出力を読めないのは go-judge の不調なので、やり直しに回す。
+    #[tokio::test]
+    async fn missing_output_is_retry() {
+        let server = server(
+            json!([{"status":"Accepted","exitStatus":0,"fileIds":{"stdout":"OUT"}}]),
+            &[("OUT", "")],
+        )
+        .await;
+        let langs = languages();
+        let pool = CorePool::new([]);
+        let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+        let mut rec = Rec::default();
+        let e = code_test::execute(
+            &runner,
+            &Slot {
+                core: 2,
+                pool: &pool,
+            },
+            langs.find("python").unwrap(),
+            "",
+            "",
+            &mut rec,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(e, JudgeError::Retry(_)), "{e:?}");
+        assert_eq!(deleted(&server).await, ["OUT"]);
+    }
+}

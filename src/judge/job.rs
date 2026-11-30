@@ -1,6 +1,6 @@
 //! ジョブの種類と結果の書き先（詳細設計 ②-8）。
 //!
-//! S7 は提出（submissions）だけ。S10 でコードテスト（code_tests）の `CodeTestReporter` を足す。
+//! S7 は提出（submissions）だけ。S10 のコードテスト（code_tests）の書き先は `judge::code_test::CodeTestReporter`。
 
 use std::collections::{BTreeMap, HashMap};
 

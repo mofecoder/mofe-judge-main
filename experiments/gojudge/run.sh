@@ -85,6 +85,24 @@ for n in capture_stderr_2m capture_tle capture_re capture_signalled capture_mle 
 done
 printf '  capture_binary: stderr=%s stdout=%s\n' "$(jq -j '.[0].files.stderr' "$OUT/capture_binary.json" | od -An -tx1 | tr -s ' ')" "$(od -An -tx1 < "$OUT/capture_binary.stdout.bin" | tr -s ' ')"
 
+# 2d. コードテスト（S10）
+#   stdout（collector）と stderr（pipe: true、max 64 MiB）の両方を copyOutCached にし、GET /file の Content-Length が
+#   元の大きさか、上限を超えたとき（stderr 200 MiB、stdout 64 MiB + 1）の大きさ、stderr がメモリに数えられないかを見る。
+for n in codetest_both codetest_empty codetest_stderr_over codetest_stdout_over codetest_re codetest_signalled codetest_tle codetest_mle; do
+  post "$n" "$(cat requests/$n.json)"
+  for s in stdout stderr; do
+    fid=$(jq -r ".[0].fileIds.$s // empty" "$OUT/$n.json")
+    if [ -n "$fid" ]; then
+      curl -s -D "$OUT/$n.$s.headers" -o "$OUT/$n.$s.bin" "$URL/file/$fid"
+      clen=$(tr -d '\r' < "$OUT/$n.$s.headers" | awk -F': ' 'tolower($1)=="content-length"{print $2}')
+      printf '  %s %s: content-length=%s bytes=%s\n' "$n" "$s" "${clen:-なし}" "$(wc -c < "$OUT/$n.$s.bin" | tr -d ' ')"
+    else
+      printf '  %s %s: fileId なし\n' "$n" "$s"
+    fi
+  done
+  printf '  %s: memory=%s fileError=%s\n' "$n" "$(jq '.[0].memory' "$OUT/$n.json")" "$(jq -c '.[0].fileError' "$OUT/$n.json")"
+done
+
 # 3. -parallelism: sleep 1 を (CPU 数 × 2) 件同時に送り、全体の時間を測る
 now() { python3 -c 'import time;print(time.time())'; }
 N=$(( $(sed -n 2p "$OUT/host.txt") * 2 ))

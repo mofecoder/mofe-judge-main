@@ -16,7 +16,7 @@ use super::program;
 use super::runner::{Cancel, CancelReason, JudgeError, Runner};
 use super::status::{CompileOutcome, JudgeStatus, compile_outcome};
 use crate::db::{Db, DbError, Job, Lease, Problem, Verdict};
-use crate::gojudge::Client;
+use crate::gojudge::{Client, CmdFile};
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
 use crate::notify::Notifier;
@@ -367,6 +367,52 @@ async fn method_for(
     Ok(JudgeMethod::Batch(Batch { checker }))
 }
 
+/// コンパイルの結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Compiled {
+    /// 実行時の copyIn（コンパイル言語は成果物の fileId、インタプリタ言語はソース）
+    Run(BTreeMap<String, CmdFile>),
+    /// compile_error に書く文字列
+    CE(String),
+}
+
+/// ソースをコンパイルする（インタプリタ言語はそのまま）。提出とコードテスト（S10）で共有する。
+/// 成果物の fileId は `runner` が覚え、後片付けで消す。
+pub async fn compile_source(
+    runner: &Runner,
+    slot: &Slot<'_>,
+    lang: &Language,
+    source: &str,
+) -> Result<Compiled, JudgeError> {
+    if lang.compile.is_none() {
+        return Ok(Compiled::Run(request::run_copy_in(
+            lang,
+            source,
+            &BTreeMap::new(),
+        )));
+    }
+    // compile_cores が 2 以上なら、空いているコアを待たずに借りる（借りられた分だけ使う）。
+    let extra: Vec<_> = (1..lang.compile_cores())
+        .map_while(|_| slot.pool.try_acquire())
+        .collect();
+    let mut cores = vec![slot.core];
+    cores.extend(extra.iter().map(|c| c.core()));
+    let n = u32::try_from(cores.len()).unwrap_or(1);
+    let req = request::compile(lang, source, Some(&cpu_set(&cores)), n)
+        .expect("compile があるのでリクエストがある");
+    let results = runner.run(&req).await;
+    drop(extra);
+    let r = results?
+        .into_iter()
+        .next()
+        .ok_or_else(|| JudgeError::Retry("go-judge の結果が空".into()))?;
+    match compile_outcome(&r, &lang.artifacts) {
+        CompileOutcome::Ok(ids) => Ok(Compiled::Run(request::run_copy_in(lang, source, &ids))),
+        CompileOutcome::CE(m) => Ok(Compiled::CE(m)),
+        CompileOutcome::Retry(m) => Err(JudgeError::Retry(m)),
+    }
+}
+
 /// コンパイル → ケースごとの実行と記録 → finish。ジョブの種類によらない。
 pub async fn execute<R: Reporter>(
     runner: &Runner,
@@ -377,29 +423,9 @@ pub async fn execute<R: Reporter>(
     let lang = plan.lang;
     let core_set = cpu_set(&[slot.core]);
 
-    let copy_in = if lang.compile.is_some() {
-        // compile_cores が 2 以上なら、空いているコアを待たずに借りる（借りられた分だけ使う）。
-        let extra: Vec<_> = (1..lang.compile_cores())
-            .map_while(|_| slot.pool.try_acquire())
-            .collect();
-        let mut cores = vec![slot.core];
-        cores.extend(extra.iter().map(|c| c.core()));
-        let n = u32::try_from(cores.len()).unwrap_or(1);
-        let req = request::compile(lang, &plan.source, Some(&cpu_set(&cores)), n)
-            .expect("compile があるのでリクエストがある");
-        let results = runner.run(&req).await;
-        drop(extra);
-        let r = results?
-            .into_iter()
-            .next()
-            .ok_or_else(|| JudgeError::Retry("go-judge の結果が空".into()))?;
-        match compile_outcome(&r, &lang.artifacts) {
-            CompileOutcome::Ok(ids) => request::run_copy_in(lang, &plan.source, &ids),
-            CompileOutcome::CE(m) => return reporter.compile_error(&m).await,
-            CompileOutcome::Retry(m) => return Err(JudgeError::Retry(m)),
-        }
-    } else {
-        request::run_copy_in(lang, &plan.source, &BTreeMap::new())
+    let copy_in = match compile_source(runner, slot, lang, &plan.source).await? {
+        Compiled::Run(copy_in) => copy_in,
+        Compiled::CE(m) => return reporter.compile_error(&m).await,
     };
 
     reporter.stage(Stage::Running).await?;

@@ -37,12 +37,30 @@ pub const COLOR_IE: u32 = 0xD9_3F_3F;
 pub const COLOR_STALLED: u32 = 0xE0_9B_1A;
 pub const COLOR_RECOVERED: u32 = 0x2F_9E_5B;
 
+/// IE になったジョブの種類（S10）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Submission,
+    /// コードテスト（画面へのリンクは付けない）
+    CodeTest,
+}
+
+impl JobKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Submission => "提出",
+            Self::CodeTest => "コードテスト",
+        }
+    }
+}
+
 /// 知らせること。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// 提出が IE になった。
+    /// 提出かコードテストが IE になった。
     InternalError {
-        submission_id: i64,
+        kind: JobKind,
+        id: i64,
         problem_id: Option<i64>,
         /// 提出の画面（site_url とコンテストが分かるときだけ）
         link: Option<String>,
@@ -76,12 +94,13 @@ impl Event {
         };
         match self {
             Self::InternalError {
-                submission_id,
+                kind,
+                id,
                 problem_id,
                 link,
                 reason,
             } => Embed {
-                title: format!("IE: 提出 {submission_id}"),
+                title: format!("IE: {} {id}", kind.label()),
                 url: link.clone(),
                 description: Some(code_block(reason, MAX_REASON_CHARS)),
                 color: COLOR_IE,
@@ -170,12 +189,12 @@ pub fn render_batch(events: &[Event], dropped: u64, worker_id: &str) -> Message 
             Event::QueueRecovered { .. } => {
                 lines.push("✅ **ジャッジの詰まりが解消しました**".to_string())
             }
-            Event::InternalError { submission_id, .. } => ie.push(*submission_id),
+            Event::InternalError { kind, id, .. } => ie.push((*kind, *id)),
         }
     }
     match ie.as_slice() {
         [] => {}
-        [id] => lines.push(format!("🔴 **IE**: 提出 #{id}")),
+        [(kind, id)] => lines.push(format!("🔴 **IE**: {} #{id}", kind.label())),
         ids => lines.push(format!("🔴 **IE**: {} 件", ids.len())),
     }
     if embeds.len() < events.len() {
@@ -302,9 +321,21 @@ impl Notifier {
             _ => None,
         };
         self.send(Event::InternalError {
-            submission_id,
+            kind: JobKind::Submission,
+            id: submission_id,
             problem_id,
             link,
+            reason: reason.to_string(),
+        });
+    }
+
+    /// コードテストが IE になった（S10。問題もリンクも無い）。
+    pub fn code_test_internal_error(&self, code_test_id: i64, reason: &str) {
+        self.send(Event::InternalError {
+            kind: JobKind::CodeTest,
+            id: code_test_id,
+            problem_id: None,
+            link: None,
             reason: reason.to_string(),
         });
     }
@@ -389,7 +420,8 @@ mod tests {
 
     fn ie(id: i64) -> Event {
         Event::InternalError {
-            submission_id: id,
+            kind: JobKind::Submission,
+            id,
             problem_id: Some(7),
             link: Some(format!("https://mofe.example/contests/c/submissions/{id}")),
             reason: "checker のコンパイルに失敗した".into(),
@@ -420,9 +452,26 @@ mod tests {
     }
 
     #[test]
+    fn render_single_code_test_ie() {
+        let e = Event::InternalError {
+            kind: JobKind::CodeTest,
+            id: 34,
+            problem_id: None,
+            link: None,
+            reason: "言語 `x` が無いか、使えない".into(),
+        };
+        let m = render_batch(&[e], 0, "judge-1");
+        assert_eq!(m.content, "🔴 **IE**: コードテスト #34");
+        assert_eq!(m.embeds[0].title, "IE: コードテスト 34");
+        assert_eq!(m.embeds[0].url, None);
+        assert!(m.embeds[0].fields.is_empty());
+    }
+
+    #[test]
     fn reason_keeps_lines_and_cannot_close_code_block() {
         let e = Event::InternalError {
-            submission_id: 1,
+            kind: JobKind::Submission,
+            id: 1,
             problem_id: None,
             link: None,
             reason: "checker.cpp:6: error\n```\n  6 | x;\n".into(),
@@ -439,7 +488,8 @@ mod tests {
     #[test]
     fn long_reason_is_cut() {
         let e = Event::InternalError {
-            submission_id: 1,
+            kind: JobKind::Submission,
+            id: 1,
             problem_id: None,
             link: None,
             reason: "x".repeat(5000),
@@ -453,7 +503,8 @@ mod tests {
     fn batch_has_ten_embeds_and_counts_rest() {
         let events: Vec<_> = (1..=25)
             .map(|i| Event::InternalError {
-                submission_id: i,
+                kind: JobKind::Submission,
+                id: i,
                 problem_id: Some(1),
                 link: Some(format!("https://example.com/{}", "a".repeat(300))),
                 reason: "r".repeat(1000),

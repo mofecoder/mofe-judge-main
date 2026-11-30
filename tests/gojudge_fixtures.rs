@@ -169,7 +169,7 @@ fn every_fixture_is_covered() {
     ))
     .unwrap()
     .count();
-    assert_eq!(n, 26);
+    assert_eq!(n, 34);
 }
 
 /// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る（S7 の後のレビュー）。
@@ -258,4 +258,46 @@ fn pipe_request_round_trip() {
     let back: serde_json::Value = serde_json::to_value(&req).unwrap();
     let orig: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(back, orig);
+}
+
+/// コードテスト（S10）: stdout と stderr（`pipe: true`）の両方を copyOutCached にした結果。
+#[test]
+fn code_test_outputs() {
+    for name in [
+        "code_test_both.json",
+        "code_test_empty.json",
+        "code_test_re.json",
+        "code_test_signalled.json",
+        "code_test_tle.json",
+        "code_test_mle.json",
+        "code_test_stderr_over.json",
+        "code_test_stdout_over.json",
+    ] {
+        let r = one(name);
+        assert!(r.file_ids.contains_key("stdout"), "{name}");
+        assert!(r.file_ids.contains_key("stderr"), "{name}");
+        assert!(r.files.is_empty(), "{name}");
+    }
+
+    let r = one("code_test_both.json");
+    assert_eq!(r.status, Status::Accepted);
+    assert!(r.exceeded_collectors().next().is_none());
+
+    let r = one("code_test_signalled.json");
+    assert_eq!(r.status, Status::Signalled);
+    assert_eq!(r.exit_status, 11);
+
+    let r = one("code_test_re.json");
+    assert_eq!(r.status, Status::NonzeroExitStatus);
+    assert_eq!(r.exit_status, 3);
+
+    // stderr に 200 MiB 書いても、pipe の collector はメモリに数えられない。
+    let r = one("code_test_stderr_over.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stderr"]);
+    assert!(r.memory < 16 * 1024 * 1024, "{}", r.memory);
+
+    let r = one("code_test_stdout_over.json");
+    assert_eq!(r.status, Status::OutputLimitExceeded);
+    assert_eq!(r.exceeded_collectors().collect::<Vec<_>>(), ["stdout"]);
 }

@@ -1,0 +1,1 @@
+[{"status":"Output Limit Exceeded","exitStatus":0,"error":"Output Limit Exceeded","time":327041000,"memory":753664,"runTime":480307083,"procPeak":2,"fileIds":{"stderr":"WOIDMLK5","stdout":"3C2AXKAF"},"fileError":[{"name":"stderr","type":"CollectSizeExceeded","message":"Output Limit Exceeded"}]}]

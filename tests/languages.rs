@@ -299,6 +299,33 @@ fn cpp23_run_request() {
     );
 }
 
+/// コードテスト（S10）: stdin は content、TL 5 秒、stdout と stderr はどちらも copyOutCached。
+#[test]
+fn cpp23_code_test_request() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("cpp23").unwrap();
+    let ids = BTreeMap::from([("Main".to_string(), "FID".to_string())]);
+    let req = request::code_test_run(
+        lang,
+        "1 2\n",
+        request::run_copy_in(lang, "ignored", &ids),
+        Some("3"),
+    );
+    assert_eq!(
+        serde_json::to_value(&req).unwrap(),
+        json!({"cmd": [{
+            "args": ["./Main"],
+            "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
+            "files": [{"content": "1 2\n"}, {"name": "stdout", "max": 67108864}, {"name": "stderr", "max": 67108864, "pipe": true}],
+            "cpuLimit": 5200000000u64, "clockLimit": 6000000000u64,
+            "memoryLimit": 1048576000u64, "stackLimit": 1048576000u64, "procLimit": 32,
+            "cpuSetLimit": "3",
+            "copyIn": {"Main": {"fileId": "FID"}},
+            "copyOutCached": ["stdout", "stderr"],
+        }]})
+    );
+}
+
 #[test]
 fn python_has_no_compile_and_copies_source() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();

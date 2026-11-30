@@ -1,0 +1,1 @@
+{"cmd":[{"args":["/bin/sh","-c","echo out; echo err >&2; exit 3"],"env":["PATH=/usr/bin:/bin"],"files":[{"content":"in1\nin2\n"},{"name":"stdout","max":67108864},{"name":"stderr","max":67108864,"pipe":true}],"cpuLimit":5200000000,"clockLimit":6000000000,"memoryLimit":536870912,"stackLimit":536870912,"procLimit":32,"copyOutCached":["stdout","stderr"]}]}

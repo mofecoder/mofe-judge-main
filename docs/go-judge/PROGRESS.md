@@ -21,7 +21,7 @@
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
 | S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
-| S10  | 未着手   |            |                                   |
+| S10  | 段階 A 済み（backend の migration 待ち） | | 段階 A: judge（このコミット。DB に触れない部分。本番は S9c の後） |
 | S11  | 未着手   |            |                                   |
 | S12  | 未着手   |            |                                   |
 
@@ -56,6 +56,10 @@
 - **/languages の【旧】の項目**: S8b では旧ジャッジの言語のコマンドとライブラリを出していなかった（今の本番は `old` なので全部の言語がそう）。languages.toml の active な言語の alias に旧ジャッジのコマンド（main の `src/lang_cmd.rs`）と S8 より前のライブラリを持たせ、backend の `old` / `both` の項目に出す（judge、backend、frontend の feature/go-judge。本番には backend と frontend のデプロイが要る。worker は判定が変わらないので入れ替えなくてよい）。
 - **restart: always**: 手元（Docker Desktop 4.100）で、`docker compose stop` の後に `docker desktop restart` すると unless-stopped は戻らず、always は戻ることを確かめた。
 - **残っていること**: 本番の `mysqldump --no-data` で schema.sql を差し替える（deploy.md の 6）。GCE での止まる順番（drop-in と daemon.json）と Spot の回収の確認（cutover.md の段階 2）。x86_64 の e2e.yml（STOP、RESILIENCE）の結果。GCE で使う worker のイメージは `ghcr.io/mofecoder/mofe-judge-worker:sha-bb73a2b`（manifest list `sha256:ff62e6785ad5f7aa8d704216ce764a5048c438c4751ff317e1765161649cb6d0`。SIGTERM で `/run` を待たない最初のイメージ。deploy/example/compose.env と手順書の `WORKER_TAG`）。
+
+## S10 コードテスト（2026-11-30。S9c の本番より先に開発する。本番へのデプロイは S9c の後）
+- **段階 A**（DB に触れない部分）を済ませた: go-judge の実機確認（gojudge-facts.md の S10。stderr も `pipe: true` の collector のまま copyOutCached にでき、Content-Length が元の大きさ、メモリに数えられない）、`pipeline::compile_source`（提出と共有）、`request::code_test_run`、`judge::code_test`、IE の通知の種類（`notify::JobKind`）。backend への依頼は decisions.md の「コードテスト（S10）」。
+- **段階 B**（backend の migration の後）: 開発 DB に migration が当たったら `tools/dump-schema.sh` → schema.sql を作り直し、依頼と合っているかを確かめる → `LeaseTarget::CodeTests`、lease.rs と acquire.rs の code_tests の枝、`Job` を提出とコードテストの enum に、`pipeline::judge_code_test`、`next_job` の順番 → db_lease / db_judge の結合テスト → e2e の `[[code_test]]`（`tools/e2e.py` の seed / wait / verify と `WORKER_GRANTS`）→ deploy.md の 9 と PROGRESS.md → push の許可を取って e2e.yml と worker.yml。
 
 ## 次にやること
 - S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。

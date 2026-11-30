@@ -184,3 +184,14 @@ sudo docker compose logs -f worker      # 「go-judge に接続した」「worke
 - **止める**: Healthchecks.io を一時停止 → `docker compose stop worker`。worker は `restart: always` なので、VM か Docker を起動し直すと立ち上がる（ずっと止めておくなら VM を止めるか、`accepting = 0` にする）（判定を受けないだけなら、DB で `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-1';`。heartbeat で読み、判定中の提出は最後まで行う）。
 - ログは json-file（50 MB × 5）。`docker compose logs --since 1h worker`。
 - `legacy_judge` を変える（段階 4）: `.env` の `MOFE_WORKER_LEGACY_JUDGE=false` → `docker compose up -d worker`。
+
+## 9. コードテスト（S10）のデプロイ
+S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取って行う。順番を守る（古い worker は code_tests を見ないので、先に API を出すとコードテストが WJ のまま残る）。決めたことは decisions.md の「コードテスト（S10）」。
+1. backend の migration（code_tests の列と index。backend の feature/go-judge のデプロイで `bin/rails db:migrate`）。
+2. worker の DB の権限を足す（手順書の当日 10 の SQL は変えず、ここで足す。e2e の `WORKER_GRANTS` も同じ）:
+   ```sql
+   GRANT SELECT, UPDATE ON mofe_production.code_tests TO 'mofe_worker_role';
+   ```
+3. 新しい worker のイメージ（S10 の段階 B の後のタグ。PROGRESS.md）に入れ替える（8 の「更新」。judge-1 と judge-2 の両方）。
+4. backend の API と frontend の画面を出す。コードテストが使えるのは `MOFE_JUDGE_LANGUAGES` が `both` / `new` のときだけ（`old` のあいだは新しい言語が active でない）。
+5. 確かめる: 画面から Hello World（OK、exit_code 0）と無限ループ（TLE）が動く。worker のログに IE が無い。

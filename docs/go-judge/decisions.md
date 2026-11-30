@@ -113,7 +113,7 @@
 
 ## 判定方式とジョブの種類（S7）
 - worker の判定を「ジョブの種類（`Submission`、S10 の `CodeTest`）」「判定方式（`Batch`、S12 の `Interactive`、S10 の1回だけ実行する方式）」「判定用プログラム（checker、S12 の interactor。`src/judge/program.rs` でコンパイルしてキャッシュ）」「結果の書き先（`Reporter`。今は `SubmissionReporter`、S10 で `CodeTestReporter`）」に分けた。共通の流れは 準備 → コンパイル → 判定方式ごとの実行 → 書き先へ記録 → 後片付け（詳細設計 ②-8）。`Lease` は `target` を持つ。
-- S10 で足すもの: `CodeTest` の種類、1回だけ実行する方式、`CodeTestReporter`、`next_job` の順番（コードテスト → lease 切れの回収 → 通常の提出）。IE は同じ `Notifier` で通知し、判定待ちの詰まりには含めない。
+- S10 で足すもの: `CodeTest` の種類、1回だけ実行する方式（`judge::code_test`。`JudgeMethod` の枝ではない）、`CodeTestReporter`、`next_job` の順番（コードテスト → lease 切れの回収 → 通常の提出）。IE は同じ `Notifier` で通知し、判定待ちの詰まりには含めない。詳しくは「コードテスト（S10）」。
 - S12 で足すもの: `src/judge/method/interactive.rs` と `JudgeMethod` の枝。結果は D5 の順。
 - **インタラクティブの DB の案**: `problems.judge_type`（varchar、既定 `batch`）と `problems.interactor_path`（checker と同じ source バケット）。
 
@@ -139,6 +139,39 @@
 - **ping**: heartbeat のたびに、DB への heartbeat の書き込みと go-judge の `/version` の両方が成功したときだけ `GET <healthcheck_url>`。最初の ping は起動の 30 秒後。止める合図の後は送らない。Healthchecks.io は period 1 分、grace 3 分、チェックごとに Discord 連携を有効にする（down は最後の ping の約4分後）。デプロイのときはチェックを一時停止する。
 - **設定**: `[notify] discord_webhook`（`MOFE_NOTIFY_DISCORD_WEBHOOK`）、`healthcheck_url`（`MOFE_NOTIFY_HEALTHCHECK_URL`。サーバ1台に1つ）、`site_url`（`MOFE_NOTIFY_SITE_URL`）、`queue_stall_minutes`（`MOFE_NOTIFY_QUEUE_STALL_MINUTES`）。空ならその通知はしない。Config の Debug では webhook、ping の URL、auth_token、DB のパスワードを `***` に伏せる。
 - shadow モードは通知も ping もしない。
+
+## コードテスト（S10）
+任意の入力でコードを1回だけ実行する。judge は段階 A（DB に触れない部分: go-judge の実機確認、`pipeline::compile_source`、`request::code_test_run`、`judge::code_test`、通知）を済ませ、backend の migration を待って段階 B（DB、確保、e2e）を作る。**本番へのデプロイは S9c の後**（ユーザーの確認を取る）。
+
+### backend への依頼（backend のセッションが読む）
+- **migration**: feature/code-test の `20240710050649_create_code_test.rb`（feature/go-judge の b439723）を土台に、次を足す。本番に当たっていないので、ファイルを直接直すか新しい migration にするかは backend が決める。
+  - `compile_error`（text。worker が 65,535 バイト以内に切る）、`exit_code`（integer、NULL 可）
+  - **`stdout_size`、`stderr_size`**（bigint、NULL 可。出力の元のバイト数。詳細設計 ①-5 の2 に無い列で、画面で「残り N バイト」を出すため）
+  - `judge_token`（string 26、unique）、`judge_worker`（string 64）、`lease_until`（datetime(6)）、`judge_attempts`（tinyint、既定 0、NOT NULL）
+  - index: `[status, created_at]`、`judge_token`（unique）、`lease_until`
+  - `standard_in`、`standard_out`、`standard_error` は 100,000 文字（utf8mb4 で最大 400,000 バイト）なので **mediumtext**（今の `t.text … limit: 100000` で mediumtext になる。変えないこと）。
+- **ソース**: submissions と同じく source バケットに置き、`path` に書く（worker は `path` で読む）。
+- **言語**: active な新しい言語の key だけを受け付ける。【旧】の項目（旧ジャッジの言語）は不可。`MOFE_JUDGE_LANGUAGES=old` のあいだは新しい言語が active でないので、コードテストは使えない（画面も出さない）。使えるのは `both` / `new` から。
+- **制限**: 入力は 100,000 文字まで（backend で検証）。TL 5 秒とメモリは worker が固定で持つので、backend は送らない。ユーザーごとに同時 1 件（status が WJ / CP / WIP なら 409）。
+- **status**: Rails が WJ で作る。worker が CP → WIP → OK / CE / TLE / MLE / OLE / RE / IE。判定中は WJ / CP / WIP（judge_token の有無で見てもよい）。リジャッジは無い。
+- **結果の列**:
+  - `standard_out` / `standard_error` は先頭 100,000 文字（UTF-8 でないバイトは U+FFFD）。
+  - `stdout_size` / `stderr_size` は元のバイト数。残りは「size − 保存した文字列のバイト数」（U+FFFD の分だけずれうる。UTF-8 でない 1 バイトが 3 バイトの U+FFFD になるため）。**NULL は大きさ不明**（その出力が 64 MiB を超えたとき。stdout なら status は OLE、stderr だけなら OK のまま）。
+  - `exit_code` は OK で 0、RE で終了コード、シグナルなら 128 + 番号（SIGSEGV は 139）、TLE / MLE / OLE / CE / IE は NULL（Dangerous Syscall の RE も NULL）。
+  - CE は `compile_error` だけ（64 KiB まで。stdout と stderr をつなげたもの）。
+  - `execution_time` は ms（max(CPU 時間, wall 時間)）、`execution_memory` は KB。CE と IE は NULL。
+- **定期の削除**: 7 日より古い行を消す（backend の定期処理）。判定中の行が消えても worker は LostLease で止まるだけ（害はない）。
+- **本番の順番**（S9c の後）: migration → worker の DB ユーザーに `GRANT SELECT, UPDATE ON mofe_production.code_tests TO 'mofe_worker_role'` → 新しい worker のイメージ → backend の API と frontend の画面。古い worker は code_tests を見ないので、先に API を出すと WJ のまま残る。
+- **手元**: migration を backend-db-1（開発 DB）に当てたら、コミット ID を judge のセッションに伝える（`tools/dump-schema.sh` が開発 DB から `tests/schema/schema.sql` を作るため）。
+
+### worker の決めたこと
+- **読む列**: id、lang、path、standard_in（NULL は空）、status、judge_token、lease_until、judge_attempts。**書く列**: status、standard_out、standard_error、stdout_size、stderr_size、compile_error、exit_code、execution_time、execution_memory、judge_token、judge_worker、lease_until、judge_attempts、updated_at。権限は `SELECT, UPDATE`（deploy.md の S10 のデプロイ。手順書の当日 10 は変えない）。
+- **確保の順番**: コードテストの WJ → lease 切れの回収（submissions、code_tests）→ 提出の WJ → WR。コードテストは1回の実行で短いので先に取る。`legacy_judge` で除かない（旧ジャッジの言語はそもそも受け付けない）。shadow 比較は関係しない。
+- **lease、judge_attempts、abandon**: 提出と同じ（lease 90 秒、30 秒ごとに延長、3 を超えたら IE、SIGTERM で abandon）。abandon の戻し先は WJ。IE は status だけ（出力などは NULL のまま）。
+- **制限**（`request::CODE_TEST_LIMITS`）: TL 5 秒（cpuLimit 5.2 秒、clockLimit 6 秒）、メモリは提出と同じ 1,024,000 KB。stdin は `content` で渡す。status は提出の実行と同じ `run_outcome`（TLE → MLE → RE の順、stderr だけの OLE は正常終了）で、正常終了が OK。
+- **出力の取り方**（gojudge-facts.md の S10）: stdout（collector、64 MiB）と stderr（`pipe: true`、64 MiB）の**両方を copyOutCached** にし、`GET /file` で先頭 400,003 バイト（100,000 文字に足りる量）を読み、Content-Length を size にする。上限を超えた collector（`CollectSizeExceeded`）は size を NULL。stderr は `pipe: true` なのでメモリに数えられない（200 MiB 書いても 0.75 MB）。読めない・fileId が無いときは Retry（abandon）。読んだらすぐ fileId を消す。
+- **IE の通知**: 提出と同じ `Notifier`。content「🔴 **IE**: コードテスト #N」、Embed の title「IE: コードテスト N」（提出の「IE: 提出 N」に合わせて # を付けない）、リンクと問題 ID は無い。判定待ちの詰まり（`queue_stall_minutes`）には含めない。
+- **コード**: `pipeline::compile_source`（提出と共有）、`request::code_test_run`、`judge::code_test`（`CodeTestStatus`、`CodeTestResult`、`Output`、`CodeTestReporter`、`execute`、`run_once`）。`JudgeMethod` には入れない（テストケースも判定用プログラムも無く、形が違うため）。
 
 ## e2e とテスト
 - **e2e**（S7、S7c、S9c）: `tools/e2e.sh`（証明書を作り（`tools/gen-test-certs.sh`）、compose の起動と後片付け）と `tools/e2e.py`（標準ライブラリだけ。DB は `docker compose exec mysql` の `mysql`（root）、GCS は fake-gcs の 4453 番、go-judge は 5051 番で fileId が残っていないことを見る）。ケースは `tests/e2e/cases.toml`（今 18 件。S10、S12 は行と問題を足す）。worker は `images/worker/Dockerfile`（rust:1-trixie でビルドし debian:trixie-slim に languages.toml と置く。S9 の worker イメージの元）。e2e の webhook は compose の `webhook` サービス（`tools/e2e.py webhook`、`E2E_WEBHOOK_PORT` 既定 4460 の `GET /received`）。e2e.yml は `SANDBOX=prod`。DB は本番と同じく IP でつなぐので、compose.e2e.yaml の mysql に固定の IP（172.30.99.10。証明書の SAN もこの IP）を付ける。worker は手順書の当日 10 と同じ role と権限を持つ REQUIRE SSL のユーザー（seed が作る）で `verify_identity` の URL を使う（手順書の権限が足りていることも確かめられる）。shadow の読み取り専用のユーザーも REQUIRE SSL。
