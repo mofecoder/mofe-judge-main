@@ -68,7 +68,7 @@
 ## TLE ノックアウト（2026-12-01。計画の段階の外の新機能）
 - judge（worker）を実装した（decisions.md の「TLE ノックアウト」。`judge::knockout`、`pipeline::execute` の `Option<Knockout>`、確保と問題の列、shadow で比べない、e2e の提出 4 件）。backend と frontend はプロンプトを渡して別のセッションで実装する（`docs/go-judge/Claude outputs/tle-knockout-*-prompt.md`。リポジトリには入れていない）。
 - **`tests/schema/schema.sql` の `tle_knockout` の2列は手で足した**。backend の migration を開発 DB に当てたら `tools/dump-schema.sh` で作り直し、`cargo sqlx prepare -- --all-targets`。手元のテスト DB（compose.test.yaml の `mofe_test`）には ALTER で足した（作り直せば schema.sql から入る）。
-- **確かめたこと**: `cargo test` 239 件（`knockout` の単体 7 件、`judge_pipeline` の1件、db_judge と db_lease の列の読み取り）。e2e（Mac、`SANDBOX=dev SHADOW=1`）は提出 22 件とコードテスト 9 件がすべて期待どおり（`knockout` は WA 30 点で 01、02、03、05 だけ実行、ほかの 3 件は 6 件とも実行）。shadow は判定 18 件・比べない 4 件（IE 1、tle_knockout 3）・「それ以外」0 件で DB は変わらない。x86_64 の e2e.yml はまだ（push の後）。
+- **確かめたこと**: `cargo test` 239 件（`knockout` の単体 7 件、`judge_pipeline` の1件、db_judge と db_lease の列の読み取り）。e2e（Mac、`SANDBOX=dev SHADOW=1`）は提出 22 件とコードテスト 9 件がすべて期待どおり（`knockout` は WA 30 点で 01、02、03、05 だけ実行、ほかの 3 件は 6 件とも実行）。shadow は判定 18 件・比べない 4 件（IE 1、tle_knockout 3）・「それ以外」0 件で DB は変わらない。x86_64（119b2a5。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46489527026 、AMD EPYC 7763、bench_ms 280）も同じ結果で、shadow「それ以外」0 件、STOP と RESILIENCE も回復。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46489526910 （check、integration、image）と images.yml も成功。イメージ `ghcr.io/mofecoder/mofe-judge-worker:sha-119b2a5` が列を読む最初のイメージ。
 - **この変更を含む worker のイメージは migration が要る**（確保の SELECT に列がある）。S9c と S10 のイメージ（sha-bb73a2b、sha-93f1c85）は列を読まないので、そのまま使える。本番は migration → worker → backend と frontend。
 
 ## 次にやること
