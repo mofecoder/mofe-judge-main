@@ -7,11 +7,12 @@ use std::collections::{BTreeMap, HashMap};
 use super::capture::{
     Captured, ERROR_CAPTURE, ERROR_UPLOAD, OutputsMeta, StreamMeta, object_prefix,
 };
+use super::code_test::{CodeTestReporter, CodeTestResult, CodeTestStatus};
 use super::method::{Case, CaseResult};
 use super::runner::JudgeError;
 use super::scoring::{CaseScore, TestcaseSet, total_score};
 use super::status::JudgeStatus;
-use crate::db::{Db, Lease, NewTestcaseResult, Verdict};
+use crate::db::{CodeTestVerdict, Db, Lease, NewTestcaseResult, Verdict};
 use crate::storage::OutputStore;
 
 /// compile_error の上限（MySQL の TEXT は 65,535 バイト）。
@@ -211,6 +212,61 @@ impl Reporter for SubmissionReporter<'_> {
         }
         Ok(())
     }
+}
+
+/// code_tests に書く（S10）。
+pub struct CodeTestDbReporter<'a> {
+    db: &'a Db,
+    lease: &'a Lease,
+}
+
+impl<'a> CodeTestDbReporter<'a> {
+    pub fn new(db: &'a Db, lease: &'a Lease) -> Self {
+        Self { db, lease }
+    }
+}
+
+impl CodeTestReporter for CodeTestDbReporter<'_> {
+    async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError> {
+        let status = match stage {
+            Stage::Compiling => "CP",
+            Stage::Running => "WIP",
+        };
+        Ok(self
+            .db
+            .set_status(self.lease, &Verdict::status(status))
+            .await?)
+    }
+
+    async fn compile_error(&mut self, message: &str) -> Result<(), JudgeError> {
+        let v = CodeTestVerdict {
+            status: CodeTestStatus::CE.as_str().into(),
+            compile_error: Some(truncate_bytes(message, COMPILE_ERROR_MAX).to_string()),
+            ..Default::default()
+        };
+        Ok(self.db.release_code_test(self.lease, &v).await?)
+    }
+
+    async fn finish(&mut self, r: &CodeTestResult) -> Result<(), JudgeError> {
+        let size = |s: Option<u64>| s.and_then(|n| i64::try_from(n).ok());
+        let v = CodeTestVerdict {
+            status: r.status.as_str().into(),
+            standard_out: Some(r.stdout.text.clone()),
+            standard_error: Some(r.stderr.text.clone()),
+            stdout_size: size(r.stdout.size),
+            stderr_size: size(r.stderr.size),
+            compile_error: None,
+            exit_code: r.exit_code,
+            execution_time: Some(r.time_ms),
+            execution_memory: Some(r.memory_kb),
+        };
+        Ok(self.db.release_code_test(self.lease, &v).await?)
+    }
+}
+
+/// `max_bytes` バイト以内に文字の境目で切る（code_tests は utf8mb4 なので、BMP の外の文字はそのまま）。
+pub fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
+    &s[..s.floor_char_boundary(max_bytes.min(s.len()))]
 }
 
 /// 最終結果が IE のときの理由（IE のテストケースの名前）。

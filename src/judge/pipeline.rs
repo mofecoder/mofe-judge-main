@@ -10,12 +10,13 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use super::capture::Capture;
-use super::job::{Reporter, Stage, SubmissionReporter};
+use super::code_test;
+use super::job::{CodeTestDbReporter, Reporter, Stage, SubmissionReporter};
 use super::method::{Batch, Case, CaseContext, CaseResult, JudgeMethod};
 use super::program;
 use super::runner::{Cancel, CancelReason, JudgeError, Runner};
 use super::status::{CompileOutcome, JudgeStatus, compile_outcome};
-use crate::db::{Db, DbError, Job, Lease, Problem, Verdict};
+use crate::db::{CodeTestJob, Db, DbError, Lease, Problem, SubmissionJob, Verdict};
 use crate::gojudge::{Client, CmdFile};
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
@@ -106,14 +107,54 @@ pub enum JobOutcome {
 pub async fn judge_submission(
     judge: &Judge,
     slot: Slot<'_>,
-    job: Job,
+    job: SubmissionJob,
     shutdown: watch::Receiver<bool>,
 ) -> JobOutcome {
+    let (outcome, final_ie) = run_leased(judge, &job.lease, shutdown, async |runner| {
+        run_submission(judge, &slot, &job, runner).await
+    })
+    .await;
+    // IE で解放した（Fatal）か、最終結果が IE（checker の終了コード 3 など）なら知らせる。
+    let reason = match &outcome {
+        JobOutcome::InternalError(m) => Some(m.as_str()),
+        _ => final_ie.as_ref().and_then(|r| r.as_deref()),
+    };
+    if let Some(reason) = reason {
+        notify_internal_error(judge, job.lease.id, job.problem_id, reason).await;
+    }
+    outcome
+}
+
+/// コードテスト1件を実行する（S10）。lease の延長、エラーの分類、後片付けは提出と同じ。
+pub async fn judge_code_test(
+    judge: &Judge,
+    slot: Slot<'_>,
+    job: CodeTestJob,
+    shutdown: watch::Receiver<bool>,
+) -> JobOutcome {
+    let (outcome, _) = run_leased(judge, &job.lease, shutdown, async |runner| {
+        run_code_test(judge, &slot, &job, runner).await
+    })
+    .await;
+    if let JobOutcome::InternalError(m) = &outcome {
+        judge.notifier.code_test_internal_error(job.lease.id, m);
+    }
+    outcome
+}
+
+/// lease を延ばしながら `work` を動かし、結果を lease に反映して後片付けする（ジョブの種類によらない）。
+/// `work` が成功したときだけ、その値を返す。
+async fn run_leased<T>(
+    judge: &Judge,
+    lease: &Lease,
+    shutdown: watch::Receiver<bool>,
+    work: impl AsyncFnOnce(&Runner) -> Result<T, JudgeError>,
+) -> (JobOutcome, Option<T>) {
     let cancel = Cancel::default();
     let mut stop = shutdown.clone();
     let extender = tokio::spawn(extend_lease(
         judge.db.clone(),
-        job.lease.clone(),
+        lease.clone(),
         cancel.clone(),
         shutdown,
     ));
@@ -121,29 +162,20 @@ pub async fn judge_submission(
     // worker を止めるとき（SIGTERM）は、実行中の `/run` を待たずに判定を捨てる。
     // コンパイルは最大 30 秒かかり、Spot の回収の猶予（30 秒）に収まらないため（decisions.md の「止め方」）。
     let result = tokio::select! {
-        r = run_submission(judge, &slot, &job, &runner) => r,
+        r = work(&runner) => r,
         () = shutdown_requested(&mut stop) => {
             extender.abort();
             cancel.cancel(CancelReason::Shutdown);
-            return abandon_on_shutdown(&judge.db, &job.lease, &runner).await;
+            return (abandon_on_shutdown(&judge.db, lease, &runner).await, None);
         }
     };
     extender.abort();
     runner.cleanup().await;
-    let (result, final_ie) = match result {
-        Ok(reason) => (Ok(()), reason),
+    let (result, value) = match result {
+        Ok(v) => (Ok(()), Some(v)),
         Err(e) => (Err(e), None),
     };
-    let outcome = finish(&judge.db, &job.lease, result).await;
-    // IE で解放した（Fatal）か、最終結果が IE（checker の終了コード 3 など）なら知らせる。
-    let reason = match &outcome {
-        JobOutcome::InternalError(m) => Some(m.as_str()),
-        _ => final_ie.as_deref(),
-    };
-    if let Some(reason) = reason {
-        notify_internal_error(judge, job.lease.id, job.problem_id, reason).await;
-    }
-    outcome
+    (finish(&judge.db, lease, result).await, value)
 }
 
 /// 判定の結果を lease に反映する（Retry は abandon、Fatal は IE で解放）。
@@ -254,11 +286,29 @@ async fn extend_lease(db: Db, lease: Lease, cancel: Cancel, mut shutdown: watch:
     }
 }
 
+/// コードテストを実行する（S10）。言語を引き、ソースを取ってきて、コンパイルと1回の実行。
+async fn run_code_test(
+    judge: &Judge,
+    slot: &Slot<'_>,
+    job: &CodeTestJob,
+    runner: &Runner,
+) -> Result<(), JudgeError> {
+    let lang = judge
+        .languages
+        .find(&job.lang)
+        .filter(|l| l.active)
+        .ok_or_else(|| JudgeError::Fatal(format!("言語 `{}` が無いか、使えない", job.lang)))?;
+    let source = judge.gcs.get(&judge.source_bucket, &job.path, None).await?;
+    let source = String::from_utf8_lossy(&source);
+    let mut reporter = CodeTestDbReporter::new(&judge.db, &job.lease);
+    code_test::execute(runner, slot, lang, &source, &job.standard_in, &mut reporter).await
+}
+
 /// 提出を判定する。最終結果が IE で解放したら、その理由を返す。
 async fn run_submission(
     judge: &Judge,
     slot: &Slot<'_>,
-    job: &Job,
+    job: &SubmissionJob,
     runner: &Runner,
 ) -> Result<Option<String>, JudgeError> {
     let sets = judge.db.testcase_sets(job.problem_id).await?;

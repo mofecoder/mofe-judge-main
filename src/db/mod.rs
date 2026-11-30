@@ -1,6 +1,6 @@
-//! 提出の確保・延長・解放（詳細設計 ①-3／①-4）と、判定に使う読み取り。
+//! 提出とコードテスト（S10）の確保・延長・解放（詳細設計 ①-3／①-4）と、判定に使う読み取り。
 //!
-//! すべての UPDATE は `judge_token` と `deleted_at IS NULL` を条件に持ち、
+//! すべての UPDATE は `judge_token` と `deleted_at IS NULL`（code_tests には無い）を条件に持ち、
 //! 0行なら [`DbError::LostLease`] を返す（リジャッジや削除で lease を失った合図。判定を中止する）。
 //! 時刻は DB の `NOW(6)` を使う。
 
@@ -20,8 +20,8 @@ use std::time::Duration;
 use sqlx::MySqlPool;
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
-pub use acquire::{AcquireOutcome, Job};
-pub use lease::Verdict;
+pub use acquire::{AcquireOutcome, CodeTestJob, Job, SubmissionJob};
+pub use lease::{CodeTestVerdict, Verdict};
 pub use problem::{DEFAULT_CHECKER_PATH, Problem, Testcase};
 pub use results::NewTestcaseResult;
 pub use shadow::{ShadowSubmission, ShadowTestcaseResult};
@@ -76,10 +76,12 @@ impl fmt::Display for JudgeToken {
     }
 }
 
-/// lease を持つテーブル（詳細設計 ②-8 のジョブの種類）。S10 で `CodeTests` を足す。
+/// lease を持つテーブル（詳細設計 ②-8 のジョブの種類）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LeaseTarget {
     Submissions,
+    /// コードテスト（S10）
+    CodeTests,
 }
 
 /// 確保したジョブ。以後の UPDATE はすべてこれを条件にする。
@@ -89,7 +91,7 @@ pub struct Lease {
     /// target の行の id
     pub id: i64,
     pub token: JudgeToken,
-    /// [`Db::abandon`] で戻す status（`WJ` か `WR`）。
+    /// [`Db::abandon`] で戻す status（`WJ` か `WR`。コードテストは常に `WJ`）。
     pub requeue_status: String,
 }
 

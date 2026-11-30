@@ -14,9 +14,11 @@ use anyhow::{Context, Result, bail};
 use tokio::sync::{RwLock, watch};
 
 use crate::config::Config;
-use crate::db::{AcquireOutcome, Db, DbError, WorkerInfo};
+use crate::db::{AcquireOutcome, Db, DbError, Job, WorkerInfo};
 use crate::gojudge::{Client, CmdFile, Status};
-use crate::judge::pipeline::{JobOutcome, Judge, Slot, judge_submission, notify_internal_error};
+use crate::judge::pipeline::{
+    JobOutcome, Judge, Slot, judge_code_test, judge_submission, notify_internal_error,
+};
 use crate::judge::program;
 use crate::judge::runner::{Cancel, Runner};
 use crate::lang::LanguagesFile;
@@ -39,7 +41,8 @@ const NOTIFY_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const BENCH_LANG: &str = "cpp23";
 const BENCH_SOURCE: &str = include_str!("bench.cpp");
 
-/// 確保の順番（①-3）。S10 で「コードテスト → 回収 → 通常」にする。
+/// 確保の順番（①-3、S10）: コードテストの WJ → lease 切れの回収（提出、コードテスト）→
+/// 提出の WJ → WR。順番は [`Db::acquire`] の中で決める。
 pub async fn next_job(db: &Db) -> Result<AcquireOutcome, DbError> {
     db.acquire().await
 }
@@ -294,19 +297,29 @@ async fn slot_loop(
         let gate = evictor.gate.read().await;
         let wait = match next_job(&judge.db).await {
             Ok(AcquireOutcome::Acquired(job)) => {
-                let id = job.lease.id;
+                let id = job.lease().id;
                 let started = Instant::now();
                 let slot = Slot {
                     core: core.core(),
                     pool: &pool,
                 };
-                let outcome = judge_submission(&judge, slot, job, shutdown.clone()).await;
+                let (kind, outcome) = match job {
+                    Job::Submission(job) => (
+                        "submission",
+                        judge_submission(&judge, slot, job, shutdown.clone()).await,
+                    ),
+                    Job::CodeTest(job) => (
+                        "code_test",
+                        judge_code_test(&judge, slot, job, shutdown.clone()).await,
+                    ),
+                };
                 let elapsed_ms = started.elapsed().as_millis();
                 match &outcome {
                     JobOutcome::Released => {
-                        tracing::info!(id, core = core.core(), elapsed_ms, "判定した")
+                        tracing::info!(kind, id, core = core.core(), elapsed_ms, "判定した")
                     }
                     o => tracing::warn!(
+                        kind,
                         id,
                         core = core.core(),
                         elapsed_ms,
@@ -325,6 +338,18 @@ async fn slot_loop(
                     "判定のやり直しが上限を超えた（{attempts} 回目の確保。worker のログに各回のエラー）"
                 );
                 notify_internal_error(&judge, submission_id, problem_id, &reason).await;
+                None
+            }
+            Ok(AcquireOutcome::CodeTestGaveUp {
+                code_test_id,
+                attempts,
+            }) => {
+                let reason = format!(
+                    "実行のやり直しが上限を超えた（{attempts} 回目の確保。worker のログに各回のエラー）"
+                );
+                judge
+                    .notifier
+                    .code_test_internal_error(code_test_id, &reason);
                 None
             }
             Ok(AcquireOutcome::Empty) => Some(IDLE_WAIT),

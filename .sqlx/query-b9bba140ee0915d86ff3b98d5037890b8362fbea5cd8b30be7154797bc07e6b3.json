@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE code_tests SET status = ?, updated_at = NOW(6)\n                     WHERE id = ? AND judge_token = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b9bba140ee0915d86ff3b98d5037890b8362fbea5cd8b30be7154797bc07e6b3"
+}

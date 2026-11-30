@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE code_tests\n             SET judge_token = ?, judge_worker = ?,\n                 lease_until = NOW(6) + INTERVAL 90 SECOND,\n                 judge_attempts = judge_attempts + 1\n             WHERE status = 'WJ' AND judge_token IS NULL\n             ORDER BY created_at\n             LIMIT 1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ce95a93cbf10b0246ff504b0cf3fee62f571b9e65ef24731e680e7d62d483fef"
+}

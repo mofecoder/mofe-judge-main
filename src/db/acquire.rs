@@ -2,9 +2,38 @@
 
 use super::{Db, DbError, JudgeToken, Lease, LeaseTarget, MAX_ATTEMPTS, Result};
 
+/// 確保したジョブ（詳細設計 ②-8 のジョブの種類）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    Submission(SubmissionJob),
+    /// コードテスト（S10）
+    CodeTest(CodeTestJob),
+}
+
+impl Job {
+    pub fn lease(&self) -> &Lease {
+        match self {
+            Self::Submission(j) => &j.lease,
+            Self::CodeTest(j) => &j.lease,
+        }
+    }
+}
+
+/// 確保したコードテストと、実行に使う列（S10）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeTestJob {
+    pub lease: Lease,
+    /// source バケットのソース
+    pub path: String,
+    pub lang: String,
+    /// NULL は空
+    pub standard_in: String,
+    pub judge_attempts: i8,
+}
+
 /// 確保した提出と、判定に使う列。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Job {
+pub struct SubmissionJob {
     pub lease: Lease,
     pub user_id: i32,
     pub problem_id: i64,
@@ -25,6 +54,11 @@ pub enum AcquireOutcome {
         /// 確保した回数（上限を超えた値）
         attempts: i8,
     },
+    /// コードテスト（S10）を確保したが試行回数が上限を超えたので IE にして解放した。
+    CodeTestGaveUp {
+        code_test_id: i64,
+        attempts: i8,
+    },
     /// 取れる提出が無い。
     Empty,
 }
@@ -42,7 +76,8 @@ fn is_lock_conflict(e: &DbError) -> bool {
 }
 
 impl Db {
-    /// lease 切れの回収 → WJ → WR（リジャッジ）の順に試す。
+    /// コードテストの WJ → lease 切れの回収（submissions、code_tests）→ 提出の WJ → WR（リジャッジ）
+    /// の順に試す（S10。コードテストは1回の実行で短いので先に取る）。
     ///
     /// 取れなかったら、すぐにもう1回試す（同時に同じ行を狙って負けた場合、次の行が残っている
     /// かもしれないため）。ロックの競合と、確保した直後にリジャッジされた（`load_acquired` が
@@ -52,16 +87,16 @@ impl Db {
         super::timed(async {
             for _ in 0..ACQUIRE_TRIES {
                 let token = JudgeToken::generate();
-                match self.try_take(&token).await {
-                    Ok(true) => {}
-                    Ok(false) => continue,
+                let target = match self.try_take(&token).await {
+                    Ok(Some(target)) => target,
+                    Ok(None) => continue,
                     Err(e) if is_lock_conflict(&e) => {
                         tracing::debug!("確保でロックが競合した（やり直す）: {e}");
                         continue;
                     }
                     Err(e) => return Err(e),
-                }
-                match self.load_acquired_retrying(&token).await {
+                };
+                match self.load_acquired_retrying(target, &token).await {
                     Err(DbError::LostLease) => {
                         tracing::debug!("確保した直後に lease を失った（やり直す）");
                     }
@@ -73,18 +108,38 @@ impl Db {
         .await
     }
 
-    async fn try_take(&self, token: &JudgeToken) -> Result<bool> {
-        Ok(self.try_reclaim(token).await?
-            || self.try_take_status(token, "WJ").await?
-            || self.try_take_status(token, "WR").await?)
+    /// 1行を確保できたら、そのテーブル。
+    async fn try_take(&self, token: &JudgeToken) -> Result<Option<LeaseTarget>> {
+        use LeaseTarget::{CodeTests, Submissions};
+        Ok(if self.try_take_code_test(token).await? {
+            Some(CodeTests)
+        } else if self.try_reclaim(token).await? {
+            Some(Submissions)
+        } else if self.try_reclaim_code_test(token).await? {
+            Some(CodeTests)
+        } else if self.try_take_status(token, "WJ").await?
+            || self.try_take_status(token, "WR").await?
+        {
+            Some(Submissions)
+        } else {
+            None
+        })
     }
 
     /// `load_acquired` をロックの競合のときだけやり直す（行はもうこのトークンで確保している）。
-    async fn load_acquired_retrying(&self, token: &JudgeToken) -> Result<AcquireOutcome> {
+    async fn load_acquired_retrying(
+        &self,
+        target: LeaseTarget,
+        token: &JudgeToken,
+    ) -> Result<AcquireOutcome> {
         let mut tries = 0;
         loop {
             tries += 1;
-            match self.load_acquired(token.clone()).await {
+            let r = match target {
+                LeaseTarget::Submissions => self.load_acquired(token.clone()).await,
+                LeaseTarget::CodeTests => self.load_acquired_code_test(token.clone()).await,
+            };
+            match r {
                 Err(e) if tries < ACQUIRE_TRIES && is_lock_conflict(&e) => {
                     tracing::debug!("確保した行の読み込みでロックが競合した（やり直す）: {e}");
                 }
@@ -186,7 +241,7 @@ impl Db {
 
         // 回収した提出は CP / WIP のことがある。リジャッジ（WR）以外は WJ に戻す。
         let requeue_status = if row.status == "WR" { "WR" } else { "WJ" }.to_string();
-        Ok(AcquireOutcome::Acquired(Job {
+        Ok(AcquireOutcome::Acquired(Job::Submission(SubmissionJob {
             lease: Lease {
                 target: LeaseTarget::Submissions,
                 id: row.id,
@@ -199,6 +254,88 @@ impl Db {
             lang: row.lang,
             judge_attempts: row.judge_attempts,
             output_capture: row.output_capture,
-        }))
+        })))
+    }
+
+    /// コードテスト（S10）の WJ を古い順に取る（index `[status, created_at]`）。
+    /// 旧ジャッジの言語は backend が受け付けないので、`excluded_langs` で除かない。
+    async fn try_take_code_test(&self, token: &JudgeToken) -> Result<bool> {
+        let r = sqlx::query!(
+            "UPDATE code_tests
+             SET judge_token = ?, judge_worker = ?,
+                 lease_until = NOW(6) + INTERVAL 90 SECOND,
+                 judge_attempts = judge_attempts + 1
+             WHERE status = 'WJ' AND judge_token IS NULL
+             ORDER BY created_at
+             LIMIT 1",
+            token.as_str(),
+            self.worker_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    /// lease が切れたコードテストを回収する。
+    async fn try_reclaim_code_test(&self, token: &JudgeToken) -> Result<bool> {
+        let r = sqlx::query!(
+            "UPDATE code_tests
+             SET judge_token = ?, judge_worker = ?,
+                 lease_until = NOW(6) + INTERVAL 90 SECOND,
+                 judge_attempts = judge_attempts + 1
+             WHERE judge_token IS NOT NULL AND lease_until < NOW(6)
+             ORDER BY lease_until
+             LIMIT 1",
+            token.as_str(),
+            self.worker_id,
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    /// 確保したコードテストを読む。試行回数が上限を超えていれば IE にして解放する。
+    async fn load_acquired_code_test(&self, token: JudgeToken) -> Result<AcquireOutcome> {
+        let row = sqlx::query!(
+            "SELECT id, path, lang, standard_in, judge_attempts
+             FROM code_tests WHERE judge_token = ?",
+            token.as_str(),
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(DbError::LostLease)?;
+        let lease = Lease {
+            target: LeaseTarget::CodeTests,
+            id: row.id,
+            token,
+            requeue_status: "WJ".into(),
+        };
+        if row.judge_attempts > MAX_ATTEMPTS {
+            sqlx::query!(
+                "UPDATE code_tests
+                 SET status = 'IE', judge_token = NULL, lease_until = NULL, updated_at = NOW(6)
+                 WHERE id = ? AND judge_token = ?",
+                row.id,
+                lease.token.as_str(),
+            )
+            .execute(&self.pool)
+            .await?;
+            tracing::warn!(
+                code_test_id = row.id,
+                attempts = row.judge_attempts,
+                "試行回数の上限を超えたので IE にした"
+            );
+            return Ok(AcquireOutcome::CodeTestGaveUp {
+                code_test_id: row.id,
+                attempts: row.judge_attempts,
+            });
+        }
+        Ok(AcquireOutcome::Acquired(Job::CodeTest(CodeTestJob {
+            lease,
+            path: row.path,
+            lang: row.lang,
+            standard_in: row.standard_in.unwrap_or_default(),
+            judge_attempts: row.judge_attempts,
+        })))
     }
 }

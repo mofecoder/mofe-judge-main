@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE code_tests SET lease_until = NOW(6) + INTERVAL 90 SECOND\n                     WHERE id = ? AND judge_token = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d808d3265ea24b9460d9d259039f0f2f0b8d41b3e002ab1e3fc7f3f3a008ba01"
+}

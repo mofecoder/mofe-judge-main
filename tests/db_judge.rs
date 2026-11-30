@@ -5,10 +5,16 @@ mod common;
 use common::TestDb;
 use mofe_judge_worker::config::GcsConfig;
 use mofe_judge_worker::db::{
-    AcquireOutcome, DbError, Job, ShadowSubmission, ShadowTestcaseResult, WorkerInfo,
+    AcquireOutcome, CodeTestJob, DbError, Job, ShadowSubmission, ShadowTestcaseResult,
+    SubmissionJob, WorkerInfo,
 };
 use mofe_judge_worker::judge::capture::{Captured, Stream};
-use mofe_judge_worker::judge::job::{Reporter, Stage, SubmissionReporter};
+use mofe_judge_worker::judge::code_test::{
+    CodeTestReporter, CodeTestResult, CodeTestStatus, Output,
+};
+use mofe_judge_worker::judge::job::{
+    COMPILE_ERROR_MAX, CodeTestDbReporter, Reporter, Stage, SubmissionReporter,
+};
 use mofe_judge_worker::judge::method::{Case, CaseResult};
 use mofe_judge_worker::judge::pipeline::{JobOutcome, finish};
 use mofe_judge_worker::judge::runner::JudgeError;
@@ -86,9 +92,9 @@ async fn reads_testcase_sets() {
     t.drop_db().await;
 }
 
-fn acquired(o: AcquireOutcome) -> Job {
+fn acquired(o: AcquireOutcome) -> SubmissionJob {
     match o {
-        AcquireOutcome::Acquired(j) => j,
+        AcquireOutcome::Acquired(Job::Submission(j)) => j,
         other => panic!("確保できなかった: {other:?}"),
     }
 }
@@ -238,6 +244,91 @@ async fn finish_maps_errors_to_lease_actions() {
         finish(&db, &job.lease, Err(JudgeError::LostLease)).await,
         JobOutcome::LostLease
     );
+    t.drop_db().await;
+}
+
+// ---- コードテスト（S10） ----
+
+fn code_test(o: AcquireOutcome) -> CodeTestJob {
+    match o {
+        AcquireOutcome::Acquired(Job::CodeTest(j)) => j,
+        other => panic!("コードテストを確保できなかった: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn code_test_reporter_writes_stages_and_result() {
+    let t = test_db!();
+    let c = t.insert_code_test("WJ", 1, None).await;
+    let db = t.db("w");
+    let job = code_test(db.acquire().await.unwrap());
+    let mut rep = CodeTestDbReporter::new(&db, &job.lease);
+    rep.stage(Stage::Compiling).await.unwrap();
+    assert_eq!(t.code_test(c).await.status, "CP");
+    rep.stage(Stage::Running).await.unwrap();
+    assert_eq!(t.code_test(c).await.status, "WIP");
+    rep.finish(&CodeTestResult {
+        status: CodeTestStatus::OK,
+        stdout: Output {
+            text: "3 😀\n".into(),
+            size: Some(7),
+        },
+        stderr: Output {
+            text: String::new(),
+            size: None,
+        },
+        exit_code: Some(0),
+        time_ms: 15,
+        memory_kb: 2048,
+    })
+    .await
+    .unwrap();
+    let r = t.code_test(c).await;
+    assert_eq!(r.status, "OK");
+    // code_tests は utf8mb4 なので絵文字はそのまま。
+    assert_eq!(r.standard_out.as_deref(), Some("3 😀\n"));
+    assert_eq!(r.standard_error.as_deref(), Some(""));
+    assert_eq!((r.stdout_size, r.stderr_size), (Some(7), None));
+    assert_eq!(r.exit_code, Some(0));
+    assert_eq!(
+        (r.execution_time, r.execution_memory),
+        (Some(15), Some(2048))
+    );
+    assert_eq!(r.compile_error, None);
+    assert_eq!(r.judge_token, None);
+    t.drop_db().await;
+}
+
+#[tokio::test]
+async fn code_test_compile_error_and_fatal() {
+    let t = test_db!();
+    let c = t.insert_code_test("WJ", 2, None).await;
+    let fatal = t.insert_code_test("WJ", 1, None).await;
+    let db = t.db("w");
+    let job = code_test(db.acquire().await.unwrap());
+    assert_eq!(job.lease.id, c);
+    let long = format!("error: 😀 {}", "x".repeat(70_000));
+    CodeTestDbReporter::new(&db, &job.lease)
+        .compile_error(&long)
+        .await
+        .unwrap();
+    let r = t.code_test(c).await;
+    assert_eq!(r.status, "CE");
+    let ce = r.compile_error.unwrap();
+    assert!(ce.starts_with("error: 😀 xxx"));
+    assert_eq!(ce.len(), COMPILE_ERROR_MAX);
+    assert_eq!(
+        (r.standard_out, r.exit_code, r.execution_time),
+        (None, None, None)
+    );
+
+    // Fatal（言語が無いなど）は status だけ IE。
+    let job = code_test(db.acquire().await.unwrap());
+    assert_eq!(job.lease.id, fatal);
+    let o = finish(&db, &job.lease, Err(JudgeError::Fatal("y".into()))).await;
+    assert_eq!(o, JobOutcome::InternalError("y".into()));
+    let r = t.code_test(fatal).await;
+    assert_eq!((r.status.as_str(), r.judge_token), ("IE", None));
     t.drop_db().await;
 }
 

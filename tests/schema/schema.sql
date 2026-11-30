@@ -92,6 +92,38 @@ CREATE TABLE `clarifications` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `code_tests` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `contest_id` bigint DEFAULT NULL,
+  `user_id` bigint NOT NULL,
+  `path` varchar(255) NOT NULL,
+  `status` varchar(16) NOT NULL,
+  `lang` varchar(255) NOT NULL,
+  `standard_in` mediumtext,
+  `standard_out` mediumtext,
+  `standard_error` mediumtext,
+  `stdout_size` bigint DEFAULT NULL,
+  `stderr_size` bigint DEFAULT NULL,
+  `compile_error` text,
+  `exit_code` int DEFAULT NULL,
+  `execution_time` int DEFAULT NULL,
+  `execution_memory` int DEFAULT NULL,
+  `judge_token` varchar(26) DEFAULT NULL,
+  `judge_worker` varchar(64) DEFAULT NULL,
+  `lease_until` datetime(6) DEFAULT NULL,
+  `judge_attempts` tinyint NOT NULL DEFAULT '0',
+  `created_at` datetime(6) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `index_code_tests_on_judge_token` (`judge_token`),
+  KEY `index_code_tests_on_contest_id` (`contest_id`),
+  KEY `index_code_tests_on_user_id` (`user_id`),
+  KEY `index_code_tests_on_status_and_created_at` (`status`,`created_at`),
+  KEY `index_code_tests_on_lease_until` (`lease_until`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `contest_admins` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `contest_id` bigint NOT NULL,

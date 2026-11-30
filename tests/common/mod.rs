@@ -102,6 +102,36 @@ impl TestDb {
         .last_insert_id() as i64
     }
 
+    /// コードテスト（S10）。`created_at` は `NOW(6) - age_secs`。
+    pub async fn insert_code_test(&self, status: &str, age_secs: i64, stdin: Option<&str>) -> i64 {
+        sqlx::query(
+            "INSERT INTO code_tests (user_id, path, status, lang, standard_in, created_at, updated_at)
+             VALUES (1, 'code_test_sources/x', ?, 'python', ?,
+                     NOW(6) - INTERVAL ? SECOND, NOW(6) - INTERVAL ? SECOND)",
+        )
+        .bind(status)
+        .bind(stdin)
+        .bind(age_secs)
+        .bind(age_secs)
+        .execute(&self.pool)
+        .await
+        .unwrap()
+        .last_insert_id() as i64
+    }
+
+    pub async fn code_test(&self, id: i64) -> CodeTestRow {
+        sqlx::query_as(
+            "SELECT status, standard_out, standard_error, stdout_size, stderr_size, compile_error,
+                    exit_code, execution_time, execution_memory, judge_token, judge_worker,
+                    judge_attempts, lease_until IS NOT NULL AND lease_until > NOW(6) AS leased
+             FROM code_tests WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
     pub async fn exec(&self, sql: &str) {
         sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
             .execute(&self.pool)
@@ -133,6 +163,23 @@ impl TestDb {
 #[derive(Debug, sqlx::FromRow)]
 pub struct SubmissionRow {
     pub status: String,
+    pub judge_token: Option<String>,
+    pub judge_worker: Option<String>,
+    pub judge_attempts: i8,
+    pub leased: Option<i64>,
+}
+
+#[derive(Debug, sqlx::FromRow, PartialEq, Eq)]
+pub struct CodeTestRow {
+    pub status: String,
+    pub standard_out: Option<String>,
+    pub standard_error: Option<String>,
+    pub stdout_size: Option<i64>,
+    pub stderr_size: Option<i64>,
+    pub compile_error: Option<String>,
+    pub exit_code: Option<i32>,
+    pub execution_time: Option<i32>,
+    pub execution_memory: Option<i32>,
     pub judge_token: Option<String>,
     pub judge_worker: Option<String>,
     pub judge_attempts: i8,
