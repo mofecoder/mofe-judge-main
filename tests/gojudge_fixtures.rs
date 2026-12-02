@@ -161,6 +161,65 @@ fn interactive_pipe_re() {
     assert_eq!(inter.files["stderr"], "wrong answer unexpected EOF\n");
 }
 
+/// S12: 本番と同じ形（`./itr in.txt out.txt ans.txt`、tout は `copyOut: ["out.txt?"]` と
+/// `copyOutMax` 64 KiB）で確かめた結果（gojudge-facts.md の S12）。
+#[test]
+fn interactive_s12() {
+    // tout は files の out.txt に入る。
+    let (sub, inter) = two("interactive_s12_ac.json");
+    assert_eq!(sub.status, Status::Accepted);
+    assert_eq!(inter.files["out.txt"], "MofeJudge::Score(92)\n");
+    assert_eq!(inter.files["stderr"], "ok 8 queries\n");
+
+    // tout を作らなければキーが無いだけ。
+    let (_, inter) = two("interactive_s12_tout_none.json");
+    assert_eq!(inter.status, Status::Accepted);
+    assert!(!inter.files.contains_key("out.txt"));
+
+    // copyOutMax を超えると File Error（fileError に CopyOutSizeExceeded）。
+    let (_, inter) = two("interactive_s12_tout_exceeded.json");
+    assert_eq!(inter.status, Status::FileError);
+    assert_eq!(inter.exit_status, 0);
+    assert!(!inter.files.contains_key("out.txt"));
+    assert_eq!(inter.file_error[0].name, "out.txt");
+    assert_eq!(inter.file_error[0].kind, "CopyOutSizeExceeded");
+
+    // interactor が先に終わると、読む提出は EOF、書き続ける提出は SIGPIPE。
+    let (sub, inter) = two("interactive_s12_early_read.json");
+    assert_eq!(sub.status, Status::NonzeroExitStatus);
+    assert_eq!(inter.files["out.txt"], "MofeJudge::Status(QLE)\n");
+    let (sub, _) = two("interactive_s12_early_sigpipe.json");
+    assert_eq!((sub.status, sub.exit_status), (Status::Signalled, 13));
+    let (sub, inter) = two("interactive_s12_flood_qle.json");
+    assert_eq!((sub.status, sub.exit_status), (Status::Signalled, 13));
+    assert_eq!(inter.exit_status, 1);
+
+    // 提出が先に終わると、書いている interactor が SIGPIPE。
+    let (sub, inter) = two("interactive_s12_user_exit_sigpipe.json");
+    assert_eq!(
+        (sub.status, sub.exit_status),
+        (Status::NonzeroExitStatus, 1)
+    );
+    assert_eq!((inter.status, inter.exit_status), (Status::Signalled, 13));
+
+    // flush を忘れて両方が待つと、提出は clockLimit（2 s）で TLE、interactor は EOF。
+    let (sub, inter) = two("interactive_s12_noflush.json");
+    assert_eq!(sub.status, Status::TimeLimitExceeded);
+    assert!(sub.run_time >= 2_000_000_000, "{}", sub.run_time);
+    assert_eq!(inter.files["stderr"], "wrong answer unexpected EOF\n");
+
+    // proxy: パイプの中身は in の側の cmd の files[name]。max で切れる。
+    let (sub, inter) = two("interactive_s12_proxy.json");
+    assert!(sub.files["to_interactor"].ends_with("! 777\n"));
+    assert_eq!(inter.files["to_user"], "<\n<\n>\n>\n>\n<\n<\n=\n");
+    let (sub, _) = two("interactive_s12_proxy_max.json");
+    assert_eq!(sub.files["to_interactor"], "? 500\n? 750\n? 87");
+    assert!(sub.file_error.is_empty());
+    // proxy は判定を変える: interactor が先に終わっても SIGPIPE にならず TLE。
+    let (sub, _) = two("interactive_s12_proxy_early_flood.json");
+    assert_eq!(sub.status, Status::TimeLimitExceeded);
+}
+
 #[test]
 fn every_fixture_is_covered() {
     let n = std::fs::read_dir(format!(
@@ -169,7 +228,7 @@ fn every_fixture_is_covered() {
     ))
     .unwrap()
     .count();
-    assert_eq!(n, 34);
+    assert_eq!(n, 45);
 }
 
 /// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る（S7 の後のレビュー）。

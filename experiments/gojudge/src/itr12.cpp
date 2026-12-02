@@ -3,6 +3,7 @@
 //   big       tout に 100 KiB 書いてから（なし）と同じ
 //   notout    tout を作らずに（なし）と同じ
 //   early     何も読まずに tout に MofeJudge::Status(QLE)、stderr に wrong answer を書いて終了コード 1
+//   spam      読まずに stdout に 1 MiB 書いてから（なし）と同じ（提出が先に終わると SIGPIPE になるか）
 //   pingpong  in.txt の n を送り、n 回「x を読んで x+1 を返す」。最後に「! n」を読めば ok
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,10 @@ int main(int argc, char** argv) {
     FILE* tout = nullptr;
     if (std::strcmp(mode, "notout") != 0) tout = std::fopen(argv[2], "w");
     if (std::strcmp(mode, "big") == 0) for (int i = 0; i < 100 * 1024 / 16; i++) std::fputs("0123456789abcde\n", tout);
+    if (std::strcmp(mode, "spam") == 0) {
+        for (int i = 0; i < 1024 * 1024 / 16; i++) std::fputs("0123456789abcde\n", stdout);
+        std::fflush(stdout);
+    }
     if (std::strcmp(mode, "early") == 0) {
         std::fputs("MofeJudge::Status(QLE)\n", tout);
         std::fprintf(stderr, "wrong answer early exit\n");

@@ -1,0 +1,1 @@
+[{"status":"Nonzero Exit Status","exitOrder":1,"exitStatus":1,"time":487000,"memory":262144,"runTime":695250,"procPeak":1,"files":{"stderr":""}},{"status":"Signalled","exitOrder":2,"exitStatus":13,"time":480000,"memory":262144,"runTime":767542,"procPeak":1,"files":{"out.txt":"","stderr":""}}]

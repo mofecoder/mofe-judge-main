@@ -117,7 +117,7 @@ if [ -r /sys/devices/system/cpu/cpu1/topology/thread_siblings_list ]; then
   done
   echo "S12 cores: A=$CPU_A B=$CPU_B (cpu1 siblings: $sib)" | tee "$OUT/s12_cores.txt"
 fi
-for n in ac tout_big tout_none early_read early_flood flood noflush proxy proxy_max proxy_early_flood proxy_noflush proxy_busy; do
+for n in ac tout_big tout_none early_read early_flood flood noflush user_exit_sigpipe proxy proxy_max proxy_early_flood proxy_noflush proxy_busy; do
   post "interactive_pipe_s12_$n" "$(req interactive_pipe_s12_$n)"
   printf '  %s: files0=%s files1=%s fileError1=%s\n' "$n" \
     "$(jq -c '.[0].files | with_entries(.value |= (if length > 80 then (.[:80] + "…(\(length))") else . end))' "$OUT/interactive_pipe_s12_$n.json")" \
