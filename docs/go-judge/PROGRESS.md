@@ -20,10 +20,10 @@
 | S8b  | 完了     | 2026-11-28 | judge 85edf31（e2e は Mac の 18 件） / judge legacy/coexist dec90ba / backend 51ce958 / frontend cfd0eca |
 | S9a  | 完了     | 2026-11-29 | judge 46050f3（e2e.yml run 46161797479、worker.yml run 46161797218） / legacy/coexist e45cc7b |
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
-| S9c  | 準備済み（本番は未着手） | | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
-| S10  | 開発済み（本番は S9c の後。deploy.md の 9） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
-| S11  | 未着手   |            |                                   |
-| S12  | 未着手   |            |                                   |
+| S9c  | 段階 3（並行運用中、本番。`MOFE_JUDGE_LANGUAGES=both`、worker は `legacy_judge = true`） | （本番の日付は未記入） | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
+| S10  | 完了（本番デプロイ済み。本番のイメージのタグは未記入） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
+| S11  | 未着手（S9c の段階 4 の後） |            |                                   |
+| S12  | 開発中   |            |                                   |
 
 ## 後の段階で使う情報
 - go-judge は v1.14.2。sandbox イメージは `ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42`（`:2611`。圧縮で 1.57 GB）。GCC は `mofe-toolchain-gcc:15.3.0`。
@@ -70,7 +70,13 @@
 - **`tests/schema/schema.sql` の `tle_knockout` の2列は手で足した**。backend の migration を開発 DB に当てたら `tools/dump-schema.sh` で作り直し、`cargo sqlx prepare -- --all-targets`。手元のテスト DB（compose.test.yaml の `mofe_test`）には ALTER で足した（作り直せば schema.sql から入る）。
 - **確かめたこと**: `cargo test` 239 件（`knockout` の単体 7 件、`judge_pipeline` の1件、db_judge と db_lease の列の読み取り）。e2e（Mac、`SANDBOX=dev SHADOW=1`）は提出 22 件とコードテスト 9 件がすべて期待どおり（`knockout` は WA 30 点で 01、02、03、05 だけ実行、ほかの 3 件は 6 件とも実行）。shadow は判定 18 件・比べない 4 件（IE 1、tle_knockout 3）・「それ以外」0 件で DB は変わらない。x86_64（119b2a5。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46489527026 、AMD EPYC 7763、bench_ms 280）も同じ結果で、shadow「それ以外」0 件、STOP と RESILIENCE も回復。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46489526910 （check、integration、image）と images.yml も成功。イメージ `ghcr.io/mofecoder/mofe-judge-worker:sha-119b2a5` が列を読む最初のイメージ。
 - **この変更を含む worker のイメージは migration が要る**（確保の SELECT に列がある）。S9c と S10 のイメージ（sha-bb73a2b、sha-93f1c85）は列を読まないので、そのまま使える。本番は migration → worker → backend と frontend。
+- **本番デプロイ済み**（2026-12-02 にユーザーに確認。日付と本番のイメージのタグは未記入）。
+
+## 本番の状態（2026-12-02 にユーザーに確認）
+- S9c は**段階 3**（`MOFE_JUDGE_LANGUAGES=both`）。旧ジャッジ（legacy/coexist）はまだ動いていて、worker は `legacy_judge = true`。
+- S10（コードテスト）と TLE ノックアウトはデプロイ済み。
+- **この表は本番より遅れていることがある**。本番の状態はユーザーに確かめる。
 
 ## 次にやること
-- S9c（本番。すべてユーザーの確認を取る）: メンテナンスの手順書で DB を MySQL 8.4 に移し、段階 1（migration、backend と frontend を `old` で、旧ジャッジを legacy/coexist に）を済ませる。その後 [cutover.md](cutover.md) の段階 2〜4（GCE の judge-1 と judge-2、shadow 比較、並行運用）。shadow 比較の「それ以外」が 0 件になったら段階 3 に進む。A7 の言語ごとの件数と時間の比をここに残す。
-- S12 を始める前に、D5（インタラクティブの判定の優先順位）をユーザーが決める。
+- S9c の段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false` に。cutover.md）→ S11。A7 の言語ごとの件数と時間の比をここに残す。
+- S12 インタラクティブ（2026-12-02 のセッション）。
