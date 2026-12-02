@@ -1,0 +1,26 @@
+[
+  {
+    "status": "Accepted",
+    "exitOrder": 2,
+    "exitStatus": 0,
+    "time": 392000,
+    "memory": 262144,
+    "runTime": 867792,
+    "procPeak": 1,
+    "files": {
+      "stderr": ""
+    }
+  },
+  {
+    "status": "Accepted",
+    "exitOrder": 1,
+    "exitStatus": 0,
+    "time": 302000,
+    "memory": 262144,
+    "runTime": 359833,
+    "procPeak": 1,
+    "files": {
+      "stderr": "ok 8 queries\n"
+    }
+  }
+]

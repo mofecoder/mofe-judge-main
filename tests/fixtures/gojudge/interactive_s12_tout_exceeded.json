@@ -1,0 +1,34 @@
+[
+  {
+    "status": "Accepted",
+    "exitOrder": 2,
+    "exitStatus": 0,
+    "time": 427000,
+    "memory": 262144,
+    "runTime": 770042,
+    "procPeak": 1,
+    "files": {
+      "stderr": ""
+    }
+  },
+  {
+    "status": "File Error",
+    "exitOrder": 1,
+    "exitStatus": 0,
+    "error": "copyout: \"out.txt\" size (102421) exceeds limit (65536)",
+    "time": 426000,
+    "memory": 524288,
+    "runTime": 454917,
+    "procPeak": 1,
+    "files": {
+      "stderr": "ok 8 queries\n"
+    },
+    "fileError": [
+      {
+        "name": "out.txt",
+        "type": "CopyOutSizeExceeded",
+        "message": "copyout: \"out.txt\" size (102421) exceeds limit (65536)"
+      }
+    ]
+  }
+]

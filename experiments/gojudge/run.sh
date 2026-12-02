@@ -21,7 +21,7 @@ post() { # name body
 }
 
 # 1. 実験用のバイナリをコンパイルし、fileId を得る
-for p in hello busy recurse alloc interactor guess; do
+for p in hello busy recurse alloc interactor guess itr12 sub12; do
   body=$(jq -n --rawfile src "src/$p.cpp" --arg p "$p" '{cmd:[{
     args:["/usr/bin/g++","-O2","-std=c++20","-o",$p,"a.cpp"], env:["PATH=/usr/bin:/bin"],
     files:[{content:""},{name:"stdout",max:65536},{name:"stderr",max:65536}],
@@ -30,9 +30,9 @@ for p in hello busy recurse alloc interactor guess; do
   post "compile_$p" "$body"
 done
 id() { jq -r ".[0].fileIds.\"$1\"" "$OUT/compile_$1.json"; }
-HELLO=$(id hello); BUSY=$(id busy); RECURSE=$(id recurse); ALLOC=$(id alloc); INTERACTOR=$(id interactor); GUESS=$(id guess)
+HELLO=$(id hello); BUSY=$(id busy); RECURSE=$(id recurse); ALLOC=$(id alloc); INTERACTOR=$(id interactor); GUESS=$(id guess); ITR=$(id itr12); SUB=$(id sub12)
 
-req() { sed -e "s/@HELLO@/$HELLO/; s/@BUSY@/$BUSY/; s/@RECURSE@/$RECURSE/; s/@ALLOC@/$ALLOC/; s/@INTERACTOR@/$INTERACTOR/; s/@GUESS@/$GUESS/; s/@CACHED@/${CACHED:-}/" "requests/$1.json"; }
+req() { sed -e "s/@HELLO@/$HELLO/; s/@BUSY@/$BUSY/; s/@RECURSE@/$RECURSE/; s/@ALLOC@/$ALLOC/; s/@INTERACTOR@/$INTERACTOR/; s/@GUESS@/$GUESS/; s/@ITR@/$ITR/; s/@SUB@/$SUB/; s/@CPU_A@/${CPU_A:-1}/g; s/@CPU_B@/${CPU_B:-2}/g; s/@CACHED@/${CACHED:-}/" "requests/$1.json"; }
 
 # 2. 1件ずつ動かす項目
 for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0 collector_cached output_67108864 output_67108865 \
@@ -101,6 +101,36 @@ for n in codetest_both codetest_empty codetest_stderr_over codetest_stdout_over 
     fi
   done
   printf '  %s: memory=%s fileError=%s\n' "$n" "$(jq '.[0].memory' "$OUT/$n.json")" "$(jq -c '.[0].fileError' "$OUT/$n.json")"
+done
+
+# 2e. インタラクティブ（S12）
+#   interactor は本番と同じ `./itr in.txt out.txt ans.txt`。tout（out.txt）を copyOut の "out.txt?" と copyOutMax 64 KiB で受け取る。
+#   interactor が先に終わったとき、flush を忘れたとき、pipeMapping の proxy（name、max）でパイプの中身を取れるか、
+#   10^5 往復の提出で interactor を同じコアに置くか別のコアに置くか（runTime を比べる。判断は x86_64）。
+# 別のコアは CPU_A と物理コアが違うもの（Linux の sysfs で選ぶ。無ければ 2）。
+CPU_A=1
+CPU_B=2
+if [ -r /sys/devices/system/cpu/cpu1/topology/thread_siblings_list ]; then
+  sib=$(cat /sys/devices/system/cpu/cpu1/topology/thread_siblings_list)
+  for c in $(seq 2 $(( $(nproc) - 1 ))); do
+    case ",$(echo "$sib" | tr '-' ',')," in *",$c,"*) ;; *) CPU_B=$c; break ;; esac
+  done
+  echo "S12 cores: A=$CPU_A B=$CPU_B (cpu1 siblings: $sib)" | tee "$OUT/s12_cores.txt"
+fi
+for n in ac tout_big tout_none early_read early_flood flood noflush proxy proxy_max proxy_early_flood proxy_noflush proxy_busy; do
+  post "interactive_pipe_s12_$n" "$(req interactive_pipe_s12_$n)"
+  printf '  %s: files0=%s files1=%s fileError1=%s\n' "$n" \
+    "$(jq -c '.[0].files | with_entries(.value |= (if length > 80 then (.[:80] + "…(\(length))") else . end))' "$OUT/interactive_pipe_s12_$n.json")" \
+    "$(jq -c '.[1].files | with_entries(.value |= (if length > 80 then (.[:80] + "…(\(length))") else . end))' "$OUT/interactive_pipe_s12_$n.json")" \
+    "$(jq -c '.[1].fileError' "$OUT/interactive_pipe_s12_$n.json")"
+done
+for i in 1 2 3; do
+  for n in pingpong_same pingpong_diff pingpong_same_proxy pingpong_diff_proxy; do
+    curl -s -X POST "$URL/run" -H "Content-Type: application/json" --data-binary "$(req interactive_pipe_s12_$n)" > "$OUT/s12_$n.$i.json"
+    printf '  %s #%s: user %s itr %s\n' "$n" "$i" \
+      "$(jq -c '.[0] | {status, time: (.time/1e6|floor), runTime: (.runTime/1e6|floor)}' "$OUT/s12_$n.$i.json")" \
+      "$(jq -c '.[1] | {status, time: (.time/1e6|floor), runTime: (.runTime/1e6|floor), stderr: .files.stderr}' "$OUT/s12_$n.$i.json")" | tee -a "$OUT/s12_pingpong.txt"
+  done
 done
 
 # 3. -parallelism: sleep 1 を (CPU 数 × 2) 件同時に送り、全体の時間を測る

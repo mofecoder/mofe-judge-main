@@ -1,0 +1,27 @@
+[
+  {
+    "status": "Time Limit Exceeded",
+    "exitOrder": 1,
+    "exitStatus": 9,
+    "time": 810000,
+    "memory": 262144,
+    "runTime": 2002586459,
+    "procPeak": 1,
+    "files": {
+      "stderr": ""
+    }
+  },
+  {
+    "status": "Nonzero Exit Status",
+    "exitOrder": 2,
+    "exitStatus": 1,
+    "time": 1060000,
+    "memory": 262144,
+    "runTime": 2004120543,
+    "procPeak": 1,
+    "files": {
+      "out.txt": "",
+      "stderr": "wrong answer unexpected EOF\n"
+    }
+  }
+]

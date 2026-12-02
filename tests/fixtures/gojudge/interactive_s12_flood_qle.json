@@ -1,0 +1,27 @@
+[
+  {
+    "status": "Signalled",
+    "exitOrder": 2,
+    "exitStatus": 13,
+    "time": 815000,
+    "memory": 262144,
+    "runTime": 1497625,
+    "procPeak": 1,
+    "files": {
+      "stderr": ""
+    }
+  },
+  {
+    "status": "Nonzero Exit Status",
+    "exitOrder": 1,
+    "exitStatus": 1,
+    "time": 423000,
+    "memory": 262144,
+    "runTime": 371542,
+    "procPeak": 1,
+    "files": {
+      "out.txt": "MofeJudge::Status(QLE)\n",
+      "stderr": "wrong answer too many queries\n"
+    }
+  }
+]

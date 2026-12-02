@@ -1,0 +1,29 @@
+[
+  {
+    "status": "Accepted",
+    "exitOrder": 2,
+    "exitStatus": 0,
+    "time": 1521000,
+    "memory": 262144,
+    "runTime": 3269500,
+    "procPeak": 1,
+    "files": {
+      "stderr": "",
+      "to_interactor": "? 500\n? 750\n? 875\n? 812\n? 781\n? 765\n? 773\n? 777\n! 777\n"
+    }
+  },
+  {
+    "status": "Accepted",
+    "exitOrder": 1,
+    "exitStatus": 0,
+    "time": 1166000,
+    "memory": 262144,
+    "runTime": 2400333,
+    "procPeak": 1,
+    "files": {
+      "out.txt": "MofeJudge::Score(92)\n",
+      "stderr": "ok 8 queries\n",
+      "to_user": "<\n<\n>\n>\n>\n<\n<\n=\n"
+    }
+  }
+]
