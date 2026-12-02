@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Config;
 use crate::db::{Db, ShadowSubmission, ShadowTestcaseResult};
 use crate::judge::capture::{Capture, Captured};
-use crate::judge::job::{Reporter, Stage, sanitize_text, summarize};
+use crate::judge::job::{Reporter, Stage, summarize};
 use crate::judge::method::{Case, CaseResult};
 use crate::judge::pipeline::{Judge, Slot, execute, prepare_plan};
 use crate::judge::runner::{Cancel, CancelReason, JudgeError, Runner};
@@ -27,7 +27,8 @@ use crate::judge::status::JudgeStatus;
 use crate::lang::LanguagesFile;
 use crate::notify::Notifier;
 use crate::slot::CorePool;
-use crate::worker::{build_judge, resolve_slots};
+use crate::text::to_utf8mb3;
+use crate::worker::{build_judge, resolve_slots, shutdown_signal};
 
 /// 1回に読む提出の数。
 const BATCH: i64 = 1_000;
@@ -224,7 +225,7 @@ impl Reporter for ShadowReporter {
             point: Some(0),
             time_ms: None,
             memory_kb: None,
-            compile_error: Some(sanitize_text(message, COMPILE_ERROR_KEEP)),
+            compile_error: Some(to_utf8mb3(message, COMPILE_ERROR_KEEP)),
             cases: Vec::new(),
         });
         Ok(())
@@ -244,13 +245,17 @@ impl Reporter for ShadowReporter {
     }
 }
 
-#[derive(Debug, Clone)]
+/// `shadow` サブコマンドの引数。
+#[derive(Debug, Clone, clap::Args)]
 pub struct Options {
     /// 最初の提出 ID（含む）
+    #[arg(long)]
     pub from: i64,
     /// 最後の提出 ID（含む）
+    #[arg(long)]
     pub to: i64,
-    /// JSONL の書き先（無ければ標準出力）
+    /// JSONL の書き先（追記する）。省くと標準出力（ログは標準エラー）
+    #[arg(long)]
     pub out: Option<PathBuf>,
 }
 
@@ -292,7 +297,7 @@ pub async fn run(config: Config, opts: Options) -> Result<()> {
     tokio::spawn({
         let cancel = cancel.clone();
         async move {
-            wait_for_stop().await;
+            shutdown_signal().await;
             tracing::warn!("止める合図を受けた。判定中の提出は書かずにやめる");
             cancel.cancel(CancelReason::Shutdown);
         }
@@ -407,20 +412,6 @@ fn write_line(out: &Out, line: &ShadowLine) -> Result<()> {
     writeln!(w, "{text}")?;
     w.flush()?;
     Ok(())
-}
-
-async fn wait_for_stop() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        let mut term = signal(SignalKind::terminate()).expect("SIGTERM");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = term.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// 提出1件を判定し直す。止める合図で判定をやめたら None（書かない）。

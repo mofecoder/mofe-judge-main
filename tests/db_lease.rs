@@ -1,28 +1,13 @@
 //! ジョブの確保・延長・解放（MOFE_TEST_DB_URL が無ければ飛ばす）。
 
+#[macro_use]
 mod common;
 
-use common::TestDb;
+use common::{TestDb, acquired, acquired_code_test};
 use mofe_judge_worker::db::{
-    AcquireOutcome, CodeTestJob, CodeTestVerdict, DEFAULT_CHECKER_PATH, DbError, Job, JudgeType,
-    NewTestcaseResult, SubmissionJob, Verdict,
+    AcquireOutcome, CodeTestVerdict, DEFAULT_CHECKER_PATH, DbError, Job, JudgeType,
+    NewTestcaseResult, Verdict,
 };
-
-macro_rules! test_db {
-    () => {
-        match TestDb::create().await {
-            Some(t) => t,
-            None => return,
-        }
-    };
-}
-
-fn acquired(o: AcquireOutcome) -> SubmissionJob {
-    match o {
-        AcquireOutcome::Acquired(Job::Submission(j)) => j,
-        other => panic!("確保できなかった: {other:?}"),
-    }
-}
 
 fn row(
     testcase_id: i64,
@@ -497,13 +482,6 @@ async fn legacy_judge_skips_legacy_langs() {
 
 // ---- コードテスト（S10） ----
 
-fn code_test(o: AcquireOutcome) -> CodeTestJob {
-    match o {
-        AcquireOutcome::Acquired(Job::CodeTest(j)) => j,
-        other => panic!("コードテストを確保できなかった: {other:?}"),
-    }
-}
-
 /// どのテーブルの何番を取ったか。
 fn which(o: AcquireOutcome) -> (&'static str, i64) {
     match o {
@@ -562,7 +540,7 @@ async fn code_test_lease_and_result() {
     let t = test_db!();
     let c = t.insert_code_test("WJ", 1, Some("1 2\n")).await;
     let db = t.db("w1");
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     assert_eq!(job.lease.id, c);
     assert_eq!(job.path, "code_test_sources/x");
     assert_eq!(job.lang, "python");
@@ -639,7 +617,7 @@ async fn code_test_release_ie_writes_status_only() {
     let t = test_db!();
     let c = t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w");
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     db.set_status(&job.lease, &Verdict::status("CP"))
         .await
         .unwrap();
@@ -660,7 +638,7 @@ async fn code_test_abandon_requeues_and_gives_up() {
     let c = t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w");
     for attempt in 1..=3 {
-        let job = code_test(db.acquire().await.unwrap());
+        let job = acquired_code_test(db.acquire().await.unwrap());
         assert_eq!(job.judge_attempts, attempt);
         db.set_status(&job.lease, &Verdict::status("WIP"))
             .await
@@ -687,10 +665,10 @@ async fn code_test_abandon_requeues_and_gives_up() {
 async fn code_test_reclaimed_after_lease_expires() {
     let t = test_db!();
     let c = t.insert_code_test("WJ", 1, None).await;
-    let first = code_test(t.db("w1").acquire().await.unwrap());
+    let first = acquired_code_test(t.db("w1").acquire().await.unwrap());
     t.exec("UPDATE code_tests SET status = 'WIP', lease_until = NOW(6) - INTERVAL 1 SECOND")
         .await;
-    let second = code_test(t.db("w2").acquire().await.unwrap());
+    let second = acquired_code_test(t.db("w2").acquire().await.unwrap());
     assert_eq!(second.lease.id, c);
     assert_eq!(second.judge_attempts, 2);
     assert_ne!(second.lease.token, first.lease.token);
@@ -711,7 +689,7 @@ async fn code_test_deleted_while_running_loses_lease() {
     let t = test_db!();
     t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w");
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     t.exec("DELETE FROM code_tests").await;
     assert!(matches!(
         db.extend(&job.lease).await,
@@ -739,6 +717,6 @@ async fn code_tests_are_not_excluded_by_legacy_langs() {
     let t = test_db!();
     let c = t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w").excluding_langs(["python"]);
-    assert_eq!(code_test(db.acquire().await.unwrap()).lease.id, c);
+    assert_eq!(acquired_code_test(db.acquire().await.unwrap()).lease.id, c);
     t.drop_db().await;
 }

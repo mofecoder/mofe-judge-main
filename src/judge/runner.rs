@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::db::DbError;
-use crate::gojudge::{self, Client, Request, RunResult, Status};
+use crate::gojudge::{self, Client, FileHead, Request, RunResult, Status};
 use crate::storage::{GcsError, StorageError};
 
 /// 判定の失敗の分類（詳細設計 ②-7、②-8）。
@@ -171,6 +171,31 @@ impl Runner {
         if let Err(e) = self.client.delete_file(id).await {
             tracing::warn!("fileId {id} を消せない: {e}");
         }
+    }
+
+    /// 実行の出力（copyOutCached の `name`）の先頭 `max_bytes` バイトを読む。collector の上限（64 MiB）を
+    /// 超えたときのファイルは `max` + 1 バイトで元の大きさではないので、size を None にする。
+    /// 失敗はメッセージを返す（呼び出し側が Retry にするか、保存しないだけにするかを決める）。
+    pub async fn read_output_head(
+        &self,
+        run: &RunResult,
+        name: &str,
+        max_bytes: u64,
+    ) -> Result<FileHead, String> {
+        let id = run
+            .file_ids
+            .get(name)
+            .ok_or_else(|| format!("実行の {name} の fileId が無い"))?;
+        let mut head = self
+            .client
+            .get_file_head(id, max_bytes)
+            .await
+            .map_err(|e| format!("実行の {name} を読めない: {e}"))?;
+        if run.exceeded_collectors().any(|c| c == name) {
+            head.size = None;
+            head.truncated = true;
+        }
+        Ok(head)
     }
 
     /// まだ消していない fileId の数（テスト用）。

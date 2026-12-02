@@ -245,7 +245,8 @@ async fn wait_for_gojudge(client: &Client) -> Result<()> {
     )
 }
 
-async fn wait_for_signal(tx: watch::Sender<bool>) {
+/// SIGTERM か Ctrl-C を待つ。worker と shadow 比較で使う。
+pub async fn shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
@@ -257,6 +258,10 @@ async fn wait_for_signal(tx: watch::Sender<bool>) {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn wait_for_signal(tx: watch::Sender<bool>) {
+    shutdown_signal().await;
     tracing::info!("止める合図を受けた。判定中の提出はやり直しに回す");
     let _ = tx.send(true);
 }

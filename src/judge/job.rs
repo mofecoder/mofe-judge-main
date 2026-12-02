@@ -14,6 +14,7 @@ use super::scoring::{CaseScore, TestcaseSet, total_score};
 use super::status::JudgeStatus;
 use crate::db::{CodeTestVerdict, Db, Lease, NewTestcaseResult, Verdict};
 use crate::storage::OutputStore;
+use crate::text::{to_utf8mb3, truncate_bytes};
 
 /// compile_error の上限（MySQL の TEXT は 65,535 バイト）。
 pub const COMPILE_ERROR_MAX: usize = 65_535;
@@ -28,7 +29,10 @@ pub enum Stage {
 }
 
 /// 結果の書き先。どの書き込みも、lease を失っていれば [`JudgeError::LostLease`]。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "この crate の中でだけ実装し、具体的な型で呼ぶので Send は推論で決まる"
+)]
 pub trait Reporter {
     /// 判定の段階（CP、WIP）。
     async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
@@ -199,7 +203,7 @@ impl Reporter for SubmissionReporter<'_> {
             point: Some(0),
             execution_time: None,
             execution_memory: None,
-            compile_error: Some(sanitize_text(message, COMPILE_ERROR_MAX)),
+            compile_error: Some(to_utf8mb3(message, COMPILE_ERROR_MAX)),
         };
         Ok(self.db.release(self.lease, &v).await?)
     }
@@ -264,11 +268,6 @@ impl CodeTestReporter for CodeTestDbReporter<'_> {
     }
 }
 
-/// `max_bytes` バイト以内に文字の境目で切る（code_tests は utf8mb4 なので、BMP の外の文字はそのまま）。
-pub fn truncate_bytes(s: &str, max_bytes: usize) -> &str {
-    &s[..s.floor_char_boundary(max_bytes.min(s.len()))]
-}
-
 /// 最終結果が IE のときの理由（IE のテストケースの名前）。
 pub fn internal_error_reason(results: &[(Case, CaseResult)]) -> String {
     let names: Vec<&str> = results
@@ -294,20 +293,6 @@ pub fn internal_error_reason(results: &[(Case, CaseResult)]) -> String {
     format!(
         "{cases} IE（checker か interactor の終了コード 3 や異常終了。stderr は worker のログ）"
     )
-}
-
-/// DB（utf8mb3 の列を含む）に書けるようにする: BMP の外の文字を U+FFFD にし、
-/// `max_bytes` バイト以内に文字の境目で切る。
-pub fn sanitize_text(s: &str, max_bytes: usize) -> String {
-    let mut out = String::with_capacity(s.len().min(max_bytes));
-    for c in s.chars() {
-        let c = if (c as u32) > 0xFFFF { '\u{FFFD}' } else { c };
-        if out.len() + c.len_utf8() > max_bytes {
-            break;
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]
@@ -408,14 +393,5 @@ mod tests {
             s.starts_with("テストケース 01、03、04、05、06（ほか 2 件）が IE"),
             "{s}"
         );
-    }
-
-    #[test]
-    fn sanitize() {
-        assert_eq!(sanitize_text("abc", 10), "abc");
-        assert_eq!(sanitize_text("a😀b", 10), "a\u{FFFD}b");
-        // 文字の境目で切る（「あ」は 3 バイト）。
-        assert_eq!(sanitize_text("ああ", 5), "あ");
-        assert_eq!(sanitize_text("ああ", 6), "ああ");
     }
 }

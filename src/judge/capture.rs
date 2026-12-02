@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use bytes::Bytes;
 use serde::Serialize;
 
+use crate::text::truncate_bytes;
+
 /// 保存するストリーム。名前は GCS のオブジェクト名と `testcase_results.outputs` のキーに使う。
 /// インタラクティブ（S12）では `user_stdout` と checker のストリームは無く、`interactor_stdout` は
 /// interactor の tout（out.txt。interactor の本当の stdout は提出へのパイプなので取れない）。
@@ -123,17 +125,16 @@ impl Captured {
     /// （go-judge は `max` + 1 バイトまで返すので、元の大きさは分からない）。
     /// 文字の途中で切らないよう、`max_bytes` 以下の文字の境目で切る。
     pub fn from_text(stream: Stream, text: &str, exceeded: bool, max_bytes: u64) -> Self {
-        let max = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-        let cut = text.floor_char_boundary(max.min(text.len()));
+        let kept = truncate_bytes(text, usize::try_from(max_bytes).unwrap_or(usize::MAX));
         Self {
             stream,
-            data: Some(Bytes::copy_from_slice(&text.as_bytes()[..cut])),
+            data: Some(Bytes::copy_from_slice(kept.as_bytes())),
             size: if exceeded {
                 None
             } else {
                 Some(text.len() as u64)
             },
-            truncated: exceeded || cut < text.len(),
+            truncated: exceeded || kept.len() < text.len(),
         }
     }
 

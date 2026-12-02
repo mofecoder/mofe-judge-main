@@ -51,7 +51,7 @@ impl Batch {
             .await;
         // 保存は判定に影響させない（取り出せなくても status は同じ）。fileId を消す前に読む。
         if result.is_ok() {
-            capture_user(cx, &run, stdout_id.as_deref(), &mut outputs).await;
+            capture_user(cx, &run, &mut outputs).await;
         }
         if let Some(id) = &stdout_id {
             cx.runner.delete(id).await;
@@ -131,42 +131,26 @@ impl Batch {
 }
 
 /// 提出の stdout（go-judge の file から先頭だけ読む）と stderr（copyOut で受け取ったもの）。
-async fn capture_user(
-    cx: &CaseContext<'_>,
-    run: &RunResult,
-    stdout_id: Option<&str>,
-    outputs: &mut Vec<Captured>,
-) {
+async fn capture_user(cx: &CaseContext<'_>, run: &RunResult, outputs: &mut Vec<Captured>) {
     let max = cx.capture.max_bytes();
-    let exceeded: Vec<&str> = run.exceeded_collectors().collect();
     if cx.capture.wants(Stream::UserStdout) {
-        let c = match stdout_id {
-            Some(id) => match cx.runner.client().get_file_head(id, max).await {
-                Ok(head) => Captured {
-                    stream: Stream::UserStdout,
-                    data: Some(head.data),
-                    // 上限（64 MiB）を超えたときのファイルは max + 1 バイトなので、元の大きさではない。
-                    size: if exceeded.contains(&"stdout") {
-                        None
-                    } else {
-                        head.size
-                    },
-                    truncated: head.truncated || exceeded.contains(&"stdout"),
-                },
-                Err(e) => {
-                    tracing::warn!("提出の stdout を読めない（保存しない）: {e}");
-                    Captured::failed(Stream::UserStdout)
-                }
+        outputs.push(match cx.runner.read_output_head(run, "stdout", max).await {
+            Ok(head) => Captured {
+                stream: Stream::UserStdout,
+                data: Some(head.data),
+                size: head.size,
+                truncated: head.truncated,
             },
-            None => Captured::failed(Stream::UserStdout),
-        };
-        outputs.push(c);
+            Err(e) => {
+                tracing::warn!("提出の stdout を保存しない: {e}");
+                Captured::failed(Stream::UserStdout)
+            }
+        });
     }
     if cx.capture.wants(Stream::UserStderr) {
+        let exceeded = run.exceeded_collectors().any(|c| c == "stderr");
         outputs.push(match run.files.get("stderr") {
-            Some(text) => {
-                Captured::from_text(Stream::UserStderr, text, exceeded.contains(&"stderr"), max)
-            }
+            Some(text) => Captured::from_text(Stream::UserStderr, text, exceeded, max),
             None => Captured::failed(Stream::UserStderr),
         });
     }

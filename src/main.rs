@@ -27,24 +27,11 @@ enum Command {
         command: LanguagesCommand,
     },
     /// tests/smoke/<key>/ のケースを go-judge で動かして確かめる
-    Smoke(SmokeArgs),
+    Smoke(smoke::Options),
     /// 旧ジャッジが判定した提出を判定し直し、結果を JSONL に書く（DB には書かない。S9b）
-    Shadow(ShadowArgs),
+    Shadow(shadow::Options),
     /// shadow の JSONL を分けて Markdown を出す（「それ以外」があれば終了コード 1。S9b）
     ShadowReport(ShadowReportArgs),
-}
-
-#[derive(clap::Args)]
-struct ShadowArgs {
-    /// 最初の提出 ID（含む）
-    #[arg(long)]
-    from: i64,
-    /// 最後の提出 ID（含む）
-    #[arg(long)]
-    to: i64,
-    /// JSONL の書き先（追記する）。省くと標準出力（ログは標準エラー）
-    #[arg(long)]
-    out: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -55,37 +42,6 @@ struct ShadowReportArgs {
     /// 受け入れのリスト（docs/go-judge/shadow-accepted.toml）
     #[arg(long)]
     accept: Option<PathBuf>,
-}
-
-#[derive(clap::Args)]
-struct SmokeArgs {
-    /// go-judge の URL
-    #[arg(long, default_value = "http://localhost:5050")]
-    gojudge: String,
-    /// go-judge の auth token
-    #[arg(long, env = "MOFE_GOJUDGE_AUTH_TOKEN")]
-    auth_token: Option<String>,
-    /// 対象の言語（key か alias、カンマ区切り）
-    #[arg(
-        long,
-        value_delimiter = ',',
-        required_unless_present = "all",
-        conflicts_with = "all"
-    )]
-    lang: Vec<String>,
-    /// active な言語すべて
-    #[arg(long)]
-    all: bool,
-    /// コンパイラ・インタプリタが無い言語は SKIP にする
-    #[arg(long)]
-    available_only: bool,
-    /// cpuSetLimit（例: 0、2-3）
-    #[arg(long, default_value = "0")]
-    cpu: String,
-    #[arg(long, default_value = "languages.toml")]
-    languages: PathBuf,
-    #[arg(long, default_value = "tests/smoke")]
-    cases: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -122,29 +78,15 @@ fn main() -> Result<()> {
             tokio::runtime::Runtime::new()?.block_on(mofe_judge_worker::worker::run(config))
         }
         Some(Command::Languages { command }) => languages(command),
-        Some(Command::Smoke(a)) => {
-            let opts = smoke::Options {
-                gojudge: a.gojudge,
-                auth_token: a.auth_token,
-                languages: a.languages,
-                cases_dir: a.cases,
-                keys: a.lang,
-                available_only: a.available_only,
-                cpu: Some(a.cpu),
-            };
+        Some(Command::Smoke(opts)) => {
             let ok = tokio::runtime::Runtime::new()?.block_on(smoke::run(&opts))?;
             if !ok {
                 anyhow::bail!("smoke: NG があります");
             }
             Ok(())
         }
-        Some(Command::Shadow(a)) => {
+        Some(Command::Shadow(opts)) => {
             let config = Config::load(&cli.config)?;
-            let opts = shadow::Options {
-                from: a.from,
-                to: a.to,
-                out: a.out,
-            };
             tokio::runtime::Runtime::new()?.block_on(shadow::run(config, opts))
         }
         Some(Command::ShadowReport(a)) => {

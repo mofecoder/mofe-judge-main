@@ -11,12 +11,12 @@ use super::status::JudgeStatus;
 pub const EXIT_FAIL: i64 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProgramVerdict {
+pub struct ProgramResult {
     pub status: JudgeStatus,
     pub score: Option<i64>,
 }
 
-pub fn interpret(exit_status: i64, stdout: &str, stderr: &str) -> ProgramVerdict {
+pub fn interpret(exit_status: i64, stdout: &str, stderr: &str) -> ProgramResult {
     let score = find_score(stdout);
     let status = if exit_status == EXIT_FAIL {
         JudgeStatus::IE
@@ -25,7 +25,7 @@ pub fn interpret(exit_status: i64, stdout: &str, stderr: &str) -> ProgramVerdict
     } else {
         find_status(stdout).unwrap_or(JudgeStatus::WA)
     };
-    ProgramVerdict { status, score }
+    ProgramResult { status, score }
 }
 
 /// `MofeJudge::Score\(([-+]?\d{1,16})\)` の最初の一致。
@@ -75,8 +75,8 @@ mod tests {
     use super::*;
     use JudgeStatus::*;
 
-    fn v(status: JudgeStatus, score: Option<i64>) -> ProgramVerdict {
-        ProgramVerdict { status, score }
+    fn v(status: JudgeStatus, score: Option<i64>) -> ProgramResult {
+        ProgramResult { status, score }
     }
 
     /// 旧 checker のテスト（stderr が "ok" なら AC、それ以外は WA。score は無し）。

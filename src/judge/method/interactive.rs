@@ -123,7 +123,7 @@ pub fn decide(user: &RunResult, interactor: &RunResult, limits: RunLimits) -> De
     let sigpipe = interactor.status == Status::Signalled && interactor.exit_status == SIGPIPE;
     let verdict = if sigpipe {
         // 提出が先に終わり、interactor が書けなくなった（interactor の失敗ではない）。
-        testlib::ProgramVerdict {
+        testlib::ProgramResult {
             status: JudgeStatus::WA,
             score: None,
         }

@@ -10,4 +10,5 @@ pub mod shadow;
 pub mod slot;
 pub mod smoke;
 pub mod storage;
+pub mod text;
 pub mod worker;

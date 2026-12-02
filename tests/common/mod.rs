@@ -1,13 +1,39 @@
 //! 結合テストの共通部分。環境変数が無ければテストを飛ばす。
-#![allow(dead_code)]
+#![allow(dead_code, unused_macros)]
 
 use std::str::FromStr;
 
-use mofe_judge_worker::db::Db;
+use mofe_judge_worker::db::{AcquireOutcome, CodeTestJob, Db, Job, SubmissionJob};
 use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, MySqlPool};
 
 const SCHEMA: &str = include_str!("../schema/schema.sql");
+
+/// テストごとの DB を作る。`MOFE_TEST_DB_URL` が無ければテストを飛ばす（`return`）。
+macro_rules! test_db {
+    () => {
+        match TestDb::create().await {
+            Some(t) => t,
+            None => return,
+        }
+    };
+}
+
+/// 提出を確保できたときのジョブ。
+pub fn acquired(o: AcquireOutcome) -> SubmissionJob {
+    match o {
+        AcquireOutcome::Acquired(Job::Submission(j)) => j,
+        other => panic!("確保できなかった: {other:?}"),
+    }
+}
+
+/// コードテストを確保できたときのジョブ。
+pub fn acquired_code_test(o: AcquireOutcome) -> CodeTestJob {
+    match o {
+        AcquireOutcome::Acquired(Job::CodeTest(j)) => j,
+        other => panic!("コードテストを確保できなかった: {other:?}"),
+    }
+}
 
 pub fn env_or_skip(key: &str) -> Option<String> {
     match std::env::var(key) {

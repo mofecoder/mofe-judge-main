@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::text::ellipsize;
+
 /// Discord の content の上限（文字）。
 pub const MAX_CHARS: usize = 2000;
 /// 1通の Embed の数の上限。
@@ -72,17 +74,17 @@ impl Embed {
 
     /// 項目ごとの上限で切る。
     fn clamp(&mut self) {
-        self.title = truncate(&self.title, MAX_TITLE);
+        self.title = ellipsize(&self.title, MAX_TITLE);
         if let Some(d) = &mut self.description {
-            *d = truncate(d, MAX_DESCRIPTION);
+            *d = ellipsize(d, MAX_DESCRIPTION);
         }
         self.fields.truncate(25);
         for f in &mut self.fields {
-            f.name = truncate(&f.name, MAX_FIELD_NAME);
-            f.value = truncate(&f.value, MAX_FIELD_VALUE);
+            f.name = ellipsize(&f.name, MAX_FIELD_NAME);
+            f.value = ellipsize(&f.value, MAX_FIELD_VALUE);
         }
         if let Some(f) = &mut self.footer {
-            f.text = truncate(&f.text, MAX_FOOTER);
+            f.text = ellipsize(&f.text, MAX_FOOTER);
         }
     }
 }
@@ -102,7 +104,7 @@ impl Message {
             embeds.push(e);
         }
         Self {
-            content: truncate(&self.content, MAX_CHARS),
+            content: ellipsize(&self.content, MAX_CHARS),
             embeds,
         }
     }
@@ -211,29 +213,9 @@ async fn retry_after(r: reqwest::Response) -> Duration {
         .unwrap_or(Duration::from_secs(1))
 }
 
-/// `max` 文字を超えたら、`max - 1` 文字と「…」にする。
-pub fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn truncate_by_chars() {
-        assert_eq!(truncate("abc", 3), "abc");
-        assert_eq!(truncate("abcd", 3), "ab…");
-        // 文字で数える（「あ」は 3 バイト）。
-        assert_eq!(truncate("ああああ", 4), "ああああ");
-        assert_eq!(truncate("あああああ", 4), "あああ…");
-        assert_eq!(truncate(&"x".repeat(2500), MAX_CHARS).chars().count(), 2000);
-    }
 
     fn embed(desc_len: usize) -> Embed {
         Embed {

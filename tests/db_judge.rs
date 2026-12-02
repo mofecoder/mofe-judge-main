@@ -1,13 +1,11 @@
 //! 判定で使う読み取りと judge_workers（MOFE_TEST_DB_URL が無ければ飛ばす）。
 
+#[macro_use]
 mod common;
 
-use common::TestDb;
+use common::{TestDb, acquired, acquired_code_test};
 use mofe_judge_worker::config::GcsConfig;
-use mofe_judge_worker::db::{
-    AcquireOutcome, CodeTestJob, DbError, Job, ShadowSubmission, ShadowTestcaseResult,
-    SubmissionJob, WorkerInfo,
-};
+use mofe_judge_worker::db::{DbError, ShadowSubmission, ShadowTestcaseResult, WorkerInfo};
 use mofe_judge_worker::judge::capture::{Captured, Stream};
 use mofe_judge_worker::judge::code_test::{
     CodeTestReporter, CodeTestResult, CodeTestStatus, Output,
@@ -21,15 +19,6 @@ use mofe_judge_worker::judge::runner::JudgeError;
 use mofe_judge_worker::judge::scoring::{AggregateType, TestcaseSet};
 use mofe_judge_worker::judge::status::JudgeStatus;
 use mofe_judge_worker::storage::{Gcs, OutputStore};
-
-macro_rules! test_db {
-    () => {
-        match TestDb::create().await {
-            Some(t) => t,
-            None => return,
-        }
-    };
-}
 
 #[tokio::test]
 async fn reads_testcase_sets() {
@@ -90,13 +79,6 @@ async fn reads_testcase_sets() {
     .await;
     assert!(t.db("w").testcase_sets(p).await.is_err());
     t.drop_db().await;
-}
-
-fn acquired(o: AcquireOutcome) -> SubmissionJob {
-    match o {
-        AcquireOutcome::Acquired(Job::Submission(j)) => j,
-        other => panic!("確保できなかった: {other:?}"),
-    }
 }
 
 fn case(id: i64) -> Case {
@@ -249,19 +231,12 @@ async fn finish_maps_errors_to_lease_actions() {
 
 // ---- コードテスト（S10） ----
 
-fn code_test(o: AcquireOutcome) -> CodeTestJob {
-    match o {
-        AcquireOutcome::Acquired(Job::CodeTest(j)) => j,
-        other => panic!("コードテストを確保できなかった: {other:?}"),
-    }
-}
-
 #[tokio::test]
 async fn code_test_reporter_writes_stages_and_result() {
     let t = test_db!();
     let c = t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w");
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     let mut rep = CodeTestDbReporter::new(&db, &job.lease);
     rep.stage(Stage::Compiling).await.unwrap();
     assert_eq!(t.code_test(c).await.status, "CP");
@@ -305,7 +280,7 @@ async fn code_test_compile_error_and_fatal() {
     let c = t.insert_code_test("WJ", 2, None).await;
     let fatal = t.insert_code_test("WJ", 1, None).await;
     let db = t.db("w");
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     assert_eq!(job.lease.id, c);
     let long = format!("error: 😀 {}", "x".repeat(70_000));
     CodeTestDbReporter::new(&db, &job.lease)
@@ -323,7 +298,7 @@ async fn code_test_compile_error_and_fatal() {
     );
 
     // Fatal（言語が無いなど）は status だけ IE。
-    let job = code_test(db.acquire().await.unwrap());
+    let job = acquired_code_test(db.acquire().await.unwrap());
     assert_eq!(job.lease.id, fatal);
     let o = finish(&db, &job.lease, Err(JudgeError::Fatal("y".into()))).await;
     assert_eq!(o, JobOutcome::InternalError("y".into()));

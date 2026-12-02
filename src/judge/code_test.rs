@@ -18,6 +18,7 @@ use crate::gojudge::{CmdFile, RunResult, Status};
 use crate::lang::Language;
 use crate::lang::request::{self, CODE_TEST_LIMITS};
 use crate::slot::cpu_set;
+use crate::text::first_chars;
 
 /// `standard_out` / `standard_error` に書く上限（文字）。
 pub const OUTPUT_MAX_CHARS: usize = 100_000;
@@ -70,17 +71,9 @@ impl Output {
     /// `GET /file` で読んだ先頭のバイト列と、元の大きさから作る。
     pub fn from_head(head: &[u8], size: Option<u64>) -> Self {
         Self {
-            text: first_chars(&String::from_utf8_lossy(head), OUTPUT_MAX_CHARS),
+            text: first_chars(&String::from_utf8_lossy(head), OUTPUT_MAX_CHARS).to_string(),
             size,
         }
-    }
-}
-
-/// 先頭 `max` 文字。
-pub fn first_chars(s: &str, max: usize) -> String {
-    match s.char_indices().nth(max) {
-        Some((i, _)) => s[..i].to_string(),
-        None => s.to_string(),
     }
 }
 
@@ -132,7 +125,10 @@ pub fn exit_code(status: CodeTestStatus, r: &RunResult) -> Option<i32> {
 
 /// コードテストの結果の書き先（段階 B で code_tests に書く）。どの書き込みも、lease を失っていれば
 /// [`JudgeError::LostLease`]。
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "この crate の中でだけ実装し、具体的な型で呼ぶので Send は推論で決まる"
+)]
 pub trait CodeTestReporter {
     /// 判定の段階（CP、WIP）。
     async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
@@ -186,24 +182,12 @@ pub async fn run_once(
 
 async fn collect(runner: &Runner, run: &RunResult) -> Result<CodeTestResult, JudgeError> {
     let status = status_of(run)?;
-    let exceeded: Vec<&str> = run.exceeded_collectors().collect();
     let read = async |name: &str| -> Result<Output, JudgeError> {
-        let id = run
-            .file_ids
-            .get(name)
-            .ok_or_else(|| JudgeError::Retry(format!("実行の {name} の fileId が無い")))?;
         let head = runner
-            .client()
-            .get_file_head(id, OUTPUT_HEAD_BYTES)
+            .read_output_head(run, name, OUTPUT_HEAD_BYTES)
             .await
-            .map_err(|e| JudgeError::Retry(format!("実行の {name} を読めない: {e}")))?;
-        // 上限（64 MiB）を超えたときのファイルは max + 1 バイトなので、元の大きさではない。
-        let size = if exceeded.contains(&name) {
-            None
-        } else {
-            head.size
-        };
-        Ok(Output::from_head(&head.data, size))
+            .map_err(JudgeError::Retry)?;
+        Ok(Output::from_head(&head.data, head.size))
     };
     let stdout = read("stdout").await?;
     let stderr = read("stderr").await?;
@@ -304,13 +288,6 @@ mod tests {
         let o = Output::from_head(&bytes, None);
         assert_eq!(o.text, "x".repeat(OUTPUT_MAX_CHARS));
         assert_eq!(o.size, None);
-    }
-
-    #[test]
-    fn first_chars_counts_chars_not_bytes() {
-        assert_eq!(first_chars("あいう", 2), "あい");
-        assert_eq!(first_chars("ab", 5), "ab");
-        assert_eq!(first_chars("", 0), "");
     }
 
     #[test]

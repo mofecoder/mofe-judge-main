@@ -11,14 +11,36 @@ use crate::lang::{Language, LanguagesFile, request};
 pub const CASES: [&str; 4] = ["hello", "stdin", "recursion", "threads"];
 const TIME_LIMIT_MS: u64 = 2000;
 
+/// `smoke` サブコマンドの引数。
+#[derive(Debug, Clone, clap::Args)]
 pub struct Options {
+    /// go-judge の URL
+    #[arg(long, default_value = "http://localhost:5050")]
     pub gojudge: String,
+    /// go-judge の auth token
+    #[arg(long, env = "MOFE_GOJUDGE_AUTH_TOKEN")]
     pub auth_token: Option<String>,
+    #[arg(long, default_value = "languages.toml")]
     pub languages: PathBuf,
+    #[arg(long = "cases", value_name = "CASES", default_value = "tests/smoke")]
     pub cases_dir: PathBuf,
-    /// 空なら --all（languages.toml の active な言語すべて）
+    /// 対象の言語（key か alias、カンマ区切り）
+    #[arg(
+        long = "lang",
+        value_name = "LANG",
+        value_delimiter = ',',
+        required_unless_present = "all",
+        conflicts_with = "all"
+    )]
     pub keys: Vec<String>,
+    /// active な言語すべて
+    #[arg(long)]
+    pub all: bool,
+    /// コンパイラ・インタプリタが無い言語は SKIP にする
+    #[arg(long)]
     pub available_only: bool,
+    /// cpuSetLimit（例: 0、2-3）
+    #[arg(long, default_value = "0")]
     pub cpu: Option<String>,
 }
 
@@ -29,12 +51,12 @@ pub struct Row {
     pub status: String,
     pub time_ns: Option<u64>,
     pub run_time_ns: Option<u64>,
-    pub verdict: Verdict,
+    pub result: SmokeResult,
     pub note: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
+pub enum SmokeResult {
     Ok,
     Ng,
     Skip,
@@ -66,7 +88,7 @@ pub async fn run(opts: &Options) -> Result<bool> {
         }
     }
     print_table(&rows);
-    Ok(rows.iter().all(|r| r.verdict != Verdict::Ng))
+    Ok(rows.iter().all(|r| r.result != SmokeResult::Ng))
 }
 
 fn is_missing_command(r: &RunResult) -> bool {
@@ -94,7 +116,7 @@ async fn smoke_language(
 ) -> Result<()> {
     let dir = opts.cases_dir.join(&lang.key);
     let cpu = opts.cpu.as_deref();
-    let mut row = |case: &str, r: Option<&RunResult>, verdict, note: String| {
+    let mut row = |case: &str, r: Option<&RunResult>, result, note: String| {
         rows.push(Row {
             lang: lang.key.clone(),
             case: case.to_string(),
@@ -103,7 +125,7 @@ async fn smoke_language(
                 .unwrap_or_else(|| "-".into()),
             time_ns: r.map(|r| r.time),
             run_time_ns: r.map(|r| r.run_time),
-            verdict,
+            result,
             note,
         })
     };
@@ -121,7 +143,12 @@ async fn smoke_language(
             let r = client.run(&req).await?.remove(0);
             created.extend(r.file_ids.values().cloned());
             if opts.available_only && is_missing_command(&r) {
-                row("(all)", Some(&r), Verdict::Skip, "コンパイラが無い".into());
+                row(
+                    "(all)",
+                    Some(&r),
+                    SmokeResult::Skip,
+                    "コンパイラが無い".into(),
+                );
                 return Ok(());
             }
             if r.status != Status::Accepted || r.file_ids.len() != lang.artifacts.len() {
@@ -133,7 +160,7 @@ async fn smoke_language(
                 row(
                     case,
                     Some(&r),
-                    Verdict::Ng,
+                    SmokeResult::Ng,
                     format!("compile: {}", first_line(&msg)),
                 );
                 continue;
@@ -158,7 +185,7 @@ async fn smoke_language(
             row(
                 "(all)",
                 Some(&r),
-                Verdict::Skip,
+                SmokeResult::Skip,
                 "インタプリタが無い".into(),
             );
             return Ok(());
@@ -167,25 +194,25 @@ async fn smoke_language(
             Some(id) => String::from_utf8_lossy(&client.get_file(id).await?).into_owned(),
             None => String::new(),
         };
-        let (verdict, note) = if r.status != Status::Accepted {
+        let (result, note) = if r.status != Status::Accepted {
             let detail = r
                 .error
                 .clone()
                 .or_else(|| r.files.get("stderr").cloned())
                 .unwrap_or_default();
             (
-                Verdict::Ng,
+                SmokeResult::Ng,
                 format!("exit {}: {}", r.exit_status, first_line(&detail)),
             )
         } else if stdout.trim_end() != expected.trim_end() {
             (
-                Verdict::Ng,
+                SmokeResult::Ng,
                 format!("出力が違う: {:?}", first_line(&stdout)),
             )
         } else {
-            (Verdict::Ok, String::new())
+            (SmokeResult::Ok, String::new())
         };
-        row(case, Some(&r), verdict, note);
+        row(case, Some(&r), result, note);
     }
     Ok(())
 }
@@ -200,10 +227,10 @@ fn print_table(rows: &[Row]) {
         "言語", "ケース", "status", "time", "runTime", "結果"
     );
     for r in rows {
-        let v = match r.verdict {
-            Verdict::Ok => "OK",
-            Verdict::Ng => "NG",
-            Verdict::Skip => "SKIP",
+        let v = match r.result {
+            SmokeResult::Ok => "OK",
+            SmokeResult::Ng => "NG",
+            SmokeResult::Skip => "SKIP",
         };
         println!(
             "{:<10} {:<10} {:<22} {:>12} {:>12}  {:<4} {}",
