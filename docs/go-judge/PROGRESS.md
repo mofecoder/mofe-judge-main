@@ -23,13 +23,13 @@
 | S9c  | 段階 3（並行運用中、本番。`MOFE_JUDGE_LANGUAGES=both`、worker は `legacy_judge = true`） | （本番の日付は未記入） | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 完了（本番デプロイ済み。本番のイメージのタグは未記入） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
 | S11  | 未着手（S9c の段階 4 の後） |            |                                   |
-| S12  | 開発中   |            |                                   |
+| S12  | judge は開発済み（backend と frontend は別のセッション。本番は deploy.md の 10） | 2026-12-02 | judge 5050f3e..（段階 A〜D） |
 
 ## 後の段階で使う情報
 - go-judge は v1.14.2。sandbox イメージは `ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42`（`:2611`。圧縮で 1.57 GB）。GCC は `mofe-toolchain-gcc:15.3.0`。
 - dev-sandbox（C++ と Python だけ）: `docker compose -f compose.dev.yaml up -d --build`（5050 番、`-src-prefix=/cache`）。`cargo run -- smoke --gojudge http://localhost:5050 --lang cpp23,python`。
-- 結合テスト: `tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait`（mysql:8.4、TLS）のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`（今 239 件。db_tls の 4 件を含む）。クエリを変えたら `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）。
-- e2e: `SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1 tools/e2e.sh`（Mac、提出 22 件 ＋ shadow ＋ 止め方 ＋ DB の再接続。e2e.yml も全部付ける。`SHADOW=1` で verify の後に shadow → shadow-report を流し、「それ以外」0 件と DB が変わらないことを確かめる）。x86_64 は e2e.yml（`SANDBOX=prod`）。最後に通った run は https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851064 （3a6549d、18 件、通知 1 通、fileId 0 件、bench_ms 277、shadow は判定 17 件・比べない 1 件（IE）・「それ以外」0 件で DB は変わらない）。CI ランナーの bench_ms は 180〜280 で、本番の値とは別物。
+- 結合テスト: `tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait`（mysql:8.4、TLS）のあと `MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test`（今 254 件。db_tls の 4 件を含む）。クエリを変えたら `cargo sqlx prepare -- --all-targets`（sqlx-cli 0.9.1）。
+- e2e: `SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1 tools/e2e.sh`（Mac、提出 34 件（S12 で 12 件足した） ＋ shadow ＋ 止め方 ＋ DB の再接続。e2e.yml も全部付ける。`SHADOW=1` で verify の後に shadow → shadow-report を流し、「それ以外」0 件と DB が変わらないことを確かめる）。x86_64 は e2e.yml（`SANDBOX=prod`）。最後に通った run は https://github.com/mofecoder/mofe-judge-main/actions/runs/46166851064 （3a6549d、18 件、通知 1 通、fileId 0 件、bench_ms 277、shadow は判定 17 件・比べない 1 件（IE）・「それ以外」0 件で DB は変わらない）。CI ランナーの bench_ms は 180〜280 で、本番の値とは別物。
 - backend の migration（feature/go-judge）: S5 `db/migrate/20261126151036_add_judge_lease_to_submissions.rb`、`20261126151037_create_judge_workers.rb`、S7b `20261128120000_add_output_capture.rb`。**`tests/schema/schema.sql` は仮**（S9c。backend の開発 DB（migration 20261128120000 まで）を mysql:8.4 で CONVERT TO してから `tools/dump-schema.sh` で作った）。移行の後に本番の `mysqldump --no-data` で `tools/dump-schema.sh --from` を流して差し替える（deploy.md の 6）。`bin/rails test`（`docker compose exec -T app bundle exec rails test`）は 543 件（MySQL 8.4 で、schema.rb のままと CONVERT TO の後の両方で通る）。
 - backend は Ruby 4.0.10（eff75fc。手順書の OS のアップグレードで rbenv に入れる版）。
 - **backend eff75fc、frontend cfd0eca、judge legacy/coexist e45cc7b を push 済み（マージはしていない）。S5、S7b、S8、S8b とも本番には未デプロイ。**
@@ -72,6 +72,14 @@
 - **この変更を含む worker のイメージは migration が要る**（確保の SELECT に列がある）。S9c と S10 のイメージ（sha-bb73a2b、sha-93f1c85）は列を読まないので、そのまま使える。本番は migration → worker → backend と frontend。
 - **本番デプロイ済み**（2026-12-02 にユーザーに確認。日付と本番のイメージのタグは未記入）。
 
+## S12 インタラクティブ（2026-12-02）
+- **決めたこと**（ユーザー）: D5 は推奨案（interactor の失敗 → IE、提出の TLE / MLE、interactor の WA、提出の RE、AC）。interactor の点数と status は tout に書く。backend と frontend はプロンプトを渡して別のセッションで実装する（`docs/go-judge/Claude outputs/interactive-{backend,frontend}-prompt.md`。リポジトリには入れていない）。仕様は decisions.md の「インタラクティブ（S12）」。
+- **段階 A**（gojudge-facts.md の S12）: tout は `copyOut: ["out.txt?"]` で受け取れ、`copyOutMax` を超えると interactor が File Error（→ worker は IE）。interactor が先に終わると提出は EOF か SIGPIPE、提出が先に終わると書いている interactor が SIGPIPE（→ worker は WA）。flush 忘れは提出が clockLimit で TLE。pipeMapping の proxy は中身が取れるが判定を変える（SIGPIPE が TLE になる）ので使わない（`user_stdout` は保存しない）。**コア**: 10^5 往復で同じコア 440〜445 ms、別の物理コア 2,442〜2,542 ms（x86_64、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46840034393 ）→ interactor は提出と同じコア。
+- **段階 B**（worker）: `JudgeType`、`request::interactive_run`、`judge::method::interactive::decide`、`Stream::Interactor{Stdout,Stderr}`、`pipeline::method_for`。**`tests/schema/schema.sql` の `judge_type` と `interactor_path` は手で足した**。backend の migration を開発 DB に当てたら `tools/dump-schema.sh` で作り直し、`cargo sqlx prepare -- --all-targets`。`cargo test` 254 件。
+- **段階 C**（e2e、Mac、`SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1`）: 提出 34 件（インタラクティブ 12 件: AC の C++ と Python、WA、TLE（ビジーループ、flush 忘れ）、途中の終了コード 1 は WA、答えた後の終了コード 1 は RE、QLE、部分点 140 と 200、interactor の終了コード 3 は IE と通知、デバッグ提出の 3 ストリーム）とコードテスト 9 件がすべて期待どおり。通知 2 通（IE 2 件をまとめた 1 通とコードテスト）、fileId 0 件、bench_ms 257。shadow は判定 29 件・比べない 5 件（IE 2、TLE ノックアウト 3）・「それ以外」0 件で DB は変わらない。STOP は長いコンパイル 0.2 秒、長い実行 0.2 秒で止まり、どちらも WJ に戻って起動し直した後に判定し終え、fileId 0 件。RESILIENCE は restart 8 秒、pause 43 秒、黙って捨てる 38 秒で回復（操作の時間切れは 0 回）。
+- **x86_64**: 未確認（push した後の e2e.yml と worker.yml の run をここに書く）。
+- **本番**（ユーザーの確認を取る）: deploy.md の 10（backend の migration → judge-1 と judge-2 の worker のイメージ → backend と frontend）。**S12 の worker は列が無いと問題の SELECT で失敗する**ので migration より先に入れ替えない。
+
 ## 本番の状態（2026-12-02 にユーザーに確認）
 - S9c は**段階 3**（`MOFE_JUDGE_LANGUAGES=both`）。旧ジャッジ（legacy/coexist）はまだ動いていて、worker は `legacy_judge = true`。
 - S10（コードテスト）と TLE ノックアウトはデプロイ済み。
@@ -79,4 +87,4 @@
 
 ## 次にやること
 - S9c の段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false` に。cutover.md）→ S11。A7 の言語ごとの件数と時間の比をここに残す。
-- S12 インタラクティブ（2026-12-02 のセッション）。
+- S12: backend と frontend のセッションにプロンプト（`docs/go-judge/Claude outputs/interactive-*-prompt.md`）を渡す。backend の migration のコミットを受け取ったら `tools/dump-schema.sh` と `cargo sqlx prepare -- --all-targets` をやり直してコミットする。本番は deploy.md の 10（ユーザーの確認を取る）。
