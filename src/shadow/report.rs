@@ -7,7 +7,7 @@
 //! 4. 実行環境: A1（時間の境目）、A2（新が OLE）、A3（旧 WA → 新 IE）、score と Min
 //! 5. それ以外（受け入れのリストにあれば、その分類に数える）
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::BufRead;
 use std::path::Path;
@@ -148,9 +148,9 @@ pub struct Accepted {
 impl AcceptList {
     pub fn parse(text: &str) -> Result<Self> {
         let list: Self = toml::from_str(text)?;
-        let mut seen = HashMap::new();
+        let mut seen = HashSet::new();
         for a in &list.accept {
-            if seen.insert(a.id, ()).is_some() {
+            if !seen.insert(a.id) {
                 bail!("提出 {} が2回ある", a.id);
             }
             if a.reason.trim().is_empty() {
@@ -228,7 +228,7 @@ pub fn summarize_ratios(mut v: Vec<f64>) -> Option<TimeRatio> {
     let median = if n % 2 == 1 {
         v[n / 2]
     } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
+        f64::midpoint(v[n / 2 - 1], v[n / 2])
     };
     Some(TimeRatio {
         count: n,

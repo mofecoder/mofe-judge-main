@@ -210,7 +210,7 @@ async fn retry_after(r: reqwest::Response) -> Duration {
         .json::<serde_json::Value>()
         .await
         .ok()
-        .and_then(|v| v.get("retry_after").and_then(|x| x.as_f64()));
+        .and_then(|v| v.get("retry_after").and_then(serde_json::Value::as_f64));
     body.or(header)
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map(Duration::from_secs_f64)

@@ -563,7 +563,10 @@ pub async fn bench(judge: &Judge, slots: &[u32]) -> Result<i32> {
             if r.status != Status::Accepted {
                 bail!("コア {core} で失敗した: {}", r.status);
             }
-            times.insert(core, (r.judge_time() / 1_000_000) as i32);
+            times.insert(
+                core,
+                i32::try_from(r.judge_time() / 1_000_000).unwrap_or(i32::MAX),
+            );
         }
         tracing::info!(?times, "コアごとのベンチマーク（ms）");
         Ok(times.values().copied().max().unwrap_or(0))

@@ -39,14 +39,18 @@ WEBHOOK = f"http://127.0.0.1:{os.environ.get('E2E_WEBHOOK_PORT', '4460')}"
 SITE_URL = "https://mofe.example"  # compose.e2e.yaml の MOFE_NOTIFY_SITE_URL
 SOURCE_BUCKET = "e2e-source"
 TESTCASE_BUCKET = "e2e-testcase"
-OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
+OUTPUT_BUCKET = (
+    "e2e-output"  # デバッグ提出の出力（compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
+)
 DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
 CODE_TEST_FINAL = {"OK", "CE", "TLE", "MLE", "OLE", "RE", "IE"}
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
 SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力
 # DB の接続先（compose.e2e.yaml の mysql の固定 IP。証明書の SAN もこの IP）。worker と同じく証明書を検証する。
-DB_TLS = "172.30.99.10:3306/mofe?ssl-mode=verify_identity&ssl-ca=/etc/mofe-judge/db-ca.pem"
+DB_TLS = (
+    "172.30.99.10:3306/mofe?ssl-mode=verify_identity&ssl-ca=/etc/mofe-judge/db-ca.pem"
+)
 # worker のユーザー（手順書の当日 10 と同じ role と権限。パスワードは e2e だけのもの。compose.e2e.yaml の MOFE_DB_URL）
 WORKER_USER = "mofe_worker"
 WORKER_PASSWORD = "worker-e2e"
@@ -64,7 +68,14 @@ WORKER_GRANTS = [
 # shadow 比較の読み取り専用のユーザー（手順書の当日 10 と同じ SQL。パスワードは e2e だけのもの）
 SHADOW_USER = "mofe_shadow"
 SHADOW_PASSWORD = "shadow-e2e"
-SHADOW_TABLES = ["submissions", "testcase_results", "testcases", "testcase_sets", "testcase_testcase_sets", "problems"]
+SHADOW_TABLES = [
+    "submissions",
+    "testcase_results",
+    "testcases",
+    "testcase_sets",
+    "testcase_testcase_sets",
+    "problems",
+]
 
 
 def load():
@@ -94,8 +105,23 @@ def sql(query):
     """SQL を実行して、行（タブ区切りの列）のリストを返す。"""
     r = subprocess.run(
         # 文字コードを付けないとクライアントが latin1 になり、日本語が二重に符号化される。
-        COMPOSE + ["exec", "-T", "mysql", "mysql", "--default-character-set=utf8mb4", "-uroot", "-proot", "-N", "-B", "mofe"],
-        input=query, capture_output=True, text=True,
+        COMPOSE
+        + [
+            "exec",
+            "-T",
+            "mysql",
+            "mysql",
+            "--default-character-set=utf8mb4",
+            "-uroot",
+            "-proot",
+            "-N",
+            "-B",
+            "mofe",
+        ],
+        input=query,
+        check=False,
+        capture_output=True,
+        text=True,
     )
     if r.returncode != 0:
         sys.exit(f"SQL が失敗した: {r.stderr}\n{query}")
@@ -107,14 +133,21 @@ def q(s):
 
 
 def gcs(method, path, data=None, ctype="application/json"):
-    req = urllib.request.Request(GCS + path, data=data, method=method, headers={"Content-Type": ctype})
+    req = urllib.request.Request(
+        GCS + path, data=data, method=method, headers={"Content-Type": ctype}
+    )
     with urllib.request.urlopen(req, timeout=30) as resp:
         return resp.read()
 
 
 def upload(bucket, name, data):
     query = urllib.parse.urlencode({"uploadType": "media", "name": name})
-    gcs("POST", f"/upload/storage/v1/b/{bucket}/o?{query}", data, "application/octet-stream")
+    gcs(
+        "POST",
+        f"/upload/storage/v1/b/{bucket}/o?{query}",
+        data,
+        "application/octet-stream",
+    )
 
 
 def seed():
@@ -146,11 +179,19 @@ def seed():
             )
         checker_path = p.get("checker_path")
         if "checker" in p:
-            upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
+            upload(
+                SOURCE_BUCKET,
+                checker_path or DEFAULT_CHECKER_PATH,
+                (E2E / "checkers" / p["checker"]).read_bytes(),
+            )
         # インタラクティブ: interactor を source バケットの interactor_path に置く。
         interactor_path = p.get("interactor_path")
         if "interactor" in p:
-            upload(SOURCE_BUCKET, interactor_path, (E2E / "interactors" / p["interactor"]).read_bytes())
+            upload(
+                SOURCE_BUCKET,
+                interactor_path,
+                (E2E / "interactors" / p["interactor"]).read_bytes(),
+            )
         knockout = {True: "TRUE", False: "FALSE"}.get(p.get("tle_knockout"), "NULL")
         stmts.append(
             "INSERT INTO problems (id, uuid, contest_id, difficulty, statement, `constraints`, input_format,"
@@ -166,7 +207,13 @@ def seed():
             tc_id += 1
             ids[name] = tc_id
             for kind, d in (("input", "in"), ("output", "out")):
-                upload(TESTCASE_BUCKET, f"{p['uuid']}/{kind}/{name}", (E2E / "problems" / p.get("files", p["name"]) / d / name).read_bytes())
+                upload(
+                    TESTCASE_BUCKET,
+                    f"{p['uuid']}/{kind}/{name}",
+                    (
+                        E2E / "problems" / p.get("files", p["name"]) / d / name
+                    ).read_bytes(),
+                )
             stmts.append(
                 f"INSERT INTO testcases (id, problem_id, name, created_at, updated_at)"
                 f" VALUES ({tc_id}, {p['id']}, {q(name)}, NOW(6), NOW(6));"
@@ -210,7 +257,9 @@ def seed():
         )
     sql("\n".join(stmts))
     STATE.write_text(json.dumps({"rejudged": []}))
-    print(f"seed: 問題 {len(problems)} 件、提出 {n} 件、コードテスト {len(code_tests)} 件")
+    print(
+        f"seed: 問題 {len(problems)} 件、提出 {n} 件、コードテスト {len(code_tests)} 件"
+    )
 
 
 def rejudge(sid):
@@ -250,8 +299,21 @@ def ran_testcases(sid):
 
 def code_test_rows():
     """コードテストの行。出力は HEX で受け取る（mysql -B は改行などをエスケープするため）。"""
-    cols = ["id", "status", "token_null", "judge_worker", "exit_code", "stdout_hex", "stdout_chars",
-            "stdout_size", "stderr_hex", "stderr_size", "compile_error", "time", "memory"]
+    cols = [
+        "id",
+        "status",
+        "token_null",
+        "judge_worker",
+        "exit_code",
+        "stdout_hex",
+        "stdout_chars",
+        "stdout_size",
+        "stderr_hex",
+        "stderr_size",
+        "compile_error",
+        "time",
+        "memory",
+    ]
     rs = sql(
         "SELECT id, status, judge_token IS NULL, IFNULL(judge_worker, ''), IFNULL(exit_code, 'NULL'),"
         " IFNULL(HEX(standard_out), 'NULL'), IFNULL(CHAR_LENGTH(standard_out), 'NULL'),"
@@ -270,7 +332,9 @@ def wait(timeout):
     _, cases = load()
     code_tests = load_code_tests()
     state = json.loads(STATE.read_text())
-    pending_rejudge = {c["id"] for c in cases if c.get("rejudge")} - set(state["rejudged"])
+    pending_rejudge = {c["id"] for c in cases if c.get("rejudge")} - set(
+        state["rejudged"]
+    )
     deadline = time.time() + timeout
     while time.time() < deadline:
         rs = rows()
@@ -282,18 +346,32 @@ def wait(timeout):
                 pending_rejudge.discard(sid)
                 state["rejudged"].append(sid)
                 STATE.write_text(json.dumps(state))
-                print(f"wait: 提出 {sid} をジャッジ中にリジャッジした（testcase_results {r[5]} 件の時点）")
+                print(
+                    f"wait: 提出 {sid} をジャッジ中にリジャッジした（testcase_results {r[5]} 件の時点）"
+                )
         done = [r for r in rs.values() if r[1] in FINAL and r[3] == "1"]
-        ct_done = [r for r in code_test_rows().values() if r["status"] in CODE_TEST_FINAL and r["token_null"] == "1"]
-        if len(done) == len(cases) and len(ct_done) == len(code_tests) and not pending_rejudge:
-            print(f"wait: 全 {len(cases)} 件のジャッジと {len(code_tests)} 件のコードテストが終わった")
+        ct_done = [
+            r
+            for r in code_test_rows().values()
+            if r["status"] in CODE_TEST_FINAL and r["token_null"] == "1"
+        ]
+        if (
+            len(done) == len(cases)
+            and len(ct_done) == len(code_tests)
+            and not pending_rejudge
+        ):
+            print(
+                f"wait: 全 {len(cases)} 件のジャッジと {len(code_tests)} 件のコードテストが終わった"
+            )
             return
         time.sleep(0.2)
     rs = rows()
     cts = code_test_rows()
     sys.exit(
-        "wait: タイムアウト。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items())
-        + "。コードテスト " + ", ".join(f"{i}:{r['status']}" for i, r in cts.items())
+        "wait: タイムアウト。"
+        + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items())
+        + "。コードテスト "
+        + ", ".join(f"{i}:{r['status']}" for i, r in cts.items())
     )
 
 
@@ -327,7 +405,9 @@ def check_outputs(c):
             obj = urllib.parse.quote(meta["prefix"] + stream, safe="")
             body = gcs("GET", f"/storage/v1/b/{OUTPUT_BUCKET}/o/{obj}?alt=media")
             if len(body) != m["saved"]:
-                problems.append(f"{name} {stream}: GCS の中身 {len(body)} バイト（saved {m['saved']}）")
+                problems.append(
+                    f"{name} {stream}: GCS の中身 {len(body)} バイト（saved {m['saved']}）"
+                )
             seen[(name, stream)] = body.decode("utf-8", "replace")
     for name, expect in want.get("contains", {}).items():
         for stream, text in expect.items():
@@ -373,7 +453,9 @@ def check_notifications(problems, cases, code_tests):
         got = notifications()
         seen = ids(got, "提出")
         seen_ct = ids(got, "コードテスト")
-        if (set(want) <= set(seen) and set(want_ct) <= set(seen_ct)) or time.time() > deadline:
+        if (
+            set(want) <= set(seen) and set(want_ct) <= set(seen_ct)
+        ) or time.time() > deadline:
             break
         time.sleep(0.5)
     problems_found = []
@@ -403,11 +485,15 @@ def check_notifications(problems, cases, code_tests):
             problems_found.append("ジャッジ待ちの詰まりの通知が届いた")
         if msg.get("allowed_mentions") != {"parse": []}:
             problems_found.append(f"allowed_mentions: {msg.get('allowed_mentions')}")
-    lines = [f"Discord の通知: {len(got['discord'])} 通、Healthchecks.io の ping: {got['pings']} 回"]
+    lines = [
+        f"Discord の通知: {len(got['discord'])} 通、Healthchecks.io の ping: {got['pings']} 回"
+    ]
     for msg in got["discord"]:
         lines.append("")
         lines.extend("> " + line for line in message_text(msg).splitlines())
-        lines.extend(f"> （リンク {e['url']}）" for e in msg.get("embeds", []) if e.get("url"))
+        lines.extend(
+            f"> （リンク {e['url']}）" for e in msg.get("embeds", []) if e.get("url")
+        )
     return problems_found, lines
 
 
@@ -430,14 +516,21 @@ def verify():
     for c in cases:
         r = rs[c["id"]]
         status, point, results = r[1], r[2], int(r[5])
-        ok = status == c["status"] and point == str(c["point"]) and results == c["results"] and r[4] != ""
+        ok = (
+            status == c["status"]
+            and point == str(c["point"])
+            and results == c["results"]
+            and r[4] != ""
+        )
         notes = []
         output_problems = check_outputs(c)
         if output_problems:
             ok = False
             notes.extend(output_problems)
         elif "output_capture" in c:
-            notes.append(f"出力 {len(c['outputs']['streams'])} ストリーム × {results} 件")
+            notes.append(
+                f"出力 {len(c['outputs']['streams'])} ストリーム × {results} 件"
+            )
         if "ran" in c:
             ran = ran_testcases(c["id"])
             if ran == c["ran"]:
@@ -456,10 +549,14 @@ def verify():
             f"| {c['name']} | {c['lang']} | {c['status']} {c['point']} ({c['results']}) | {status} | {point} | {results}"
             f" | {r[6]} | {r[7]} | {'OK' if ok else 'NG'}{'（' + '、'.join(notes) + '）' if notes else ''} |"
         )
-    bench = sql("SELECT id, image_tag, IFNULL(cpu_model, ''), slots, IFNULL(bench_ms, 'NULL') FROM judge_workers")
+    bench = sql(
+        "SELECT id, image_tag, IFNULL(cpu_model, ''), slots, IFNULL(bench_ms, 'NULL') FROM judge_workers"
+    )
     lines.append("")
     for w in bench:
-        lines.append(f"judge_workers: id={w[0]} image_tag={w[1]} cpu_model={w[2]!r} slots={w[3]} **bench_ms={w[4]}**")
+        lines.append(
+            f"judge_workers: id={w[0]} image_tag={w[1]} cpu_model={w[2]!r} slots={w[3]} **bench_ms={w[4]}**"
+        )
     code_tests = load_code_tests()
     ct_ok, ct_lines = verify_code_tests(code_tests)
     ok_all &= ct_ok
@@ -482,7 +579,9 @@ def verify():
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
-            f.write(f"### e2e（{os.environ.get('SANDBOX', '')} {os.environ.get('SANDBOX_IMAGE', '')}）\n\n{text}\n\n")
+            f.write(
+                f"### e2e（{os.environ.get('SANDBOX', '')} {os.environ.get('SANDBOX_IMAGE', '')}）\n\n{text}\n\n"
+            )
     if not ok_all:
         sys.exit("verify: 期待値と違うケースがある")
     print("verify: すべて期待値と一致")
@@ -503,7 +602,11 @@ def verify_code_tests(code_tests):
             notes.append(f"status {r['status']}")
         if r["token_null"] != "1" or r["judge_worker"] == "":
             notes.append("judge_token か judge_worker")
-        for key, col in (("exit_code", "exit_code"), ("stdout_size", "stdout_size"), ("stderr_size", "stderr_size")):
+        for key, col in (
+            ("exit_code", "exit_code"),
+            ("stdout_size", "stdout_size"),
+            ("stderr_size", "stderr_size"),
+        ):
             if key in c and r[col] != str(c[key]):
                 notes.append(f"{key} {r[col]}（期待 {c[key]}）")
         for key, col in (("stdout", "stdout_hex"), ("stderr", "stderr_hex")):
@@ -511,7 +614,9 @@ def verify_code_tests(code_tests):
                 notes.append(f"{key} {unhex(r[col])!r}")
         if "stdout_chars" in c and r["stdout_chars"] != str(c["stdout_chars"]):
             notes.append(f"stdout の文字数 {r['stdout_chars']}")
-        if "compile_error" in c and c["compile_error"] not in (unhex(r["compile_error"]) or ""):
+        if "compile_error" in c and c["compile_error"] not in (
+            unhex(r["compile_error"]) or ""
+        ):
             notes.append("compile_error")
         if "min_time" in c and (r["time"] == "NULL" or int(r["time"]) < c["min_time"]):
             notes.append(f"時間 {r['time']}")
@@ -528,7 +633,10 @@ def verify_code_tests(code_tests):
 def worker_grant_sql(db, password):
     """worker のユーザーを作る SQL（手順書の当日 10 と同じ。接続元は '%'）。"""
     lines = ["CREATE ROLE 'mofe_worker_role';"]
-    lines += [f"GRANT {privs} ON `{db}`.`{t}` TO 'mofe_worker_role';" for privs, t in WORKER_GRANTS]
+    lines += [
+        f"GRANT {privs} ON `{db}`.`{t}` TO 'mofe_worker_role';"
+        for privs, t in WORKER_GRANTS
+    ]
     lines += [
         f"CREATE USER '{WORKER_USER}'@'%' IDENTIFIED BY '{password}' REQUIRE SSL;",
         f"GRANT 'mofe_worker_role' TO '{WORKER_USER}'@'%';",
@@ -540,7 +648,9 @@ def worker_grant_sql(db, password):
 def shadow_grant_sql(db, password):
     """読み取り専用のユーザーを作る SQL（手順書の当日 10 と同じ。接続元は '%'）。"""
     lines = [f"CREATE USER '{SHADOW_USER}'@'%' IDENTIFIED BY '{password}' REQUIRE SSL;"]
-    lines += [f"GRANT SELECT ON `{db}`.`{t}` TO '{SHADOW_USER}'@'%';" for t in SHADOW_TABLES]
+    lines += [
+        f"GRANT SELECT ON `{db}`.`{t}` TO '{SHADOW_USER}'@'%';" for t in SHADOW_TABLES
+    ]
     return "\n".join(lines)
 
 
@@ -549,7 +659,9 @@ def db_snapshot():
     return {
         "rows": rows(),
         "workers": sql("SELECT * FROM judge_workers ORDER BY id"),
-        "checksum": sql("CHECKSUM TABLE submissions, testcase_results, judge_workers, code_tests"),
+        "checksum": sql(
+            "CHECKSUM TABLE submissions, testcase_results, judge_workers, code_tests"
+        ),
     }
 
 
@@ -569,13 +681,30 @@ def shadow():
     url = f"mysql://{SHADOW_USER}:{SHADOW_PASSWORD}@{DB_TLS}"
     with open(SHADOW_JSONL, "wb") as out:
         subprocess.run(
-            run + ["-e", f"MOFE_DB_URL={url}", "worker", "shadow", "--from", "1", "--to", str(n)],
-            stdout=out, check=True,
+            run
+            + [
+                "-e",
+                f"MOFE_DB_URL={url}",
+                "worker",
+                "shadow",
+                "--from",
+                "1",
+                "--to",
+                str(n),
+            ],
+            stdout=out,
+            check=True,
         )
-    lines = [json.loads(line) for line in SHADOW_JSONL.read_text().splitlines() if line.strip()]
+    lines = [
+        json.loads(line)
+        for line in SHADOW_JSONL.read_text().splitlines()
+        if line.strip()
+    ]
     report = subprocess.run(
         run + ["worker", "shadow-report", "-"],
-        input=SHADOW_JSONL.read_bytes(), capture_output=True,
+        input=SHADOW_JSONL.read_bytes(),
+        check=False,
+        capture_output=True,
     )
     text = report.stdout.decode()
     print(text)
@@ -588,11 +717,17 @@ def shadow():
         problems.append(f"JSONL の id: {sorted(line['id'] for line in lines)}")
     judged = [line for line in lines if line["skip"] is None and line["error"] is None]
     skipped = sorted(line["id"] for line in lines if line["skip"] is not None)
-    errors = [(line["id"], line["error"]) for line in lines if line["error"] is not None]
+    errors = [
+        (line["id"], line["error"]) for line in lines if line["error"] is not None
+    ]
     if len(judged) != n - len(uncompared):
-        problems.append(f"ジャッジした数 {len(judged)}（IE と TLE ノックアウト以外は {n - len(uncompared)}）")
+        problems.append(
+            f"ジャッジした数 {len(judged)}（IE と TLE ノックアウト以外は {n - len(uncompared)}）"
+        )
     if skipped != uncompared:
-        problems.append(f"比べない提出 {skipped}（IE の提出は {ie}、TLE ノックアウトは {knockout}）")
+        problems.append(
+            f"比べない提出 {skipped}（IE の提出は {ie}、TLE ノックアウトは {knockout}）"
+        )
     if errors:
         problems.append(f"エラー {errors}")
     left = gojudge_files()
@@ -609,7 +744,9 @@ def shadow():
             f.write(f"### shadow（e2e の提出を自分自身と比べる）\n\n{text}\n")
     if problems:
         sys.exit("shadow: " + "、".join(problems))
-    print(f"shadow: ジャッジ {len(judged)} 件、比べない {len(skipped)} 件（IE、TLE ノックアウト）、「それ以外」0 件、DB は変わっていない")
+    print(
+        f"shadow: ジャッジ {len(judged)} 件、比べない {len(skipped)} 件（IE、TLE ノックアウト）、「それ以外」0 件、DB は変わっていない"
+    )
 
 
 # ---- stop と resilience: seed の提出の後ろに提出を足して使う ----
@@ -643,7 +780,9 @@ def add_submission(problem, lang, source):
 
 def submission(sid):
     """(status, judge_token が NULL か, judge_attempts)"""
-    r = sql(f"SELECT status, judge_token IS NULL, judge_attempts FROM submissions WHERE id = {sid}")[0]
+    r = sql(
+        f"SELECT status, judge_token IS NULL, judge_attempts FROM submissions WHERE id = {sid}"
+    )[0]
     return r[0], r[1] == "1", int(r[2])
 
 
@@ -658,28 +797,53 @@ def wait_for(pred, timeout, what):
 
 def worker_up():
     """worker が止まっていれば起動し、起動時ベンチマークが終わる（ジャッジを始める）まで待つ。"""
-    running = subprocess.run(COMPOSE + ["--profile", "worker", "ps", "--status", "running", "-q", "worker"],
-                             capture_output=True, text=True).stdout.strip()
+    running = subprocess.run(
+        COMPOSE + ["--profile", "worker", "ps", "--status", "running", "-q", "worker"],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     if running:
         return
     before = sql("SELECT NOW(6)")[0][0]
-    subprocess.run(COMPOSE + ["--profile", "worker", "up", "-d", "worker"], check=True, capture_output=True)
+    subprocess.run(
+        COMPOSE + ["--profile", "worker", "up", "-d", "worker"],
+        check=True,
+        capture_output=True,
+    )
     wait_for(
-        lambda: sql("SELECT COUNT(*) FROM judge_workers WHERE bench_ms IS NOT NULL"
-                    f" AND started_at >= {q(before)}")[0][0] != "0",
-        180, "worker の起動",
+        lambda: (
+            sql(
+                "SELECT COUNT(*) FROM judge_workers WHERE bench_ms IS NOT NULL"
+                f" AND started_at >= {q(before)}"
+            )[0][0]
+            != "0"
+        ),
+        180,
+        "worker の起動",
     )
 
 
 def worker_exit_code():
-    cid = subprocess.run(COMPOSE + ["--profile", "worker", "ps", "-a", "-q", "worker"],
-                         capture_output=True, text=True).stdout.strip()
-    r = subprocess.run(["docker", "inspect", "-f", "{{.State.ExitCode}}", cid], capture_output=True, text=True)
+    cid = subprocess.run(
+        COMPOSE + ["--profile", "worker", "ps", "-a", "-q", "worker"],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    r = subprocess.run(
+        ["docker", "inspect", "-f", "{{.State.ExitCode}}", cid],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
     return r.stdout.strip()
 
 
 def heartbeat_ago():
-    r = sql("SELECT TIMESTAMPDIFF(SECOND, heartbeat_at, NOW(6)) FROM judge_workers WHERE id = 'e2e-worker'")
+    r = sql(
+        "SELECT TIMESTAMPDIFF(SECOND, heartbeat_at, NOW(6)) FROM judge_workers WHERE id = 'e2e-worker'"
+    )
     return int(r[0][0])
 
 
@@ -700,22 +864,42 @@ def stop():
     for name, source, stage in trials:
         worker_up()
         sid = add_submission(aplusb, "cpp23", source)
-        wait_for(lambda: submission(sid)[0] == stage and not submission(sid)[1], 120, f"{name}: {stage}")
+        wait_for(
+            lambda sid=sid, stage=stage: (
+                submission(sid)[0] == stage and not submission(sid)[1]
+            ),
+            120,
+            f"{name}: {stage}",
+        )
         time.sleep(3)
         started = time.time()
-        subprocess.run(COMPOSE + ["--profile", "worker", "stop", "-t", str(STOP_TIMEOUT), "worker"],
-                       check=True, capture_output=True)
+        subprocess.run(
+            COMPOSE
+            + ["--profile", "worker", "stop", "-t", str(STOP_TIMEOUT), "worker"],
+            check=True,
+            capture_output=True,
+        )
         took = time.time() - started
         code = worker_exit_code()
         status, token_null, attempts = submission(sid)
         left = len(gojudge_files())
         worker_up()
-        wait_for(lambda: submission(sid)[0] in FINAL and submission(sid)[1], 300, f"{name}: ジャッジし終える")
+        wait_for(
+            lambda sid=sid: submission(sid)[0] in FINAL and submission(sid)[1],
+            300,
+            f"{name}: ジャッジし終える",
+        )
         final = submission(sid)[0]
         # 実行中の /run を捨てると、go-judge は提出の stdout（collector の copyOutCached）の fileId を作る
         # （gojudge-facts.md の「`/run` の途中で HTTP を切ったとき」）。止めた直後は残ってよく、起動し直した worker が消す。
         left_after = len(gojudge_files())
-        ok = took < STOP_TIMEOUT - 1 and code == "0" and status == "WJ" and token_null and left_after == 0
+        ok = (
+            took < STOP_TIMEOUT - 1
+            and code == "0"
+            and status == "WJ"
+            and token_null
+            and left_after == 0
+        )
         ok_all &= ok
         lines.append(
             f"| {name} | {took:.1f} | {code} | {status}（judge_token {'NULL' if token_null else 'あり'}） | {attempts}"
@@ -760,12 +944,18 @@ def resilience():
         ago = heartbeat_ago()
         ok = done and ago < 45
         ok_all &= ok
-        results = "、".join(f"{st}" + (f"（{a} 回目）" if a > 1 else "") for st, _, a in rs)
-        lines.append(f"| {name} | {len(sids)} 件 | {took:.0f} | {results} | {ago} | {'OK' if ok else 'NG'} |")
+        results = "、".join(
+            f"{st}" + (f"（{a} 回目）" if a > 1 else "") for st, _, a in rs
+        )
+        lines.append(
+            f"| {name} | {len(sids)} 件 | {took:.0f} | {results} | {ago} | {'OK' if ok else 'NG'} |"
+        )
 
     def restart():
         subprocess.run(COMPOSE + ["restart", "mysql"], check=True, capture_output=True)
-        subprocess.run(COMPOSE + ["up", "-d", "--wait", "mysql"], check=True, capture_output=True)
+        subprocess.run(
+            COMPOSE + ["up", "-d", "--wait", "mysql"], check=True, capture_output=True
+        )
 
     def pause():
         subprocess.run(COMPOSE + ["pause", "mysql"], check=True, capture_output=True)
@@ -775,7 +965,9 @@ def resilience():
     def drop_existing():
         """その時点の 3306 の接続のパケットだけを、両方向とも黙って捨て続ける（新しい接続は通る）。
         GCE が使われていない TCP 接続を黙って落としたときに近い。mysql のネットワーク名前空間で iptables を使う。"""
-        cid = subprocess.run(COMPOSE + ["ps", "-q", "mysql"], capture_output=True, text=True).stdout.strip()
+        cid = subprocess.run(
+            COMPOSE + ["ps", "-q", "mysql"], check=False, capture_output=True, text=True
+        ).stdout.strip()
         script = (
             "apk add -q iptables iproute2 >/dev/null"
             " && ss -Htn state established '( sport = :3306 )' | awk '{print $4}' | while read peer; do"
@@ -784,15 +976,37 @@ def resilience():
             "   iptables -A OUTPUT -p tcp -d $ip --dport $port -j DROP; echo $ip:$port;"
             " done"
         )
-        r = subprocess.run(["docker", "run", "--rm", "--net", f"container:{cid}", "--cap-add", "NET_ADMIN",
-                            "alpine:3", "sh", "-c", script], check=True, capture_output=True, text=True)
-        print(f"resilience: 捨てる接続 {len(r.stdout.split())} 本: {' '.join(r.stdout.split())}")
+        r = subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--net",
+                f"container:{cid}",
+                "--cap-add",
+                "NET_ADMIN",
+                "alpine:3",
+                "sh",
+                "-c",
+                script,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        print(
+            f"resilience: 捨てる接続 {len(r.stdout.split())} 本: {' '.join(r.stdout.split())}"
+        )
 
     trial("ジャッジ中に再起動（docker compose restart）", restart)
     trial("ジャッジ中に 60 秒止める（docker compose pause）", pause)
     trial("ジャッジ中に、その時点の接続を黙って捨てる（iptables）", drop_existing)
-    logs = subprocess.run(COMPOSE + ["--profile", "worker", "logs", "--no-color", "worker"],
-                          capture_output=True, text=True).stdout
+    logs = subprocess.run(
+        COMPOSE + ["--profile", "worker", "logs", "--no-color", "worker"],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stdout
     timeouts = logs.count("で終わらない")
     lines.append("")
     lines.append(f"worker のログの「DB の操作が … で終わらない」: {timeouts} 回")
@@ -815,7 +1029,11 @@ def webhook(port):
                 self.end_headers()
                 return
             received["discord"].append(json.loads(body))
-            print("webhook:", message_text(json.loads(body)).replace("\n", " | "), flush=True)
+            print(
+                "webhook:",
+                message_text(json.loads(body)).replace("\n", " | "),
+                flush=True,
+            )
             self.send_response(204)
             self.end_headers()
 

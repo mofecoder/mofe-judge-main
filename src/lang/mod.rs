@@ -201,7 +201,7 @@ impl LanguagesFile {
                 }
             }
             let has_compile = l.compile.as_ref().is_some_and(|c| !c.is_empty());
-            if l.compile.as_ref().is_some_and(|c| c.is_empty()) {
+            if l.compile.as_ref().is_some_and(Vec::is_empty) {
                 errors.push(format!("{}: compile が空です", l.key));
             }
             if has_compile && l.artifacts.is_empty() {
@@ -213,7 +213,7 @@ impl LanguagesFile {
                     l.key
                 ));
             }
-            if l.active && l.run.as_ref().is_none_or(|r| r.is_empty()) {
+            if l.active && l.run.as_ref().is_none_or(Vec::is_empty) {
                 errors.push(format!("{}: active なのに run がありません", l.key));
             }
             if l.proc_limit == Some(0) {
@@ -283,7 +283,7 @@ mod tests {
     use super::display_command;
 
     fn s(v: &[&str]) -> Vec<String> {
-        v.iter().map(|x| x.to_string()).collect()
+        v.iter().map(ToString::to_string).collect()
     }
 
     #[test]

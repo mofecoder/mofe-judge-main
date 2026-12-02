@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use super::Event;
 
 /// 詰まりが続くときに送り直す間隔。
-pub const RENOTIFY_INTERVAL: Duration = Duration::from_secs(30 * 60);
+pub const RENOTIFY_INTERVAL: Duration = Duration::from_mins(30);
 
 /// ジャッジ待ちの様子（DB の時刻で測る）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +83,7 @@ fn stalled_event(q: &QueueSnapshot, repeat: bool) -> Event {
 mod tests {
     use super::*;
 
-    const T: Duration = Duration::from_secs(5 * 60);
+    const T: Duration = Duration::from_mins(5);
 
     fn q(waiting: i64, oldest: Option<i64>) -> QueueSnapshot {
         QueueSnapshot {
@@ -134,7 +134,7 @@ mod tests {
             None
         );
         // 解消は1回だけ。
-        let t3 = t0 + Duration::from_secs(40 * 60);
+        let t3 = t0 + Duration::from_mins(40);
         assert_eq!(
             m.check(&q(1, Some(10)), T, t3),
             Some(Event::QueueRecovered {

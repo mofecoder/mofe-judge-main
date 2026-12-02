@@ -34,11 +34,11 @@ pub fn env(lang: &Language) -> Vec<String> {
 
 /// デフォルトの env に `extra` を重ねる（同じ KEY は `extra` が勝つ）。
 pub fn merge_env(extra: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = BASE_ENV.iter().map(|s| s.to_string()).collect();
+    let mut out: Vec<String> = BASE_ENV.iter().map(ToString::to_string).collect();
     for e in extra {
         let key = e.split('=').next().unwrap_or_default();
         match out.iter_mut().find(|o| o.split('=').next() == Some(key)) {
-            Some(slot) => *slot = e.clone(),
+            Some(slot) => slot.clone_from(e),
             None => out.push(e.clone()),
         }
     }
@@ -328,7 +328,7 @@ pub fn program_compile(testlib: &Testlib, source: &str, cpu_set: Option<&str>) -
 pub fn program_version(testlib: &Testlib, cpu_set: Option<&str>) -> Request {
     let mut req = program_compile(testlib, "", cpu_set);
     let cmd = &mut req.cmd[0];
-    cmd.args = testlib.version.clone();
+    cmd.args.clone_from(&testlib.version);
     cmd.copy_in.clear();
     cmd.copy_out_cached.clear();
     cmd.cpu_limit = 10 * SEC;

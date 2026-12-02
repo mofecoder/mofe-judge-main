@@ -22,7 +22,7 @@ use crate::gojudge::{Client, CmdFile};
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
 use crate::notify::Notifier;
-use crate::slot::{CorePool, cpu_set};
+use crate::slot::{CoreLease, CorePool, cpu_set};
 use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
 
 /// lease を延ばす間隔。
@@ -466,7 +466,7 @@ pub async fn compile_source(
         .map_while(|_| slot.pool.try_acquire())
         .collect();
     let mut cores = vec![slot.core];
-    cores.extend(extra.iter().map(|c| c.core()));
+    cores.extend(extra.iter().map(CoreLease::core));
     let n = u32::try_from(cores.len()).unwrap_or(1);
     let req = request::compile(lang, source, Some(&cpu_set(&cores)), n)
         .expect("compile があるのでリクエストがある");

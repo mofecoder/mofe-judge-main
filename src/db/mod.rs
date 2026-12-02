@@ -36,7 +36,7 @@ pub const MAX_ATTEMPTS: i8 = 3;
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// 使っていない接続を閉じるまでの時間。GCE は 10 分使われていない TCP 接続を黙って落とす
 /// （decisions.md の「インフラ」）ので、それより短くする。sqlx のデフォルトは 10 分。
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(4 * 60);
+pub const IDLE_TIMEOUT: Duration = Duration::from_mins(4);
 /// DB の操作 1 つ（[`Db`] のメソッド 1 回）の上限。sqlx には実行中のクエリのタイムアウトが無く、
 /// 回線が黙って切れると TCP の再送が終わるまで（十数分）待ってしまうため、クライアント側で切る。
 pub const OP_TIMEOUT: Duration = Duration::from_secs(30);

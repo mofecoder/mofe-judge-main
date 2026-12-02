@@ -22,10 +22,11 @@ import sys
 def main() -> None:
     log, deps_dir = sys.argv[1], sys.argv[2]
     cmd = None
-    for line in open(log, encoding="utf-8"):
-        line = line.strip()
-        if line.startswith("Running `") and "--crate-name main " in line:
-            cmd = shlex.split(line[len("Running `") : line.rindex("`")])
+    with open(log, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("Running `") and "--crate-name main " in line:
+                cmd = shlex.split(line[len("Running `") : line.rindex("`")])
     if cmd is None:
         sys.exit("bin（main）の rustc のコマンドラインが見つかりません")
 
@@ -51,10 +52,13 @@ def main() -> None:
         sys.exit("--extern が1つもありません")
 
     args = [
-        "--edition", "2024",
+        "--edition",
+        "2024",
         "-O",
-        "-C", "codegen-units=1",
-        "-L", f"dependency={deps_dir}",
+        "-C",
+        "codegen-units=1",
+        "-L",
+        f"dependency={deps_dir}",
     ]
     for e in sorted(externs):
         args += ["--extern", e]

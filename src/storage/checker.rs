@@ -1,5 +1,7 @@
 //! checker の実行ファイルのキャッシュのキー。
 
+use std::fmt::Write;
+
 use sha2::{Digest, Sha256};
 
 /// `sha256(source ‖ toolchain)` の16進。`toolchain` はコンパイラのバージョン（`[testlib] version` の出力）。
@@ -9,7 +11,12 @@ pub fn checker_key(source: &[u8], toolchain: &str) -> String {
     h.update((source.len() as u64).to_le_bytes());
     h.update(source);
     h.update(toolchain.as_bytes());
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    h.finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 #[cfg(test)]

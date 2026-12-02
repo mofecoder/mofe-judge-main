@@ -29,6 +29,7 @@ MofeJudge のジャッジ worker。DB から提出とコードテストを取り
 | `gojudge` | go-judge の REST API のクライアントと型 |
 | `storage` | GCS のクライアント、テストケースと checker のキャッシュ、デバッグ提出の出力の保存 |
 | `notify` | Discord への通知（IE、ジャッジ待ちの詰まり）と Healthchecks.io への ping |
+| `text` | 文字列を上限で切る処理 |
 | `smoke` | `smoke` サブコマンド |
 | `shadow` | `shadow` と `shadow-report` サブコマンド（並行運用のあいだだけ） |
 
@@ -66,11 +67,17 @@ $ cargo test                                                  # DB と GCS の�
   $ SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1 tools/e2e.sh
   ```
   ケースは `tests/e2e/cases.toml`。`SANDBOX=prod` は本番の sandbox（x86_64。e2e.yml）、`SHADOW=1` は shadow 比較、`STOP=1` はジャッジ中の worker を止める、`RESILIENCE=1` は DB の再起動と切断。
+- **lint**: shellcheck と ruff は Docker で流す（CI は worker.yml の `lint`。イメージのバージョンも同じ）。
+  ```console
+  $ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/gce/*.sh
+  $ docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 check tools/e2e.py images/sandbox/rust/gen-args.py
+  $ docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 format tools/e2e.py images/sandbox/rust/gen-args.py
+  ```
 
 ### CI（GitHub Actions）
 | ワークフロー | 内容 |
 |---|---|
-| `worker.yml` | check（fmt、clippy、テスト、languages.json）、integration（MySQL と fake-gcs）、image（push のときだけ worker のイメージ） |
+| `worker.yml` | check（fmt、clippy、テスト、languages.json）、lint（shellcheck、ruff）、integration（MySQL と fake-gcs）、image（push のときだけ worker のイメージ） |
 | `images.yml` | GCC と sandbox のイメージのビルドと、sandbox での `smoke --all --cpu 1`。落ちたら seccomp を記録だけにして動かし直し、止められた syscall を Summary に出す |
 | `e2e.yml` | x86_64 の e2e（`SANDBOX=prod`） |
 | `gojudge-facts.yml` | go-judge の挙動の確認（`docs/go-judge/gojudge-facts.md`、`experiments/gojudge/`） |

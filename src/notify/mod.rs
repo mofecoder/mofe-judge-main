@@ -159,7 +159,7 @@ fn duration_ja(secs: i64) -> String {
     }
 }
 
-/// コードブロックにする（`max` 文字で切る）。中の ``` はブロックを閉じないように ''' にする。
+/// コードブロックにする（`max` 文字で切る）。中のバッククォート 3 つはブロックを閉じないように ''' にする。
 fn code_block(s: &str, max: usize) -> String {
     let body = crate::text::ellipsize(s.trim(), max).replace("```", "'''");
     format!("```\n{body}\n```")

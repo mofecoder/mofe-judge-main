@@ -21,6 +21,14 @@ jobs:
       - run: cargo run -- languages check languages.toml
       # languages.json（backend に配る言語一覧）が languages.toml と合っているか
       - run: cargo run -- languages export-json | diff - languages.json
+  # シェルスクリプトと Python の lint（手元でも同じイメージで流せる。README の「テスト」）。
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/gce/*.sh
+      - run: docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 check tools/e2e.py images/sandbox/rust/gen-args.py
+      - run: docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 format --check tools/e2e.py images/sandbox/rust/gen-args.py
   integration:
     runs-on: ubuntu-latest
     steps:
@@ -43,7 +51,7 @@ jobs:
   # worker のイメージを ghcr に push する（本番は deploy/compose.yaml の WORKER_IMAGE にこのタグを書く）。
   # push のたびに作る（sha のタグだけなので上書きは無い）。
   image:
-    needs: [check, integration]
+    needs: [check, lint, integration]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:

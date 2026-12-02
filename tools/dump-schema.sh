@@ -10,6 +10,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 out=tests/schema/schema.sql
+# sed の正規表現のバッククォートと、コンテナの中で展開する $MYSQL_ROOT_PASSWORD は、わざと単一引用符に入れる。
+# shellcheck disable=SC2016
 strip() { sed -E -e 's/ AUTO_INCREMENT=[0-9]+//' -e 's/DEFINER=`[^`]+`@`[^`]+`//g'; }
 
 if [ "${1:-}" = --from ]; then
@@ -23,7 +25,9 @@ name=mofe-dump-schema-$$
 tmp=$(mktemp)
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -f "$tmp"' EXIT
 dev() { docker exec backend-db-1 sh -c "$1"; }
+# shellcheck disable=SC2016
 dev 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --no-data --skip-comments --skip-add-drop-table --no-tablespaces mofe_development 2>/dev/null' > "$tmp"
+# shellcheck disable=SC2016
 latest=$(dev 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -e "SELECT MAX(version) FROM mofe_development.schema_migrations" 2>/dev/null')
 
 docker run -d --name "$name" -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=mofe mysql:8.4 \
