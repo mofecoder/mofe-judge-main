@@ -1,7 +1,5 @@
--- 仮: backend の開発 DB（schema_migrations の最新 20261128120000）を mysql:8.4 で CONVERT TO してから tools/dump-schema.sh で作った。
+-- 仮: backend の開発 DB（schema_migrations の最新 20261202120000）を mysql:8.4 で CONVERT TO してから tools/dump-schema.sh で作った。
 -- 本番の dump が取れたら tools/dump-schema.sh --from で差し替える。
--- problems.tle_knockout と submissions.tle_knockout（TLE ノックアウト）は backend の migration の前に手で足した（decisions.md の「TLE ノックアウト」）。
--- problems.judge_type と problems.interactor_path（インタラクティブ）も backend の migration の前に手で足した（decisions.md の「インタラクティブ（S12）」）。
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
 /*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
@@ -116,6 +114,7 @@ CREATE TABLE `code_tests` (
   `judge_attempts` tinyint NOT NULL DEFAULT '0',
   `created_at` datetime(6) NOT NULL,
   `updated_at` datetime(6) NOT NULL,
+  `source_size` bigint DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `index_code_tests_on_judge_token` (`judge_token`),
   KEY `index_code_tests_on_contest_id` (`contest_id`),
@@ -278,6 +277,7 @@ CREATE TABLE `submissions` (
   KEY `index_submissions_on_user_id` (`user_id`),
   KEY `index_submissions_on_status_and_updated_at` (`status`,`updated_at`),
   KEY `index_submissions_on_lease_until` (`lease_until`),
+  KEY `index_submissions_on_created_at` (`created_at`),
   CONSTRAINT `fk_rails_0734ef156b` FOREIGN KEY (`problem_id`) REFERENCES `problems` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

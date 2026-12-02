@@ -226,7 +226,7 @@
 変えない。旧ジャッジにインタラクティブは無い。shadow はどの提出も今の worker で判定し直すので、インタラクティブの問題の提出は新しい worker どうしの比較になる（判定は決定的なので一致する）。backend が旧ジャッジの言語の提出を断る前に旧ジャッジが通常の問題として判定した提出があれば、差分に出る。
 
 ### backend への依頼（backend のセッションが読む）
-- **migration**: `problems.judge_type`（string、NOT NULL、既定 `batch`）、`problems.interactor_path`（string、NULL 可）。judge の `tests/schema/schema.sql` には手で足してある（`varchar(255) NOT NULL DEFAULT 'batch'` と `varchar(255) DEFAULT NULL`、どちらも表の最後）。当てたらコミット ID を judge のセッションに伝える（`tools/dump-schema.sh` で作り直す）。
+- **migration**: `problems.judge_type`（string、NOT NULL、既定 `batch`）、`problems.interactor_path`（string、NULL 可）。backend 033adeb（`db/migrate/20261202120000_add_interactive_to_problems.rb`）。API は 51c844d。
 - **問題の更新**: `judge_type`（`batch` / `interactive`。それ以外は 422）を更新できる。`update_interactor` / `download_interactor`（`update_checker` と同じ形。`POST` / `GET /problems/:problem_id/interactor`、パスは `interactor_sources/<problem uuid>`、権限は checker と同じ）。
 - **interactor の無いインタラクティブの問題**: 提出（通常、デバッグ）を 422「この問題は interactor が設定されていません。」にする（worker は IE にする）。judge_type を interactive に変えるのは interactor が無くてもできる（後から上げる）。
 - **段階 3 のあいだ**（`MOFE_JUDGE_LANGUAGES=both`）: 旧ジャッジは judge_type を知らず、インタラクティブの問題への旧ジャッジの言語の提出を通常の問題として判定してしまう。インタラクティブの問題への旧ジャッジの言語の提出（通常、デバッグ）は 422「旧ジャッジの言語ではインタラクティブ問題に提出できません。」（TLE ノックアウトと同じ形）。旧ジャッジの言語の提出がある問題のリジャッジ（問題を interactive にした後）も旧ジャッジが誤って判定するので、旧ジャッジの言語の提出を含むリジャッジを 422 で断る（段階 4 の後は不要）。
