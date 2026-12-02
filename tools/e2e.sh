@@ -19,7 +19,7 @@ case "$SANDBOX" in
     docker compose -f compose.dev.yaml build gojudge
     ;;
   prod)
-    export SANDBOX_IMAGE=${SANDBOX_IMAGE:-ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42}
+    export SANDBOX_IMAGE=${SANDBOX_IMAGE:-ghcr.io/mofecoder/mofe-judge-sandbox:sha-7aa3f05}
     docker pull "$SANDBOX_IMAGE"
     ;;
   *) echo "SANDBOX は dev か prod" >&2; exit 2 ;;

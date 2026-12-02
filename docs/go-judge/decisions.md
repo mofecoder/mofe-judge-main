@@ -65,7 +65,7 @@
   - Raku: 再帰は 10^5 段（10^6 段は smoke の TL 2 秒に収まらない）。
 
 ## イメージ
-- **名前とタグ**（計画、S3）: `ghcr.io/mofecoder/mofe-toolchain-gcc:<ver>`、`ghcr.io/mofecoder/mofe-judge-sandbox:<YYMM>` と `:sha-<短い sha>`（smoke と e2e は sha のほう）、`ghcr.io/mofecoder/mofe-judge-worker:<sha>`。e2e.yml のデフォルトは `mofe-judge-sandbox:sha-d184f42`。
+- **名前とタグ**（計画、S3）: `ghcr.io/mofecoder/mofe-toolchain-gcc:<ver>`、`ghcr.io/mofecoder/mofe-judge-sandbox:<YYMM>` と `:sha-<短い sha>`（smoke と e2e は sha のほう）、`ghcr.io/mofecoder/mofe-judge-worker:<sha>`。e2e.yml のデフォルトは `mofe-judge-sandbox:sha-7aa3f05`。
 - **GCC**（S3）: 16.2.0（2026-12-02 に 15.3.0 から上げた）。`--disable-bootstrap`（bootstrap しない。CI の時間を約 1/3 にするため）。gmp / mpfr / mpc / isl はツリー内で静的リンクし、`/opt/gcc` だけで動く。toolchain イメージは `FROM scratch` で `/opt/gcc` だけ。バージョンを上げるときは `images/gcc/Dockerfile` の `ARG GCC_VERSION` と `images/sandbox/Dockerfile` の `GCC_IMAGE` を変える（README の「言語をアップデートする」）。
 - **sandbox の base**（S3）: `criyle/go-judge:v1.14.2`（Debian 13）＋ apt の binutils と libc6-dev。
 - **mount.yaml**（S2、S3、S4）: `images/sandbox/mount.yaml` に自前で持つ（公式は `/opt` を見せない）。`/opt/<ツールチェーン>` を読み取り専用の bind で足す。tmpfs は `/w` 128m・nr_inodes=16k、`/tmp` 256m・nr_inodes=16k。

@@ -4,7 +4,7 @@
 本番の操作はすべてユーザーの確認を取ってから行う。メンテナンス全体（DB の移行、Cloudflare、GCE の VM の作成）は手順書（https://claude.ai/artifact/775cuWr3dDaxve3VvLpmcy）を正とし、ここは judge リポジトリの側の詳しいことを書く。
 
 - 置くもの: `deploy/compose.yaml`（sandbox、worker、shadow）と `deploy/example/`（設定の例）
-- イメージ: worker は `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（`.github/workflows/worker.yml` の `image` job。feature/go-judge と main への push のたび）、sandbox は `ghcr.io/mofecoder/mofe-judge-sandbox:sha-<7桁>`（`images.yml`。今は `sha-d184f42`）
+- イメージ: worker は `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（`.github/workflows/worker.yml` の `image` job。feature/go-judge と main への push のたび）、sandbox は `ghcr.io/mofecoder/mofe-judge-sandbox:sha-<7桁>`（`images.yml`。今は `sha-7aa3f05`。GCC 16.2.0 と 26 言語）
 
 ## 1. サーバ（GCE）
 - GCE の東京（asia-northeast1）の **t2d-standard-4**（4 vCPU = 物理コア 4、SMT なし）を 2 台（decisions.md の「インフラ」）。
