@@ -195,3 +195,10 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 3. 新しい worker のイメージ（S10 の段階 B の後のタグ。PROGRESS.md）に入れ替える（8 の「更新」。judge-1 と judge-2 の両方）。
 4. backend の API と frontend の画面を出す。コードテストが使えるのは `MOFE_JUDGE_LANGUAGES` が `both` / `new` のときだけ（`old` のあいだは新しい言語が active でない）。
 5. 確かめる: 画面から Hello World（OK、exit_code 0）と無限ループ（TLE）が動く。worker のログに IE が無い。
+
+## 10. インタラクティブ（S12）のデプロイ
+ユーザーの確認を取って行う。順番を守る（**S12 の worker は `problems.judge_type` と `interactor_path` が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。決めたことは decisions.md の「インタラクティブ（S12）」。
+1. backend の migration（`problems.judge_type`、`problems.interactor_path`。backend の feature/go-judge のデプロイで `bin/rails db:migrate`）。worker の DB の権限は今のまま（problems の SELECT）。
+2. 新しい worker のイメージ（S12 の後のタグ。PROGRESS.md）に入れ替える（8 の「更新」。judge-1 と judge-2 の両方）。
+3. backend の API と frontend の画面を出す。並行運用（段階 3）のあいだは、インタラクティブの問題に旧ジャッジの言語で提出できない（backend が 422 にする）。
+4. 確かめる: テスト用の問題を interactive にして interactor を上げ、AC と WA（または TLE）の提出が期待どおりになる。worker のログに IE が無い。

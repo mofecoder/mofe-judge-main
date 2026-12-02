@@ -291,7 +291,9 @@ pub fn internal_error_reason(results: &[(Case, CaseResult)]) -> String {
     } else {
         format!("テストケース {list} が")
     };
-    format!("{cases} IE（checker の終了コード 3 や異常終了。checker の stderr は worker のログ）")
+    format!(
+        "{cases} IE（checker か interactor の終了コード 3 や異常終了。stderr は worker のログ）"
+    )
 }
 
 /// DB（utf8mb3 の列を含む）に書けるようにする: BMP の外の文字を U+FFFD にし、

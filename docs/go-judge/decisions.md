@@ -9,7 +9,7 @@
 - **D2 出力の上限**: 64 MiB。
 - **D3 checker の終了コード 3**: IE にし、checker の stderr をログに残す。
 - **D4 実行時間**: CPU 時間と wall 時間の大きいほうで判定・表示する。clockLimit は TL + 1 s。
-- **D5 インタラクティブの判定の優先順位**: 未決（S12 の前にユーザーが決める）。提出が TLE になると interactor は EOF を読んで WA で終わる（S7 の実機確認）。詳細設計の推奨は「interactor の失敗 → IE、提出の TLE・MLE、interactor の WA、提出の RE、AC」。代替は「interactor の失敗 → IE、interactor の WA、提出の TLE / MLE / RE、AC」（提出の TLE が WA になる）。
+- **D5 インタラクティブの判定の優先順位**（ユーザーの決定、2026-12-02）: interactor の失敗（終了コード 3、異常終了、時間切れ）→ IE、提出の TLE / MLE、interactor の WA（QLE / OLE を含む）、提出の RE、AC（点数は interactor の tout から）。詳細は「インタラクティブ（S12）」。
 
 受け入れた挙動の変化（S9c の shadow 比較で、差分がこれで説明できるかを見る）:
 
@@ -114,13 +114,12 @@
 ## 判定方式とジョブの種類（S7）
 - worker の判定を「ジョブの種類（`Submission`、S10 の `CodeTest`）」「判定方式（`Batch`、S12 の `Interactive`、S10 の1回だけ実行する方式）」「判定用プログラム（checker、S12 の interactor。`src/judge/program.rs` でコンパイルしてキャッシュ）」「結果の書き先（`Reporter`。今は `SubmissionReporter`、S10 で `CodeTestReporter`）」に分けた。共通の流れは 準備 → コンパイル → 判定方式ごとの実行 → 書き先へ記録 → 後片付け（詳細設計 ②-8）。`Lease` は `target` を持つ。
 - S10 で足すもの: `CodeTest` の種類、1回だけ実行する方式（`judge::code_test`。`JudgeMethod` の枝ではない）、`CodeTestReporter`、`next_job` の順番（コードテスト → lease 切れの回収 → 通常の提出）。IE は同じ `Notifier` で通知し、判定待ちの詰まりには含めない。詳しくは「コードテスト（S10）」。
-- S12 で足すもの: `src/judge/method/interactive.rs` と `JudgeMethod` の枝。結果は D5 の順。
-- **インタラクティブの DB の案**: `problems.judge_type`（varchar、既定 `batch`）と `problems.interactor_path`（checker と同じ source バケット）。
+- S12 で足したもの: `src/judge/method/interactive.rs` と `JudgeMethod::Interactive`。`pipeline::method_for` が `problems.judge_type` を見て checker か interactor をコンパイルする。詳しくは「インタラクティブ（S12）」。
 
 ## 出力の保存（S7b）
 - **対象者**: backend の `Api::ProblemPolicy#admin_or_writer?` に当たる人（contest admin、問題の writer、承認済みの tester、official_mode のコンテストの writer / tester）。見られるのも同じ範囲。
 - **何を保存するか**は `submissions.output_capture`（string limit 16、NULL 可）で決める。worker は役割を知らずこの値だけに従う。`NULL` は保存しない、`all` は全ストリーム。将来の `user`（提出の stdout / stderr だけを一般のユーザーにも見せる）は worker の解釈を1つ、Rails の policy を1つ足すだけ。未知の値は保存せず warn。出力バケットが無ければ常に保存しない。
-- **ストリーム**: `user_stdout`、`user_stderr`、`checker_stdout`、`checker_stderr`（S12 で `interactor_stdout`、`interactor_stderr`）。実行されなかった checker のストリームは載せない。
+- **ストリーム**: `user_stdout`、`user_stderr`、`checker_stdout`、`checker_stderr`、`interactor_stdout`、`interactor_stderr`（S12。インタラクティブの問題の中身は「インタラクティブ（S12）」）。実行されなかった checker のストリームは載せない。
 - **testcase_results.outputs**: **text**（NULL 可）に JSON の文字列（決めたときの本番の MariaDB 10.0 に json 型が無かった。S9c で MySQL 8.4 になったが列は変えない）。`{"prefix":"<submission_id>/<judge_token>/<testcase_id>/","streams":{"user_stdout":{"size":1234,"saved":1234,"truncated":false}, …}}`。`size` は元の大きさ（分かるときだけ）、`saved` は保存したバイト数、`truncated` は先頭だけか。`error` は `upload`（保存できなかった）か `capture`（go-judge から取り出せなかった）で、どちらも `saved` は null。migration は backend の `db/migrate/20261128120000_add_output_capture.rb`。
 - **オブジェクト名**: `<submission_id>/<judge_token>/<testcase_id>/<stream>`（リジャッジの古い試行と混ざらない）。
 - **取り出し方**: 提出の stdout は copyOutCached の fileId を消す前に `Client::get_file_head(id, max_bytes)`（Content-Length を size に。OLE のときは `max` + 1 なので null）。`user_stderr` は collector で受け取り、`CollectSizeExceeded` なら truncated、size は null。checker は手元の 64 KiB。copyOut で受け取るものは UTF-8 でないバイトが U+FFFD になる（画面で見る用途なので受け入れる）。
@@ -198,8 +197,85 @@
 - **shadow 比較**: `tle_knockout` を選んだ提出は比べない（`SkipReason::TleKnockout`、`tle_knockout`）。shadow は全部のケースを実行するため。旧ジャッジの提出はどれも false。
 - **e2e**: 問題 `knockout`（02 が TLE、03 が WA）と、問題で無効・合計の集合がある問題。提出 4 件（ノックアウトする、選ばない、問題で無効、合計で既定の無効）。`ran` で実行したケースを確かめる。問題の `files` でテストケースのディレクトリを共有する。
 
+## インタラクティブ（S12）
+`problems.judge_type = 'interactive'` の問題は、提出と interactor をパイプでつないで判定する。judge（worker）は済ませた。backend と frontend は下の依頼（プロンプトは `docs/go-judge/Claude outputs/interactive-*-prompt.md`。リポジトリには入れない）。go-judge の挙動は gojudge-facts.md の S12。**本番の順番**は deploy.md の 10（migration → judge-1 と judge-2 の worker のイメージ → backend と frontend）。**この worker は列が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。worker の DB の権限は今のまま（problems の SELECT）。
+
+### 判定（D5）
+ケースごとに、提出（cmd 0）と interactor（cmd 1）を1回の `/run` で動かし、次の順で決める（`judge::method::interactive::decide`）。
+1. **interactor の失敗 → IE**（通知が届く）: 終了コード 3（testlib の `_fail`）、Signalled、TLE、MLE、OLE（stderr が 64 KiB を超えて正常終了）、Dangerous Syscall、tout が上限（64 KiB）を超えた（go-judge は File Error にするが、やり直さない）。interactor の stderr はログに残す。
+2. **提出の TLE / MLE**（D4 の max(time, runTime) と、メモリ上限）。提出の stdout はパイプなので OLE は普通は出ない（出ればここ）。
+3. **interactor の WA**: 終了コード 0 以外で、stderr が `ok` で始まらない。tout の `MofeJudge::Status(QLE|OLE|WA)` があればそれ、無ければ WA。**interactor が SIGPIPE（Signalled 13）で終わったときも WA**（提出が先に終わって書けなくなった。interactor の失敗ではない）。
+4. **提出の RE**（異常終了。interactor が ok と言ったときだけここに来る）。
+5. **AC**（interactor の stderr が `ok` で始まる）。
+- **点数**: tout の `MofeJudge::Score(n)`（checker の stdout と同じ規則。`testlib::interpret` に tout を stdout の位置で渡す）。testcase_results.score は通常の問題と同じ（TLE、MLE、RE は 0、IE は NULL、それ以外は Score か NULL）。WA でも Score があれば読む。
+- **時間とメモリ**は提出の値だけ。wall（runTime）には interactor を待つ時間が入るので、interactor が遅いと提出が TLE になる（問題作成者向けの説明に書く）。
+- interactor を先に終わらせた（WA と判断してすぐ終わる）ときは、読む提出は EOF、書き続ける提出は SIGPIPE（RE）になるが、3 が 4 より先なので WA。flush を忘れて両方が待つと、提出は clockLimit（TL + 1 s）で TLE、interactor は EOF で WA になり、2 が先なので TLE。
+
+### interactor の起動と制限
+- `./interactor in.txt out.txt ans.txt`（testlib の `registerInteraction` の形）。in.txt はテストケースの入力、ans.txt はテストケースの出力、out.txt は tout。interactor の stdin は提出の stdout、interactor の stdout は提出の stdin（`pipeMapping`）。
+- interactor の制限は checker と同じ（CPU 10 s、wall 20 s、メモリ 1 GiB、procLimit 1、stackLimit = メモリ）。stderr は collector 64 KiB。tout は `copyOut: ["out.txt?"]`（作らなくてもよい）と `copyOutMax` 64 KiB（`request::TOUT_MAX`）。
+- 提出の制限は通常の問題と同じ（cpuLimit TL + 0.2 s、clockLimit TL + 1 s、言語の procLimit）。stdin と stdout はパイプ（`files` は null）、stderr は `pipe: true` の collector 4 KiB（デバッグ提出では保存の上限まで。interactor の stderr は変えない）。
+- **コンパイル**は checker と同じ（`[testlib]`、`program::ensure_program`、同じキャッシュ `cache/checker/<sha256>`）。`interactor_path` が NULL か空なら IE（Fatal）。`judge_type` が知らない値でも IE（backend が新しい方式を足したのに worker が古いとき）。
+- **コア**: interactor は提出と同じコアで動かす（コアを貸さない）。10^5 往復の提出で、同じコアは x86_64（GitHub Actions、Intel Xeon Platinum 8573C、2 コア × 2 スレッド。gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46840034393 ）で 440〜445 ms、別の物理コアは 2,442〜2,542 ms（Mac も 209〜218 ms と 2,676〜2,783 ms）。往復のたびに別のコアを起こすのが遅い。
+
+### デバッグ提出のストリーム
+- `user_stderr`、`interactor_stdout`（**tout の中身**。interactor の本当の stdout は提出へのパイプ）、`interactor_stderr`。tout を作らなかったときは空（size 0）、上限を超えたときは `error: capture`。
+- **`user_stdout` は保存しない**。go-judge の `pipeMapping` の `proxy: true` と `name` でパイプの中身は取れる（`in` の側の cmd の `files[name]`）が、proxy は判定を変える（interactor が先に終わっても提出が SIGPIPE にならずに書き続けて TLE になる）うえ、往復が約 10〜25 倍遅いので使わない。checker のストリームも無い。
+
+### shadow 比較
+変えない。旧ジャッジにインタラクティブは無い。shadow はどの提出も今の worker で判定し直すので、インタラクティブの問題の提出は新しい worker どうしの比較になる（判定は決定的なので一致する）。backend が旧ジャッジの言語の提出を断る前に旧ジャッジが通常の問題として判定した提出があれば、差分に出る。
+
+### backend への依頼（backend のセッションが読む）
+- **migration**: `problems.judge_type`（string、NOT NULL、既定 `batch`）、`problems.interactor_path`（string、NULL 可）。judge の `tests/schema/schema.sql` には手で足してある（`varchar(255) NOT NULL DEFAULT 'batch'` と `varchar(255) DEFAULT NULL`、どちらも表の最後）。当てたらコミット ID を judge のセッションに伝える（`tools/dump-schema.sh` で作り直す）。
+- **問題の更新**: `judge_type`（`batch` / `interactive`。それ以外は 422）を更新できる。`update_interactor` / `download_interactor`（`update_checker` と同じ形。`POST` / `GET /problems/:problem_id/interactor`、パスは `interactor_sources/<problem uuid>`、権限は checker と同じ）。
+- **interactor の無いインタラクティブの問題**: 提出（通常、デバッグ）を 422「この問題は interactor が設定されていません。」にする（worker は IE にする）。judge_type を interactive に変えるのは interactor が無くてもできる（後から上げる）。
+- **段階 3 のあいだ**（`MOFE_JUDGE_LANGUAGES=both`）: 旧ジャッジは judge_type を知らず、インタラクティブの問題への旧ジャッジの言語の提出を通常の問題として判定してしまう。インタラクティブの問題への旧ジャッジの言語の提出（通常、デバッグ）は 422「旧ジャッジの言語ではインタラクティブ問題に提出できません。」（TLE ノックアウトと同じ形）。旧ジャッジの言語の提出がある問題のリジャッジ（問題を interactive にした後）も旧ジャッジが誤って判定するので、旧ジャッジの言語の提出を含むリジャッジを 422 で断る（段階 4 の後は不要）。
+- **serializer**: 管理の問題に `judge_type` と `interactor_path`（または interactor があるか）、参加者の問題（task）に `judge_type`。`TestcaseResult::OUTPUT_STREAMS` に `interactor_stdout`、`interactor_stderr` を足す。
+- テストケースの出力ファイルはインタラクティブでも要る（ans.txt。worker は入力と出力の両方を取ってくる）。使わない問題は空のファイルでよい。
+
+### frontend への依頼（frontend のセッションが読む）
+- 問題の編集画面（`EditJudgeCard.vue`）: 判定方式（通常 / インタラクティブ）の選択、interactor のアップロードとダウンロード。インタラクティブのときは checker の選択を隠し、下の「問題作成者向けの説明」をヘルプに出す。interactor が無ければ警告。
+- 問題文の画面: 「インタラクティブ」の表示と、提出者向けの注意（出力のたびに flush する）。
+- 提出フォーム: インタラクティブの問題では旧ジャッジの言語を選べない（理由を出す）。
+- デバッグ提出の出力の表（`TestcaseResultsTable.vue`）: `interactor_stdout` は「interactor の出力（tout）」、`interactor_stderr` は「interactor stderr」。
+
+### 問題作成者向けの説明（frontend のヘルプに使う）
+- interactor は C++ と testlib で書く（コンパイルは checker と同じ g++ と testlib）。最初に `registerInteraction(argc, argv);` を呼ぶ。
+  - `inf`: テストケースの入力ファイル。`ans`: テストケースの出力ファイル（使わなければ空でよいが、ファイルは必要）。
+  - `ouf`: 提出の出力（`ouf.readInt()` などで読む）。`std::cout`: 提出への入力（**書くたびに `std::endl` か `fflush(stdout)` で flush する**）。
+  - `tout`: 結果のファイル。点数は `tout << "MofeJudge::Score(" << n << ")" << std::endl;`、質問回数の超過は `tout << "MofeJudge::Status(QLE)" << std::endl;`（その後 `quitf(_wa, …)`）。
+- 結果: `quitf(_ok, …)` で AC、`quitf(_wa, …)` で WA（tout の Status があればそれ）、`quitf(_fail, …)` は interactor の誤りとして IE（運営に通知される）。interactor が異常終了したり、CPU 10 秒・メモリ 1 GiB を超えたりしても IE。tout は 64 KiB まで。
+- 提出が TLE / MLE ならそれが優先され、次に interactor の WA、提出の RE の順。提出が途中で終わって interactor が読めなくなった（EOF）、書けなくなったときも WA。
+- 時間制限は提出の時間で、**interactor の処理を待つ時間も含む**。interactor は速く書く。
+- 提出する人への注意: 出力のたびに flush する（C++ は `std::endl` か `fflush(stdout)`、Python は `print(…, flush=True)`）。flush しないと提出と interactor の両方が待ち続けて TLE になる。
+- サンプル（秘密の数を当てる。in.txt は「n 秘密の数」、質問は 30 回まで）:
+  ```cpp
+  #include <iostream>
+  #include "testlib.h"
+  int main(int argc, char* argv[]) {
+      registerInteraction(argc, argv);
+      long long n = inf.readLong(), secret = inf.readLong();
+      std::cout << n << std::endl;
+      int q = 0;
+      while (true) {
+          std::string op = ouf.readToken("[?!]", "op");
+          long long x = ouf.readLong(1, n, "x");
+          if (op == "!") {
+              if (x != secret) quitf(_wa, "expected %lld, found %lld", secret, x);
+              quitf(_ok, "%d queries", q);
+          }
+          if (++q > 30) {
+              tout << "MofeJudge::Status(QLE)" << std::endl;
+              quitf(_wa, "too many queries");
+          }
+          std::cout << (secret < x ? "<" : secret > x ? ">" : "=") << std::endl;
+      }
+  }
+  ```
+  部分点にするときは、`quitf` の前に `tout << "MofeJudge::Score(" << score << ")" << std::endl;` を書く（テストケースセットの集計が合計などのとき）。
+
 ## e2e とテスト
-- **e2e**（S7、S7c、S9c）: `tools/e2e.sh`（証明書を作り（`tools/gen-test-certs.sh`）、compose の起動と後片付け）と `tools/e2e.py`（標準ライブラリだけ。DB は `docker compose exec mysql` の `mysql`（root）、GCS は fake-gcs の 4453 番、go-judge は 5051 番で fileId が残っていないことを見る）。ケースは `tests/e2e/cases.toml`（今 提出 22 件（TLE ノックアウトの 4 件を含む）、コードテスト 9 件。S12 は行と問題を足す）。worker は `images/worker/Dockerfile`（rust:1-trixie でビルドし debian:trixie-slim に languages.toml と置く。S9 の worker イメージの元）。e2e の webhook は compose の `webhook` サービス（`tools/e2e.py webhook`、`E2E_WEBHOOK_PORT` 既定 4460 の `GET /received`）。e2e.yml は `SANDBOX=prod`。DB は本番と同じく IP でつなぐので、compose.e2e.yaml の mysql に固定の IP（172.30.99.10。証明書の SAN もこの IP）を付ける。worker は手順書の当日 10 と同じ role と権限を持つ REQUIRE SSL のユーザー（seed が作る）で `verify_identity` の URL を使う（手順書の権限が足りていることも確かめられる）。shadow の読み取り専用のユーザーも REQUIRE SSL。
+- **e2e**（S7、S7c、S9c）: `tools/e2e.sh`（証明書を作り（`tools/gen-test-certs.sh`）、compose の起動と後片付け）と `tools/e2e.py`（標準ライブラリだけ。DB は `docker compose exec mysql` の `mysql`（root）、GCS は fake-gcs の 4453 番、go-judge は 5051 番で fileId が残っていないことを見る）。ケースは `tests/e2e/cases.toml`（今 提出 34 件（TLE ノックアウトの 4 件、インタラクティブの 12 件を含む）、コードテスト 9 件。インタラクティブの問題は `judge_type`、`interactor`（`tests/e2e/interactors/`）、`interactor_path`）。worker は `images/worker/Dockerfile`（rust:1-trixie でビルドし debian:trixie-slim に languages.toml と置く。S9 の worker イメージの元）。e2e の webhook は compose の `webhook` サービス（`tools/e2e.py webhook`、`E2E_WEBHOOK_PORT` 既定 4460 の `GET /received`）。e2e.yml は `SANDBOX=prod`。DB は本番と同じく IP でつなぐので、compose.e2e.yaml の mysql に固定の IP（172.30.99.10。証明書の SAN もこの IP）を付ける。worker は手順書の当日 10 と同じ role と権限を持つ REQUIRE SSL のユーザー（seed が作る）で `verify_identity` の URL を使う（手順書の権限が足りていることも確かめられる）。shadow の読み取り専用のユーザーも REQUIRE SSL。
 - **e2e の段**（S9c）: `SHADOW=1`（S9b）、`STOP=1`（判定中の worker を止める。Spot の回収の再現。`tests/e2e/sources/slow_compile.cpp` は constexpr の評価でコンパイルに約 16 秒（Mac）かかる）、`RESILIENCE=1`（判定中に `docker compose restart mysql`、`docker compose pause mysql` を 60 秒。worker が止まったままにならず、判定し終えて heartbeat が戻ることを確かめる）。
 - **結合テスト**（S6、S9c）: `tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait` のあと `MOFE_TEST_DB_URL`、`MOFE_TEST_GCS_ENDPOINT` を付けて `cargo test`。環境変数が無ければ skip。worker.yml の integration は mysql:8.4 で db_lease、db_judge、db_tls、storage_gcs と `cargo sqlx prepare --check -- --all-targets`。
 
