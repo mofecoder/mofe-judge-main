@@ -23,7 +23,7 @@
 | S9c  | 段階 3（並行運用中、本番。`MOFE_JUDGE_LANGUAGES=both`、worker は `legacy_judge = true`） | （本番の日付は未記入） | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 完了（本番デプロイ済み。本番のイメージのタグは未記入） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
 | S11  | 未着手（S9c の段階 4 の後） |            |                                   |
-| S12  | judge は開発済み（backend と frontend は別のセッション。本番は deploy.md の 10） | 2026-12-02 | judge 5050f3e..（段階 A〜D） |
+| S12  | judge は開発済み（backend と frontend は別のセッション。本番は deploy.md の 10） | 2026-12-02 | judge 5050f3e..35ce0e2（e2e.yml run 46842612644、worker.yml run 46842612876。イメージ `mofe-judge-worker:sha-35ce0e2`） |
 
 ## 後の段階で使う情報
 - go-judge は v1.14.2。sandbox イメージは `ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42`（`:2611`。圧縮で 1.57 GB）。GCC は `mofe-toolchain-gcc:15.3.0`。
@@ -77,7 +77,7 @@
 - **段階 A**（gojudge-facts.md の S12）: tout は `copyOut: ["out.txt?"]` で受け取れ、`copyOutMax` を超えると interactor が File Error（→ worker は IE）。interactor が先に終わると提出は EOF か SIGPIPE、提出が先に終わると書いている interactor が SIGPIPE（→ worker は WA）。flush 忘れは提出が clockLimit で TLE。pipeMapping の proxy は中身が取れるが判定を変える（SIGPIPE が TLE になる）ので使わない（`user_stdout` は保存しない）。**コア**: 10^5 往復で同じコア 440〜445 ms、別の物理コア 2,442〜2,542 ms（x86_64、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46840034393 ）→ interactor は提出と同じコア。
 - **段階 B**（worker）: `JudgeType`、`request::interactive_run`、`judge::method::interactive::decide`、`Stream::Interactor{Stdout,Stderr}`、`pipeline::method_for`。**`tests/schema/schema.sql` の `judge_type` と `interactor_path` は手で足した**。backend の migration を開発 DB に当てたら `tools/dump-schema.sh` で作り直し、`cargo sqlx prepare -- --all-targets`。`cargo test` 254 件。
 - **段階 C**（e2e、Mac、`SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1`）: 提出 34 件（インタラクティブ 12 件: AC の C++ と Python、WA、TLE（ビジーループ、flush 忘れ）、途中の終了コード 1 は WA、答えた後の終了コード 1 は RE、QLE、部分点 140 と 200、interactor の終了コード 3 は IE と通知、デバッグ提出の 3 ストリーム）とコードテスト 9 件がすべて期待どおり。通知 2 通（IE 2 件をまとめた 1 通とコードテスト）、fileId 0 件、bench_ms 257。shadow は判定 29 件・比べない 5 件（IE 2、TLE ノックアウト 3）・「それ以外」0 件で DB は変わらない。STOP は長いコンパイル 0.2 秒、長い実行 0.2 秒で止まり、どちらも WJ に戻って起動し直した後に判定し終え、fileId 0 件。RESILIENCE は restart 8 秒、pause 43 秒、黙って捨てる 38 秒で回復（操作の時間切れは 0 回）。
-- **x86_64**: 未確認（push した後の e2e.yml と worker.yml の run をここに書く）。
+- **x86_64**（35ce0e2。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612644 、AMD EPYC 9V74、bench_ms 223）: 提出 34 件とコードテスト 9 件がすべて期待どおり（インタラクティブの TLE は 1,301 ms と 2,001 ms）。通知 2 通、fileId 0 件、shadow「それ以外」0 件で DB は変わらない。STOP は 0.2 秒と 0.2 秒、RESILIENCE は restart 86 秒、pause 51 秒、黙って捨てる 109 秒で回復。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612876 （check、integration、image）、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612646 、images.yml も成功。**S12 の worker のイメージ `ghcr.io/mofecoder/mofe-judge-worker:sha-35ce0e2`**（judge_type と interactor_path を読む最初のイメージ。migration が要る）。
 - **本番**（ユーザーの確認を取る）: deploy.md の 10（backend の migration → judge-1 と judge-2 の worker のイメージ → backend と frontend）。**S12 の worker は列が無いと問題の SELECT で失敗する**ので migration より先に入れ替えない。
 
 ## 本番の状態（2026-12-02 にユーザーに確認）
