@@ -4,14 +4,16 @@
 #   name        ケースから参照する名前。テストケースは tests/e2e/problems/<name>/{in,out}/<testcase>
 #   uuid        GCS のテストケースのパス（<uuid>/input|output/<testcase>）
 #   time_limit  ms
-#   checker     tests/e2e/checkers/ のファイル。GCS の source バケットの checker_path に置く
+#   checker     tests/e2e/checkers/ のファイル。GCS の source バケットの checker_path に置く（インタラクティブでは省く）
 #   checker_path  problems.checker_path。省くと NULL（既定の checker_sources/wcmp.cpp）
 #   testcases   テストケースの名前（id 順）
 #   sets        testcase_sets（aggregate: 0 None、1 Sum、2 Max、3 Min）
 #   contest     コンテストの slug（省くとコンテストに属さない）。IE の通知のリンクに使う（S7c）
 #   files       テストケースのディレクトリ（tests/e2e/problems/<files>）。省くと name
 #   tle_knockout  problems.tle_knockout（true / false。省くと NULL = 既定）
-#   （S12 で judge_type と interactor を足す）
+#   judge_type  problems.judge_type（batch / interactive。省くと batch。S12）
+#   interactor  tests/e2e/interactors/ のファイル。GCS の source バケットの interactor_path に置く（S12）
+#   interactor_path  problems.interactor_path（S12）
 #
 # [[case]]
 #   name     提出の名前（表に出す）
@@ -107,6 +109,47 @@ sets = [
   { name = "S", points = 0, aggregate = 1, sample = false, testcases = ["01", "03", "04"] },
   { name = "B", points = 30, aggregate = 0, sample = false, testcases = ["01", "05"] },
   { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
+]
+
+# インタラクティブ（S12）。interactor は「n 秘密の数」を読み、質問は 30 回まで（31 回目で QLE）。
+[[problem]]
+name = "guess"
+uuid = "e2e-guess"
+time_limit = 1000
+judge_type = "interactive"
+interactor = "guess.cpp"
+interactor_path = "interactor_sources/e2e-guess"
+testcases = ["01", "02", "03"]
+sets = [
+  { name = "all", points = 100, aggregate = 0, sample = false, testcases = ["01", "02", "03"] },
+]
+
+# 質問の回数で部分点（12 回以下で 100 点、それより多いと 40 点で WA）。集計は合計。
+[[problem]]
+name = "guess_partial"
+uuid = "e2e-guess-partial"
+time_limit = 1000
+judge_type = "interactive"
+interactor = "guess_partial.cpp"
+interactor_path = "interactor_sources/e2e-guess-partial"
+testcases = ["01", "02"]
+sets = [
+  { name = "all", points = 0, aggregate = 1, sample = false, testcases = ["01", "02"] },
+]
+
+# interactor がいつも終了コード 3 で終わる。提出は IE になり、通知が届く。
+[[problem]]
+name = "guess_broken"
+uuid = "e2e-guess"
+files = "guess"
+time_limit = 1000
+judge_type = "interactive"
+interactor = "fail.cpp"
+interactor_path = "interactor_sources/e2e-guess-broken"
+contest = "e2e-contest"
+testcases = ["01"]
+sets = [
+  { name = "all", points = 100, aggregate = 0, sample = false, testcases = ["01"] },
 ]
 
 # 判定中のリジャッジは最初に置く（すぐ確保され、途中でリジャッジできるように）。
@@ -339,6 +382,129 @@ status = "WA"
 point = 30
 results = 6
 tle_knockout = true
+
+# インタラクティブ（S12）。D5: interactor の失敗 → IE、提出の TLE / MLE、interactor の WA、提出の RE、AC。
+[[case]]
+name = "interactive_ac_cpp"
+problem = "guess"
+lang = "cpp23"
+source = "guess_ac.cpp"
+status = "AC"
+point = 100
+results = 3
+
+[[case]]
+name = "interactive_ac_python"
+problem = "guess"
+lang = "python"
+source = "guess_ac.py"
+status = "AC"
+point = 100
+results = 3
+
+[[case]]
+name = "interactive_wa"
+problem = "guess"
+lang = "cpp23"
+source = "guess_wa.cpp"
+status = "WA"
+point = 0
+results = 3
+
+# 読まずにビジーループ。interactor は EOF で WA になるが、提出の TLE が先。
+[[case]]
+name = "interactive_tle_busy"
+problem = "guess"
+lang = "cpp23"
+source = "tle_busy.cpp"
+status = "TLE"
+point = 0
+results = 3
+
+# flush を忘れて両方が待つ。提出は clockLimit（TL + 1 s）で止まり TLE。
+[[case]]
+name = "interactive_tle_noflush"
+problem = "guess"
+lang = "cpp23"
+source = "guess_noflush.cpp"
+status = "TLE"
+point = 0
+results = 3
+
+# 途中で終了コード 1。interactor の WA が提出の RE より先。
+[[case]]
+name = "interactive_re_early_is_wa"
+problem = "guess"
+lang = "cpp23"
+source = "guess_re_early.cpp"
+status = "WA"
+point = 0
+results = 3
+
+# 正しく答えてから終了コード 1。interactor は ok なので RE。
+[[case]]
+name = "interactive_re"
+problem = "guess"
+lang = "cpp23"
+source = "guess_re_after.cpp"
+status = "RE"
+point = 0
+results = 3
+
+# 1 から順に聞く。01（秘密の数 1）は AC、02 と 03 は 31 回目の質問で QLE（tout の MofeJudge::Status）。
+[[case]]
+name = "interactive_qle"
+problem = "guess"
+lang = "cpp23"
+source = "guess_linear.cpp"
+status = "QLE"
+point = 0
+results = 3
+
+# 部分点（tout の MofeJudge::Score）: 01 は質問 300 回で 40 点の WA、02 は 7 回で 100 点。
+[[case]]
+name = "interactive_partial"
+problem = "guess_partial"
+lang = "cpp23"
+source = "guess_linear.cpp"
+status = "WA"
+point = 140
+results = 2
+
+[[case]]
+name = "interactive_partial_full"
+problem = "guess_partial"
+lang = "cpp23"
+source = "guess_ac.cpp"
+status = "AC"
+point = 200
+results = 2
+
+# interactor の終了コード 3 で IE。Discord に1通届く。
+[[case]]
+name = "interactive_ie"
+problem = "guess_broken"
+lang = "cpp23"
+source = "guess_ac.cpp"
+status = "IE"
+point = 0
+results = 1
+notify = true
+
+# デバッグ提出: 提出の stderr と interactor の tout（interactor_stdout）、stderr。提出の stdout は無い。
+[[case]]
+name = "interactive_debug"
+problem = "guess"
+lang = "cpp23"
+source = "guess_ac.cpp"
+status = "AC"
+point = 100
+results = 3
+output_capture = "all"
+[case.outputs]
+streams = ["interactor_stderr", "interactor_stdout", "user_stderr"]
+truncated = []
+contains = { "02" = { user_stderr = "queries=", interactor_stdout = "queries ", interactor_stderr = "ok " } }
 
 # コードテスト（S10）。code_tests の行を足すだけでケースを増やせる。提出より先に確保される。
 #

@@ -145,13 +145,21 @@ def seed():
                 f" ({contests[p['contest']]}, {q(p['contest'])}, 'e2e', NOW(6), NOW(6), NOW(6), NOW(6));"
             )
         checker_path = p.get("checker_path")
-        upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
+        if "checker" in p:
+            upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
+        # インタラクティブ（S12）: interactor を source バケットの interactor_path に置く。
+        interactor_path = p.get("interactor_path")
+        if "interactor" in p:
+            upload(SOURCE_BUCKET, interactor_path, (E2E / "interactors" / p["interactor"]).read_bytes())
         knockout = {True: "TRUE", False: "FALSE"}.get(p.get("tle_knockout"), "NULL")
         stmts.append(
             "INSERT INTO problems (id, uuid, contest_id, difficulty, statement, `constraints`, input_format,"
-            " output_format, checker_path, execution_time_limit, tle_knockout, created_at, updated_at) VALUES"
+            " output_format, checker_path, execution_time_limit, tle_knockout, judge_type, interactor_path,"
+            " created_at, updated_at) VALUES"
             f" ({p['id']}, {q(p['uuid'])}, {contests.get(p.get('contest'), 'NULL')}, 'e2e', '', '', '', '',"
-            f" {q(checker_path) if checker_path else 'NULL'}, {p['time_limit']}, {knockout}, NOW(6), NOW(6));"
+            f" {q(checker_path) if checker_path else 'NULL'}, {p['time_limit']}, {knockout},"
+            f" {q(p.get('judge_type', 'batch'))}, {q(interactor_path) if interactor_path else 'NULL'},"
+            " NOW(6), NOW(6));"
         )
         ids = {}
         for name in p["testcases"]:
