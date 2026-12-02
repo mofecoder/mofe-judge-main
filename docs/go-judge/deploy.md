@@ -150,7 +150,7 @@ shadow 比較が終わったら `DROP USER 'mofe_shadow'@'<JUDGE1_IP>';`。
 移行の後、本番で `mysqldump --no-data --skip-comments --skip-add-drop-table --no-tablespaces mofe_production > prod-schema.sql` を取り、手元で `tools/dump-schema.sh --from prod-schema.sql` → `cargo sqlx prepare -- --all-targets` → テスト（今の schema.sql は開発 DB から作った仮のもの。PROGRESS.md）。
 
 ## 7. 旧ジャッジの入れ替え（legacy/coexist）
-旧ジャッジのサーバで、今の手順（README の `cargo build --release`）と同じく `DATABASE_URL`（`.env`）のある環境でビルドする（sqlx 0.7.1 は `SQLX_OFFLINE` でビルドできない）。
+旧ジャッジのサーバで、今の手順（legacy/coexist の README の `cargo build --release`）と同じく `DATABASE_URL`（`.env`）のある環境でビルドする（sqlx 0.7.1 は `SQLX_OFFLINE` でビルドできない）。
 ```sh
 git fetch origin && git checkout e45cc7b    # legacy/coexist
 git submodule update --init                 # cafecoder-docker-rs（判定用イメージは変えないので作り直さない）

@@ -22,7 +22,7 @@
 | S9b  | 完了     | 2026-11-29 | judge ebdfb9b..3a6549d（e2e.yml run 46166851064、worker.yml run 46166851083。イメージ `mofe-judge-worker:sha-3a6549d`） |
 | S9c  | 段階 3（並行運用中、本番。`MOFE_JUDGE_LANGUAGES=both`、worker は `legacy_judge = true`） | （本番の日付は未記入） | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 完了（本番デプロイ済み。本番のイメージのタグは未記入） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
-| S11  | 未着手（S9c の段階 4 の後） |            |                                   |
+| S11  | 完了（並行運用のコードは段階 4 の後に消す。下の「段階 4 の後に消すもの」） | 2026-12-02 | judge（旧ファイルの削除と README。この次のコミット） |
 | S12  | 開発済み（frontend は別のセッション。本番は deploy.md の 10） | 2026-12-02 | judge 5050f3e..35ce0e2（e2e.yml run 46842612644、worker.yml run 46842612876。イメージ `mofe-judge-worker:sha-35ce0e2`） / backend 033adeb（migration）、51c844d（API） |
 
 ## 後の段階で使う情報
@@ -44,6 +44,26 @@
 - frontend の `pnpm lint` には既存の警告が 10 件ある（増えていなければよい）。`.vue` の型チェック（vue-tsc）は入っていない。
 - 手元で通知を試すときの webhook と ping の URL は `~/.config/mofe-judge/notify-check.env`（リポジトリの外）。
 - 手元で backend から GCS を使うときは `MOFE_GCS_ENDPOINT`（fake-gcs）を必ず付ける（無いと本番のバケットにつながる）。
+
+## 段階 4 の後に消すもの
+S11 で旧ジャッジのファイル（cafecoder-docker-rs、scripts、stab、test_db、rm_containers.sh）は消した。並行運用のためのコードは、段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false`）が済んでロールバックしないと決めてから消す。関数や項目の名前で書く（行は変わるため）。
+- **`[worker] legacy_judge`**
+  - `src/config.rs`: `WorkerConfig::legacy_judge`、`MOFE_WORKER_LEGACY_JUDGE` の読み込み、テストの `legacy_judge`。
+  - `src/worker.rs`: `config.worker.legacy_judge` で `Db::excluding_langs` を呼ぶところ。
+  - `src/db/mod.rs`: `Db::excluded_langs`（フィールドとメソッド）、`Db::excluding_langs`。`src/db/acquire.rs` の `try_take_status` と `src/db/queue.rs` の `queue_snapshot` の `AND (? = '' OR FIND_IN_SET(lang, ?) = 0)`（SQL を変えるので `cargo sqlx prepare -- --all-targets` も流す）。
+  - `deploy/compose.yaml` と `deploy/example/compose.env` の `MOFE_WORKER_LEGACY_JUDGE`。deploy.md の 8 の「`legacy_judge` を変える」。
+  - テスト: `tests/db_lease.rs` の `legacy_judge_skips_legacy_langs`、`code_tests_are_not_excluded_by_legacy_langs`、`tests/db_judge.rs` の `queue_snapshot_skips_excluded_langs`。
+- **shadow 一式**
+  - `src/shadow/`（`mod.rs`、`report.rs`）、`src/lib.rs` の `pub mod shadow`、`src/main.rs` の `Shadow` と `ShadowReport`。
+  - `src/db/shadow.rs` と `src/db/mod.rs` の `ShadowSubmission`、`ShadowTestcaseResult`。`tests/db_judge.rs` の `shadow_reads_submissions_and_results`。
+  - `src/judge/pipeline.rs` の `method_for` と `src/worker.rs` の `build_judge` のコメント（shadow でも使う、の部分）、`worker::sweep_gojudge_files` の shadow の注意。
+  - `deploy/compose.yaml` の `shadow` サービス、`deploy/example/shadow.env`、`deploy/example/compose.env` の `SHADOW_SLOTS`。本番の `/var/lib/mofe-judge/shadow` と `/etc/mofe-judge/shadow.env`。
+  - `tools/e2e.py` の `shadow` と `shadow_grant_sql`、`tools/e2e.sh` の `SHADOW`、e2e.yml の `SHADOW: 1`、`.gitignore` の `/tests/e2e/.shadow.jsonl`。
+  - `docs/go-judge/shadow-accepted.toml`。DB の `mofe_shadow` ユーザー（`DROP USER`。deploy.md の 6）。
+- **`languages legacy-langs`**: `src/main.rs` の `LegacyLangs`、`src/lang/mod.rs` の `LanguagesFile::legacy_langs`、`tests/languages.rs` の `legacy_langs_match_legacy_judge` と旧ジャッジの `LANG_CMD` を写した定数。
+- **alias の旧ジャッジの項目**: languages.toml の alias の `compile_command`、`run_command`、`libraries`、`src/lang/mod.rs` の `Alias` のそのフィールドと `export_json` の出力、`tests/languages.rs` の期待値。alias の `lang` と `name` は過去の提出の表示に使うので残す。
+- **docs**: `cutover.md`、deploy.md の 7（旧ジャッジの入れ替え）、decisions.md の「新旧の並行運用」「shadow 比較とデプロイ」「shadow の差分の分け方」と DB の「旧ジャッジと MySQL 8.4」（A1〜A7 の表は A7 の言語ごとの件数をこのファイルに残してから消す）。README の `legacy-langs` と `shadow` の行。
+- **backend と frontend**（それぞれのリポジトリ）: backend の `MOFE_JUDGE_LANGUAGES` の `old` / `both` と旧ジャッジの項目（`legacy: true`）、旧ジャッジの言語のデバッグ提出・TLE ノックアウト・インタラクティブの 422。frontend の `Language.legacy`、【旧】と「旧ジャッジでジャッジします。」の表示、localStorage の `submitLang` の旧ジャッジの項目の扱い。
 
 ## S9c の準備（2026-11-29。本番に入らずに確かめたこと）
 - **A1 旧ジャッジ × MySQL 8.4**（mysql:8.4.13、手元）: legacy/coexist と cafecoder-docker-rs のビルド（マクロが DB につなぐ）と、確保 → CP / WIP → 結果と testcase_results の書き込み → CE の一時テストが通る。caching_sha2_password の完全認証（`FLUSH PRIVILEGES` の後）は平文のまま通り、`Ssl_cipher` は空、`ssl-mode=required` はエラー。mysql_native_password の回避策でも通る。**cafecoder-docker-rs が `testcase_results.score` に文字列 `'NULL'` を入れるので、strict の sql_mode では 1366 で失敗する** → 手順書の `mofe.cnf` に `init_connect` を足す提案（deploy.md の 7）。
@@ -86,5 +106,5 @@
 - **この表は本番より遅れていることがある**。本番の状態はユーザーに確かめる。
 
 ## 次にやること
-- S9c の段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false` に。cutover.md）→ S11。A7 の言語ごとの件数と時間の比をここに残す。
+- S9c の段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false` に。cutover.md）→ 上の「段階 4 の後に消すもの」。A7 の言語ごとの件数と時間の比をここに残す。
 - S12: backend は 033adeb（migration）、51c844d（API）を push 済み。frontend はプロンプト（`docs/go-judge/Claude outputs/interactive-frontend-prompt.md`）で別のセッション。本番は deploy.md の 10（ユーザーが行う）。済んだら PROGRESS.md の表と「本番の状態」を更新する。

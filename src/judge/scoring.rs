@@ -1,4 +1,4 @@
-//! 採点（旧 `cafecoder-docker-rs/src/api/judge/scoring.rs` の移植）。
+//! 採点（cafecoder-dev/cafecoder-docker-rs の `src/api/judge/scoring.rs` の移植）。
 //!
 //! テストケースの集合（testcase_sets）ごとに点を出し、合計する。
 //! - None: 集合のケースがすべて AC なら `points`、そうでなければ 0。
