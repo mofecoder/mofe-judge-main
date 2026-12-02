@@ -23,7 +23,7 @@
 | S9c  | 段階 3（並行運用中、本番。`MOFE_JUDGE_LANGUAGES=both`、worker は `legacy_judge = true`） | （本番の日付は未記入） | 準備: judge a8fd176（deploy.md の 7）、4dfd4da（B4/B5）、bb73a2b（B6〜B8、文書。e2e.yml run 46177752624、worker.yml run 46177752692。イメージ `mofe-judge-worker:sha-bb73a2b`） / backend eff75fc（Ruby 4.0.10） |
 | S10  | 完了（本番デプロイ済み。本番のイメージのタグは未記入） | 2026-12-01 | judge 55a7a47..93f1c85（e2e.yml run 46456806793、worker.yml run 46456806940。イメージ `mofe-judge-worker:sha-93f1c85`） / backend 17a50a1（migration）、f17e6a0（API と削除） |
 | S11  | 完了（並行運用のコードは段階 4 の後に消す。下の「段階 4 の後に消すもの」） | 2026-12-02 | judge（旧ファイルの削除と README。この次のコミット） |
-| S12  | 開発済み（frontend は別のセッション。本番は deploy.md の 10） | 2026-12-02 | judge 5050f3e..35ce0e2（e2e.yml run 46842612644、worker.yml run 46842612876。イメージ `mofe-judge-worker:sha-35ce0e2`） / backend 033adeb（migration）、51c844d（API） |
+| S12  | 本番デプロイ済み（backend と judge-1。judge-2 は次に起動したとき、frontend は実装の後） | 2026-12-03 | judge 5050f3e..35ce0e2（e2e.yml run 46842612644、worker.yml run 46842612876。イメージ `mofe-judge-worker:sha-35ce0e2`） / backend 033adeb（migration）、51c844d（API） |
 
 ## 後の段階で使う情報
 - go-judge は v1.14.2。sandbox イメージは `ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42`（`:2611`。圧縮で 1.57 GB）。GCC は `mofe-toolchain-gcc:15.3.0`。
@@ -98,13 +98,13 @@ S11 で旧ジャッジのファイル（cafecoder-docker-rs、scripts、stab、t
 - **段階 B**（worker）: `JudgeType`、`request::interactive_run`、`judge::method::interactive::decide`、`Stream::Interactor{Stdout,Stderr}`、`pipeline::method_for`。`tests/schema/schema.sql` は backend の migration（033adeb、API は 51c844d）を当てた開発 DB から `tools/dump-schema.sh` で作り直した（手で足した列と一致。ほかに backend 1ba974c の `code_tests.source_size` と `submissions.created_at` の index が入った。`.sqlx` は変わらない）。`cargo test` 254 件。
 - **段階 C**（e2e、Mac、`SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1`）: 提出 34 件（インタラクティブ 12 件: AC の C++ と Python、WA、TLE（ビジーループ、flush 忘れ）、途中の終了コード 1 は WA、答えた後の終了コード 1 は RE、QLE、部分点 140 と 200、interactor の終了コード 3 は IE と通知、デバッグ提出の 3 ストリーム）とコードテスト 9 件がすべて期待どおり。通知 2 通（IE 2 件をまとめた 1 通とコードテスト）、fileId 0 件、bench_ms 257。shadow はジャッジ 29 件・比べない 5 件（IE 2、TLE ノックアウト 3）・「それ以外」0 件で DB は変わらない。STOP は長いコンパイル 0.2 秒、長い実行 0.2 秒で止まり、どちらも WJ に戻って起動し直した後にジャッジし終え、fileId 0 件。RESILIENCE は restart 8 秒、pause 43 秒、黙って捨てる 38 秒で回復（操作のタイムアウトは 0 回）。
 - **x86_64**（35ce0e2。e2e.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612644 、AMD EPYC 9V74、bench_ms 223）: 提出 34 件とコードテスト 9 件がすべて期待どおり（インタラクティブの TLE は 1,301 ms と 2,001 ms）。通知 2 通、fileId 0 件、shadow「それ以外」0 件で DB は変わらない。STOP は 0.2 秒と 0.2 秒、RESILIENCE は restart 86 秒、pause 51 秒、黙って捨てる 109 秒で回復。worker.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612876 （check、integration、image）、gojudge-facts.yml https://github.com/mofecoder/mofe-judge-main/actions/runs/46842612646 、images.yml も成功。**S12 の worker のイメージ `ghcr.io/mofecoder/mofe-judge-worker:sha-35ce0e2`**（judge_type と interactor_path を読む最初のイメージ。migration が要る）。
-- **本番**: 未デプロイ（2026-12-02。サーバの sudo にパスワードが要るので、作業はユーザーが行う）。手順は deploy.md の 10（backend の pull・migration・再起動 → judge-1 の `WORKER_TAG` を sha-35ce0e2 に → judge-2 は次に起動したとき → frontend は実装の後）。**S12 の worker は列が無いと問題の SELECT で失敗する**ので migration より先に入れ替えない。新しい台を足す手順は https://claude.ai/artifact/3uFQjDVDZC2kduprZ7vED4 。
+- **本番**: 2026-12-03 にユーザーがデプロイした（deploy.md の 10）。backend は 51c844d（migration 033adeb）、judge-1 は `WORKER_TAG=sha-35ce0e2`（`.env` で確かめた）。**judge-2 は止まっていて未入れ替え**（次に起動したときに deploy.md の 10 の 3）。**frontend は実装の後**（出したら deploy.md の 10 の 6 で確かめる）。**S12 の worker は列が無いと問題の SELECT で失敗する**ので migration より先に入れ替えない。新しい台を足す手順は https://claude.ai/artifact/3uFQjDVDZC2kduprZ7vED4 。
 
-## 本番の状態（2026-12-02 にユーザーに確認）
+## 本番の状態（2026-12-03）
 - S9c は**段階 3**（`MOFE_JUDGE_LANGUAGES=both`）。旧ジャッジ（legacy/coexist）はまだ動いていて、worker は `legacy_judge = true`。
-- S10（コードテスト）と TLE ノックアウトはデプロイ済み（judge-1 は `sha-71998ce`。judge-2 は止まっている）。
+- S10（コードテスト）、TLE ノックアウト、S12 の backend と worker はデプロイ済み（2026-12-03 の時点で judge-1 は `sha-35ce0e2`。judge-2 は止まっていて、前のイメージのまま）。
 - **この表は本番より遅れていることがある**。本番の状態はユーザーに確かめる。
 
 ## 次にやること
 - S9c の段階 4（backend `new`、旧ジャッジを止め、worker を `legacy_judge = false` に。cutover.md）→ 上の「段階 4 の後に消すもの」。A7 の言語ごとの件数と時間の比をここに残す。
-- S12: backend は 033adeb（migration）、51c844d（API）を push 済み。frontend はプロンプト（`docs/go-judge/Claude outputs/interactive-frontend-prompt.md`）で別のセッション。本番は deploy.md の 10（ユーザーが行う）。済んだら PROGRESS.md の表と「本番の状態」を更新する。
+- S12: frontend（`docs/go-judge/Claude outputs/interactive-frontend-prompt.md`、別のセッション）の実装と本番、judge-2 のイメージの入れ替え（次に起動したとき）。
