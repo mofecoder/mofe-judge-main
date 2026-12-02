@@ -1,4 +1,4 @@
-# e2e（S7）: 本番の sandbox イメージ（x86_64）で worker を動かし、tests/e2e/cases.toml の全ケースを確かめる。
+# e2e: 本番の sandbox イメージ（x86_64）で worker を動かし、tests/e2e/cases.toml の全ケースを確かめる。
 # TLE の境目など、時間の値はこの結果で判断する（Mac の値は使わない）。bench_ms を Summary に出す。
 name: e2e
 on:
@@ -46,7 +46,7 @@ jobs:
         env:
           SANDBOX: prod
           SHADOW: 1
-          # 判定中の worker を止める（Spot の回収の再現）、DB の再起動と応答しない DB（S9c）
+          # ジャッジ中の worker を止める（Spot の回収の再現）、DB の再起動と応答しない DB
           STOP: 1
           RESILIENCE: 1
           SANDBOX_IMAGE: ${{ inputs.sandbox_image || 'ghcr.io/mofecoder/mofe-judge-sandbox:sha-d184f42' }}

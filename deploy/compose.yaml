@@ -1,11 +1,11 @@
-# ジャッジサーバ（本番。GCE の t2d-standard-4）の compose（S9b、S9c）。手順は docs/go-judge/deploy.md。
+# ジャッジサーバ（本番。GCE の t2d-standard-4）の compose。手順は docs/go-judge/deploy.md。
 #
 #   サーバでは /opt/mofe-judge/compose.yaml と、その隣の .env（deploy/example/compose.env を元にする）に置く。
 #   docker compose pull && docker compose up -d            # 起動・更新
 #   docker compose run --rm shadow shadow --from 1 --to 1000 --out /shadow/a.jsonl   # shadow 比較（段階 2）
 #
-# 秘密のファイルは ${MOFE_ETC}（既定 /etc/mofe-judge。root、600）に置く:
-#   worker.toml（DB、GCS、通知）、gcs.json（サービスアカウント鍵）、gojudge.env（go-judge の auth token）、
+# シークレットのファイルは ${MOFE_ETC}（デフォルト /etc/mofe-judge。root、600）に置く:
+#   worker.toml（DB、GCS、通知）、gcs.json（サービスアカウントキー）、gojudge.env（go-judge の auth token）、
 #   shadow.env（読み取り専用の DB の URL）
 # go-judge のポートは公開しない（compose の内部ネットワークだけ）。
 name: mofe-judge
@@ -20,7 +20,7 @@ services:
   sandbox:
     image: ${SANDBOX_REPO:-ghcr.io/mofecoder/mofe-judge-sandbox}:${SANDBOX_TAG:?SANDBOX_TAG を .env に書く}
     privileged: true
-    # 判定に使うコア（コア 0 以外。slot のコアを含める）。worker はコア 0 で動く。
+    # ジャッジに使うコア（コア 0 以外。slot のコアを含める）。worker はコア 0 で動く。
     cpuset: ${SANDBOX_CPUSET:?SANDBOX_CPUSET を .env に書く}
     # go-judge の fileId（/dev/shm/go-judge）: slot 数 × 128 MiB ＋ 512 MiB が目安（deploy.md）。
     shm_size: ${SANDBOX_SHM_SIZE:-2g}
@@ -51,7 +51,7 @@ services:
       # 空なら thread_siblings_list から選ぶ（コア 0 の物理コアは除く）
       MOFE_SLOTS: ${MOFE_SLOTS:-}
       RUST_LOG: ${RUST_LOG:-info}
-    # SIGTERM で判定中の提出をやり直しに回す（abandon）まで待つ。判定中の /run は待たないので、
+    # SIGTERM でジャッジ中の提出をやり直しに回す（abandon）まで待つ。ジャッジ中の /run は待たないので、
     # ふつうは数秒で止まる（decisions.md の「止め方」）。GCE の shutdown script は -t 25 で止める。
     stop_grace_period: 60s
     # always: shutdown script（deploy/gce/shutdown.sh）の `docker compose stop` は「手で止めた」扱いになり、
@@ -75,7 +75,7 @@ services:
       - ${MOFE_ETC:-/etc/mofe-judge}/shadow.env
     environment:
       MOFE_GOJUDGE_URL: http://sandbox:5050
-      # 空なら worker と同じコアを使う（worker の判定と重なると時間が揺れる）
+      # 空なら worker と同じコアを使う（worker のジャッジと重なると時間が揺れる）
       MOFE_SLOTS: ${SHADOW_SLOTS:-}
       RUST_LOG: ${RUST_LOG:-info}
     entrypoint: ["mofe-judge-worker"]

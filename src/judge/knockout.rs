@@ -16,18 +16,18 @@ use std::collections::HashMap;
 use super::scoring::{AggregateType, TestcaseSet};
 use super::status::JudgeStatus;
 
-/// 提出でノックアウトを使うか。`requested` は提出の列、`problem` は問題の列（NULL は既定）。
+/// 提出でノックアウトを使うか。`requested` は提出の列、`problem` は問題の列（NULL はデフォルト）。
 pub fn enabled(requested: bool, problem: Option<bool>, sets: &[TestcaseSet]) -> bool {
     requested && problem.unwrap_or_else(|| default_for(sets))
 }
 
-/// 問題の列が NULL のときの既定。集計が合計・最大・最小の集合があると、飛ばしたケースの点が
+/// 問題の列が NULL のときのデフォルト。集計が合計・最大・最小の集合があると、飛ばしたケースの点が
 /// 失われることがあるので無効にする。
 pub fn default_for(sets: &[TestcaseSet]) -> bool {
     sets.iter().all(|s| s.aggregate == AggregateType::None)
 }
 
-/// 判定中のノックアウトの状態。
+/// ジャッジ中のノックアウトの状態。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Knockout {
     /// テストケース → それを含む集合の番号
@@ -112,7 +112,7 @@ mod tests {
         assert!(enabled(true, None, &none));
         assert!(!enabled(false, None, &none));
         assert!(!enabled(true, Some(false), &none));
-        // 合計・最大・最小があれば既定は無効。問題で有効にすれば使う。
+        // 合計・最大・最小があればデフォルトは無効。問題で有効にすれば使う。
         assert!(!enabled(true, None, &sum));
         assert!(enabled(true, Some(true), &sum));
         assert!(!enabled(false, Some(true), &sum));

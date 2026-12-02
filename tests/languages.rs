@@ -32,7 +32,7 @@ fn repo_languages_toml_is_valid() {
     assert_eq!(f.languages.iter().filter(|l| l.active).count(), 19);
     // languages.ts の重複（perl:5.36.0 が今と旧の両方にある）は今の Perl の alias にした
     assert_eq!(f.find("perl:5.36.0").unwrap().key, "perl");
-    // alias は当時の表示名を持つ（S8。画面で過去の提出の言語名を変えないため）
+    // alias は当時の表示名を持つ（画面で過去の提出の言語名を変えないため）
     let cpp = f.find("cpp23").unwrap();
     assert_eq!(cpp.aliases[0].name, "C++23 (g++ 12.2.0)");
     // 旧言語は旧 innerName を key にして、今の言語に読み替えない
@@ -59,7 +59,7 @@ fn validation_rules() {
 /// 旧ジャッジ（judge の main の src/lang_cmd.rs）の `LANG_CMD`（lang、compile、run）。
 /// `Command::new` が足すリダイレクトは除く。旧ジャッジはこの lang の提出だけを取るので、
 /// `legacy_judge` の worker が飛ばす言語（`legacy_langs`）と一致していないと、どちらも取らない
-/// 提出か、両方が取りうる提出ができる（S8b）。コマンドは /languages の【旧】の項目に出す。
+/// 提出か、両方が取りうる提出ができる。コマンドは /languages の【旧】の項目に出す。
 const LEGACY_LANG_CMD: [(&str, &str, &str); 19] = [
     (
         "c17_gcc:12.2.0",
@@ -137,7 +137,7 @@ fn legacy_langs_match_legacy_judge() {
     let mut want: Vec<_> = LEGACY_LANG_CMD.iter().map(|(l, _, _)| *l).collect();
     want.sort_unstable();
     assert_eq!(got, want);
-    // 旧言語（active でない）は旧ジャッジでも判定できないので、新しい worker が取って IE にする
+    // 旧言語（active でない）は旧ジャッジでもジャッジできないので、新しい worker が取って IE にする
     assert!(!got.contains(&"cpp17_gcc10"));
 
     // alias のコマンドは旧ジャッジのもの（compile が `:` なら出さない）
@@ -299,7 +299,7 @@ fn cpp23_run_request() {
     );
 }
 
-/// コードテスト（S10）: stdin は content、TL 5 秒、stdout と stderr はどちらも copyOutCached。
+/// コードテスト: stdin は content、TL 5 秒、stdout と stderr はどちらも copyOutCached。
 #[test]
 fn cpp23_code_test_request() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
@@ -326,7 +326,7 @@ fn cpp23_code_test_request() {
     );
 }
 
-/// インタラクティブ（S12）: cmd 0 が提出、cmd 1 が interactor。stdin と stdout はパイプでつなぐ。
+/// インタラクティブ: cmd 0 が提出、cmd 1 が interactor。stdin と stdout はパイプでつなぐ。
 #[test]
 fn cpp23_interactive_request() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
@@ -436,7 +436,7 @@ fn template_is_copied_before_compile() {
         args[4..],
         compile.iter().map(String::as_str).collect::<Vec<_>>()[..]
     );
-    // ソースは今までどおり copyIn、雛形は copyIn しない
+    // ソースは copyIn、テンプレートは copyIn しない
     assert_eq!(
         v["cmd"][0]["copyIn"],
         json!({"Main.cs": {"content": "class A {}"}})

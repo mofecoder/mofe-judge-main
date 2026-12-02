@@ -1,4 +1,4 @@
-//! go-judge の呼び出し（②-7 の再試行と、作った fileId の後片付け）と、判定のエラーの分類。
+//! go-judge の呼び出し（再試行と、作った fileId のクリーンアップ）と、ジャッジのエラーの分類。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,7 +7,7 @@ use crate::db::DbError;
 use crate::gojudge::{self, Client, FileHead, Request, RunResult, Status};
 use crate::storage::{GcsError, StorageError};
 
-/// 判定の失敗の分類（詳細設計 ②-7、②-8）。
+/// ジャッジの失敗の分類。
 #[derive(Debug, thiserror::Error)]
 pub enum JudgeError {
     /// lease を失った（リジャッジ・削除・期限切れ）。何も書かずにやめる。
@@ -17,7 +17,7 @@ pub enum JudgeError {
     #[error("やり直す: {0}")]
     Retry(String),
     /// やり直しても直らない。IE で解放する。
-    #[error("判定できない: {0}")]
+    #[error("ジャッジできない: {0}")]
     Fatal(String),
 }
 
@@ -53,7 +53,7 @@ impl From<StorageError> for JudgeError {
     }
 }
 
-/// 判定を途中でやめる理由。
+/// ジャッジを途中でやめる理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CancelReason {
     /// lease の延長が0行だった。
@@ -62,9 +62,9 @@ pub enum CancelReason {
     Shutdown,
 }
 
-/// 判定の中断。`/run` を呼ぶ前に確かめる。lease を失ったときは実行中の `/run` を待つ
+/// ジャッジの中断。`/run` を呼ぶ前に確かめる。lease を失ったときは実行中の `/run` を待つ
 /// （途中で捨てると、go-judge に作られた fileId を知らないまま残してしまうため）。
-/// worker を止めるとき（Shutdown）は、`pipeline::judge_submission` が判定の future ごと捨てる。
+/// worker を止めるとき（Shutdown）は、`pipeline::judge_submission` がジャッジの future ごと捨てる。
 #[derive(Debug, Clone, Default)]
 pub struct Cancel(Arc<Mutex<Option<CancelReason>>>);
 
@@ -93,7 +93,7 @@ impl Cancel {
 const RUN_RETRIES: u32 = 2;
 const RUN_RETRY_WAIT: Duration = Duration::from_secs(1);
 
-/// 1件の判定で使う go-judge。作った fileId を覚え、[`Runner::cleanup`] で消す。
+/// 1件のジャッジで使う go-judge。作った fileId を覚え、[`Runner::cleanup`] で消す。
 pub struct Runner {
     client: Client,
     cancel: Cancel,

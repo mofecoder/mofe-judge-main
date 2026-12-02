@@ -1,4 +1,4 @@
-// S12: 本番と同じ `./interactor in.txt out.txt ans.txt` の形の interactor（testlib なし）。5 番目の引数で動きを変える。
+// インタラクティブ: 本番と同じ `./interactor in.txt out.txt ans.txt` の形の interactor（testlib なし）。5 番目の引数で動きを変える。
 //   （なし）  in.txt の秘密の数を「? x」で当てさせる。正解なら tout（out.txt）に MofeJudge::Score(質問の回数)、stderr に ok
 //   big       tout に 100 KiB 書いてから（なし）と同じ
 //   notout    tout を作らずに（なし）と同じ

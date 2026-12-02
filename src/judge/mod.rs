@@ -1,4 +1,4 @@
-//! 判定（詳細設計 ②-1、②-5、②-8）。
+//! ジャッジ: パイプライン、判定方式、コードテスト、採点、status の決め方。
 
 pub mod capture;
 pub mod code_test;

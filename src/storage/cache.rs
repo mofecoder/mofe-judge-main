@@ -1,11 +1,11 @@
 //! 手元のファイルキャッシュ。
 //!
 //! - `tc/<uuid>/<name>.<generation>.in|out`（テストケース）
-//! - `checker/<sha256>`（checker の実行ファイル。S7 で使う）
+//! - `checker/<sha256>`（checker と interactor の実行ファイル）
 //!
 //! 書き込みは同じディレクトリの一時ファイルに書いてから rename する。使ったら mtime を
 //! 更新し、[`Cache::evict`] で mtime の古い順に消す（LRU）。テストケースの古い generation も
-//! [`Cache::evict`] で消す（判定が無いときに呼ぶ）。
+//! [`Cache::evict`] で消す（ジャッジが無いときに呼ぶ）。
 
 use std::collections::HashMap;
 use std::fs::{self, File, FileTimes};
@@ -40,6 +40,7 @@ impl Kind {
     }
 }
 
+/// 手元のファイルキャッシュ。worker から見た場所（`dir`）と go-judge から見た場所（`sandbox_dir`）を持つ。
 pub struct Cache {
     dir: PathBuf,
     sandbox_dir: PathBuf,
@@ -131,7 +132,7 @@ impl Cache {
     }
 
     /// テストケースの古い generation を消し、合計が `max_bytes` を超えていれば mtime の古い順に
-    /// 消す。消したバイト数を返す。判定中のファイルを消さないよう、判定が無いときに呼ぶ。
+    /// 消す。消したバイト数を返す。ジャッジ中のファイルを消さないよう、ジャッジが無いときに呼ぶ。
     pub fn evict(&self, max_bytes: u64) -> io::Result<u64> {
         let mut removed = self.remove_stale_generations()?;
         let mut files = Vec::new();
@@ -157,7 +158,7 @@ impl Cache {
     }
 }
 
-/// テストケースのファイルの1つの版: (generation, パス, バイト数)。`(name, ext)` ごとに集める。
+/// テストケースのファイルの1つの generation: (generation, パス, バイト数)。`(name, ext)` ごとに集める。
 type Version = (i64, PathBuf, u64);
 
 impl Cache {

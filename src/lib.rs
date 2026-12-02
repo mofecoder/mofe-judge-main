@@ -1,4 +1,4 @@
-//! MofeJudge の判定 worker。go-judge に `/run` を投げて判定する。
+//! MofeJudge のジャッジ worker。go-judge に `/run` を投げてジャッジする。
 
 pub mod config;
 pub mod db;

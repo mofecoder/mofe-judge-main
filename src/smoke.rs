@@ -44,6 +44,7 @@ pub struct Options {
     pub cpu: Option<String>,
 }
 
+/// smoke の表の1行。
 #[derive(Debug)]
 pub struct Row {
     pub lang: String,
@@ -137,7 +138,6 @@ async fn smoke_language(
         let expected = std::fs::read_to_string(dir.join(format!("{case}.out")))
             .with_context(|| format!("{}/{case}.out がありません", dir.display()))?;
 
-        // compile
         let mut artifact_ids = BTreeMap::new();
         if let Some(req) = request::compile(lang, &source, cpu, lang.compile_cores()) {
             let r = client.run(&req).await?.remove(0);
@@ -168,7 +168,6 @@ async fn smoke_language(
             artifact_ids = r.file_ids;
         }
 
-        // run
         let req = request::run(
             lang,
             CmdFile::content(stdin),

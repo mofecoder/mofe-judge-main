@@ -40,7 +40,7 @@ services:
     command: ["-src-prefix=/cache"]
     # verify で GET /file（fileId が残っていないこと）を見るためだけに公開する。
     ports: ["127.0.0.1:${E2E_GOJUDGE_PORT:-5051}:5050"]
-  # Discord の webhook と Healthchecks.io の代わり（S7c。tools/e2e.py webhook）。verify が受け取ったものを読む。
+  # Discord の webhook と Healthchecks.io の代わり（tools/e2e.py webhook）。verify が受け取ったものを読む。
   webhook:
     image: python:3.13-alpine
     command: ["python3", "/e2e.py", "webhook"]

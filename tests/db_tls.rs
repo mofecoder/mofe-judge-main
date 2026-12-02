@@ -1,4 +1,4 @@
-//! DB への TLS（S9c）: 本番と同じ `ssl-mode=verify_identity&ssl-ca=...` で、IP の SAN の証明書を検証してつなぐ。
+//! DB への TLS: 本番と同じ `ssl-mode=verify_identity&ssl-ca=...` で、IP の SAN の証明書を検証してつなぐ。
 //! 証明書は tools/gen-test-certs.sh が tests/tls/ に作る（SAN は IP:127.0.0.1 と IP:172.30.99.10）。
 //! compose.test.yaml の mysql が、その証明書で TLS を有効にしている。
 //!
@@ -53,7 +53,7 @@ fn base_url() -> Option<String> {
     Some(url)
 }
 
-/// ① 正しい CA で、IP（SAN にある 127.0.0.1）につながり、TLS になっている。
+/// 正しい CA で、IP（SAN にある 127.0.0.1）につながり、TLS になっている。
 #[tokio::test]
 async fn verify_identity_with_our_ca_connects_over_tls() {
     let Some(base) = base_url() else { return };
@@ -65,7 +65,7 @@ async fn verify_identity_with_our_ca_connects_over_tls() {
     conn.close().await.unwrap();
 }
 
-/// ② 別の CA では、検証に落ちる。
+/// 別の CA では、検証に落ちる。
 #[tokio::test]
 async fn verify_identity_with_other_ca_fails() {
     let Some(base) = base_url() else { return };
@@ -109,7 +109,7 @@ async fn require_ssl_user_rejects_plaintext() {
 
     let as_user = |o: MySqlConnectOptions| o.username(&user).password("pw").database("");
     // 先に TLS でつなぐ。caching_sha2_password のキャッシュができるので、次の平文の接続は
-    // RSA の公開鍵の取得（worker の sqlx には無い）を経ずに認証まで進み、サーバの REQUIRE SSL で断られる。
+    // RSA の公開キーの取得（worker の sqlx には無い）を経ずに認証まで進み、サーバの REQUIRE SSL で断られる。
     let tls = as_user(MySqlConnectOptions::from_str(&tls_url(&base, "ca.pem")).unwrap())
         .connect()
         .await;

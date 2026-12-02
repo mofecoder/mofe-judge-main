@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
-# mofe-judge-worker のイメージ（e2e、S9 の ghcr.io/mofecoder/mofe-judge-worker:<sha> の元）。
+# mofe-judge-worker のイメージ（e2e と ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁> の元）。
 #   docker build -f images/worker/Dockerfile -t mofe-judge-worker .
-# sqlx は .sqlx/ を使ってオフラインでビルドする。languages.toml を同梱する（[worker] languages の既定の場所）。
+# sqlx は .sqlx/ を使ってオフラインでビルドする。languages.toml を同梱する（[worker] languages のデフォルトの場所）。
 ARG RUST_VERSION=1
 ARG DEBIAN_VERSION=trixie
 

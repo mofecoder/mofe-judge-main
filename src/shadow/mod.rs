@@ -1,4 +1,4 @@
-//! shadow 比較（S9b）: 旧ジャッジが判定した提出を新しい worker の判定で判定し直し、結果を JSONL に書く。
+//! shadow 比較: 旧ジャッジがジャッジした提出を新しい worker でジャッジし直し、結果を JSONL に書く。
 //!
 //! DB には書かない（読み取り専用のユーザーで動かす）。lease を取らず、judge_workers にも登録しない。
 //! 1件ごとに1行を書いて flush するので、途中で止めてもそこまでは残る（続きは `--from` で再開する）。
@@ -34,7 +34,7 @@ use crate::worker::{build_judge, resolve_slots, shutdown_signal};
 const BATCH: i64 = 1_000;
 /// JSONL に残すコンパイルエラーの長さ。
 pub const COMPILE_ERROR_KEEP: usize = 2_000;
-/// 判定し直さない旧ジャッジの status（判定し終えていないか、失敗した）。
+/// ジャッジし直さない旧ジャッジの status（ジャッジし終えていないか、失敗した）。
 pub const UNCOMPARED_STATUSES: [&str; 5] = ["IE", "WJ", "WR", "CP", "WIP"];
 
 /// JSONL の1行（提出1件）。`shadow-report` も同じ型で読む。
@@ -47,16 +47,16 @@ pub struct ShadowLine {
     #[serde(default)]
     pub key: Option<String>,
     pub problem_id: i64,
-    /// 判定し直したときの TL（ms）
+    /// ジャッジし直したときの TL（ms）
     #[serde(default)]
     pub time_limit_ms: Option<u64>,
     /// 問題に集計が Min の testcase_set があるか
     #[serde(default)]
     pub aggregate_min: bool,
-    /// 判定し直さなかった理由
+    /// ジャッジし直さなかった理由
     #[serde(default)]
     pub skip: Option<SkipReason>,
-    /// 判定し直せなかった（go-judge や GCS の失敗など）。そのとき `new` は null
+    /// ジャッジし直せなかった（go-judge や GCS の失敗など）。そのとき `new` は null
     #[serde(default)]
     pub error: Option<String>,
     pub old: OldResult,
@@ -64,7 +64,7 @@ pub struct ShadowLine {
     pub new: Option<NewResult>,
 }
 
-/// 判定し直さなかった理由。
+/// ジャッジし直さなかった理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SkipReason {
@@ -74,7 +74,7 @@ pub enum SkipReason {
     Lang,
     /// 旧ジャッジの testcase_results のテストケースと、今のテストケースが違う
     TestcasesChanged,
-    /// TLE ノックアウトを選んだ提出（新しいジャッジだけが判定する。shadow は全部のケースを実行する）
+    /// TLE ノックアウトを選んだ提出（新しい worker だけがジャッジする。shadow は全部のケースを実行する）
     TleKnockout,
 }
 
@@ -100,6 +100,7 @@ pub struct OldResult {
     pub cases: Vec<OldCase>,
 }
 
+/// 旧ジャッジのテストケース1件の結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OldCase {
     pub testcase_id: i64,
@@ -108,7 +109,7 @@ pub struct OldCase {
     pub memory_kb: i32,
 }
 
-/// 新しい worker の判定の結果。
+/// 新しい worker のジャッジ結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewResult {
     pub status: String,
@@ -122,6 +123,7 @@ pub struct NewResult {
     pub cases: Vec<NewCase>,
 }
 
+/// 新しい worker のテストケース1件の結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewCase {
     pub testcase_id: i64,
@@ -187,7 +189,7 @@ impl ShadowReporter {
         }
     }
 
-    /// 判定が最後まで行けば Some。
+    /// ジャッジが最後まで行けば Some。
     pub fn into_result(self) -> Option<NewResult> {
         self.result
     }
@@ -292,19 +294,19 @@ pub async fn run(config: Config, opts: Options) -> Result<()> {
         "shadow 比較を始める"
     );
 
-    // Ctrl-C（と SIGTERM）で判定中のものをやめる（書かない）。
+    // Ctrl-C（と SIGTERM）でジャッジ中のものをやめる（書かない）。
     let cancel = Cancel::default();
     tokio::spawn({
         let cancel = cancel.clone();
         async move {
             shutdown_signal().await;
-            tracing::warn!("止める合図を受けた。判定中の提出は書かずにやめる");
+            tracing::warn!("止める合図を受けた。ジャッジ中の提出は書かずにやめる");
             cancel.cancel(CancelReason::Shutdown);
         }
     });
 
     let pool = CorePool::new(slots.iter().copied());
-    // 判定を始めて、まだ書いていない提出（止めたときの再開の位置に使う）。
+    // ジャッジを始めて、まだ書いていない提出（止めたときの再開の位置に使う）。
     let pending: Arc<Mutex<BTreeSet<i64>>> = Arc::default();
     let mut tasks = tokio::task::JoinSet::new();
     let mut next = opts.from;
@@ -414,7 +416,7 @@ fn write_line(out: &Out, line: &ShadowLine) -> Result<()> {
     Ok(())
 }
 
-/// 提出1件を判定し直す。止める合図で判定をやめたら None（書かない）。
+/// 提出1件をジャッジし直す。止める合図でジャッジをやめたら None（書かない）。
 async fn shadow_one(
     judge: &Judge,
     slot: Slot<'_>,
@@ -484,12 +486,12 @@ async fn shadow_one(
     match result {
         Ok(new) => line.new = new,
         Err(e) => {
-            tracing::warn!(id = s.id, "判定し直せない: {e}");
+            tracing::warn!(id = s.id, "ジャッジし直せない: {e}");
             line.error = Some(e.to_string());
         }
     }
     if line.skip.is_none() && line.error.is_none() && line.new.is_none() {
-        line.error = Some("判定の結果が無い".into());
+        line.error = Some("ジャッジの結果が無い".into());
     }
     Some(line)
 }

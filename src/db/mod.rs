@@ -1,7 +1,7 @@
-//! 提出とコードテスト（S10）の確保・延長・解放（詳細設計 ①-3／①-4）と、判定に使う読み取り。
+//! 提出とコードテストの確保・延長・解放と、ジャッジに使う読み取り。
 //!
 //! すべての UPDATE は `judge_token` と `deleted_at IS NULL`（code_tests には無い）を条件に持ち、
-//! 0行なら [`DbError::LostLease`] を返す（リジャッジや削除で lease を失った合図。判定を中止する）。
+//! 0行なら [`DbError::LostLease`] を返す（リジャッジや削除で lease を失った合図。ジャッジを中止する）。
 //! 時刻は DB の `NOW(6)` を使う。
 
 mod acquire;
@@ -32,15 +32,16 @@ pub const LEASE_SECONDS: u64 = 90;
 /// これを超えて確保されたら IE にする。
 pub const MAX_ATTEMPTS: i8 = 3;
 
-/// プールから接続を取るのを待つ上限（新しい接続の確立と ping を含む）。sqlx の既定は 30 秒。
+/// プールから接続を取るのを待つ上限（新しい接続の確立と ping を含む）。sqlx のデフォルトは 30 秒。
 pub const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(10);
 /// 使っていない接続を閉じるまでの時間。GCE は 10 分使われていない TCP 接続を黙って落とす
-/// （decisions.md の「インフラ（S9c）」）ので、それより短くする。sqlx の既定は 10 分。
+/// （decisions.md の「インフラ」）ので、それより短くする。sqlx のデフォルトは 10 分。
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(4 * 60);
 /// DB の操作 1 つ（[`Db`] のメソッド 1 回）の上限。sqlx には実行中のクエリのタイムアウトが無く、
 /// 回線が黙って切れると TCP の再送が終わるまで（十数分）待ってしまうため、クライアント側で切る。
 pub const OP_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// DB の操作の失敗。
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     /// 0行。lease を失った（リジャッジ・削除・期限切れで他の worker が回収）。
@@ -76,11 +77,11 @@ impl fmt::Display for JudgeToken {
     }
 }
 
-/// lease を持つテーブル（詳細設計 ②-8 のジョブの種類）。
+/// lease を持つテーブル。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LeaseTarget {
     Submissions,
-    /// コードテスト（S10）
+    /// コードテスト
     CodeTests,
 }
 
@@ -95,12 +96,13 @@ pub struct Lease {
     pub requeue_status: String,
 }
 
+/// DB の操作。接続のプールと、`judge_worker` などに書く worker_id を持つ。
 #[derive(Debug, Clone)]
 pub struct Db {
     pub pool: MySqlPool,
     pub worker_id: String,
     /// 取らない提出の lang をカンマでつないだもの（`FIND_IN_SET` に渡す）。空なら全部取る。
-    /// 旧ジャッジと並べて動かすとき（`[worker] legacy_judge`、S8b）に、旧ジャッジの言語を入れる。
+    /// 旧ジャッジと並べて動かすとき（`[worker] legacy_judge`）に、旧ジャッジの言語を入れる。
     excluded_langs: String,
 }
 
@@ -124,7 +126,7 @@ impl Db {
         }
     }
 
-    /// これらの lang の判定待ちの提出を取らない（判定待ちの詰まりにも数えない）。
+    /// これらの lang のジャッジ待ちの提出を取らない（ジャッジ待ちの詰まりにも数えない）。
     /// lang に `,` を含むものは渡せない（languages.toml の検証で防いでいる）。
     pub fn excluding_langs<'a>(mut self, langs: impl IntoIterator<Item = &'a str>) -> Self {
         let langs: Vec<&str> = langs.into_iter().collect();
@@ -142,7 +144,7 @@ impl Db {
 }
 
 /// DB の操作に [`OP_TIMEOUT`] を付ける。[`Db`] の公開メソッドはすべてこれを通す。
-/// 時間切れのときは future を捨てる。使っていた接続は sqlx がプールに戻す前に ping で確かめ、
+/// タイムアウトしたら future を捨てる。使っていた接続は sqlx がプールに戻す前に ping で確かめ、
 /// だめなら閉じる。
 async fn timed<T>(op: impl Future<Output = Result<T>>) -> Result<T> {
     match tokio::time::timeout(OP_TIMEOUT, op).await {

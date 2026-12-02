@@ -1,11 +1,11 @@
-//! ①-4 lease の延長と解放、判定中の status。
+//! lease の延長と解放、ジャッジ中の status。
 //!
-//! どれも [`Lease::target`] でテーブルを振り分ける。code_tests（S10）には `deleted_at` が無い
+//! どれも [`Lease::target`] でテーブルを振り分ける。code_tests には `deleted_at` が無い
 //! （backend が古い行を物理削除する。消えたら0行で LostLease）。
 
 use super::{Db, Lease, LeaseTarget, Result, expect_one};
 
-/// submissions に書く判定の結果（暫定・最終どちらも）。
+/// submissions に書くジャッジの結果（暫定・最終どちらも）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
     pub status: String,
@@ -24,7 +24,7 @@ impl Verdict {
     }
 }
 
-/// code_tests に書く最終結果（S10）。CE は `compile_error` だけ、それ以外の実行の結果は出力と
+/// code_tests に書く最終結果。CE は `compile_error` だけ、それ以外の実行の結果は出力と
 /// 大きさ、終了コード、時間、メモリ。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeTestVerdict {
@@ -68,7 +68,7 @@ impl Db {
         .await
     }
 
-    /// 判定中の status（CP、WIP）や暫定結果を書く。lease は持ったまま。
+    /// ジャッジ中の status（CP、WIP）や暫定結果を書く。lease は持ったまま。
     /// コードテストは status だけ（暫定結果は無い）。
     pub async fn set_status(&self, lease: &Lease, v: &Verdict) -> Result<()> {
         super::timed(async {
@@ -102,7 +102,7 @@ impl Db {
     }
 
     /// 最終結果を書き、同じ UPDATE で lease を手放す。
-    /// コードテストは status だけ（判定の途中の IE。結果は [`Db::release_code_test`]）。
+    /// コードテストは status だけ（ジャッジの途中の IE。結果は [`Db::release_code_test`]）。
     pub async fn release(&self, lease: &Lease, v: &Verdict) -> Result<()> {
         super::timed(async {
             let r = match lease.target {
@@ -136,7 +136,7 @@ impl Db {
         .await
     }
 
-    /// ②-7 のやり直し。lease を手放し、status を確保前（WJ / WR）に戻す。
+    /// やり直し。lease を手放し、status を確保前（WJ / WR）に戻す。
     /// judge_attempts はそのまま（次の確保で +1 され、上限に数える）。
     pub async fn abandon(&self, lease: &Lease) -> Result<()> {
         super::timed(async {
@@ -165,7 +165,7 @@ impl Db {
         .await
     }
 
-    /// コードテストの最終結果（S10）を書き、同じ UPDATE で lease を手放す。
+    /// コードテストの最終結果を書き、同じ UPDATE で lease を手放す。
     pub async fn release_code_test(&self, lease: &Lease, v: &CodeTestVerdict) -> Result<()> {
         debug_assert_eq!(lease.target, LeaseTarget::CodeTests);
         super::timed(async {

@@ -2,9 +2,9 @@
 # 検証: cargo run -- languages check languages.toml
 # パス（/opt/...）はサンドボックスのイメージ（images/sandbox）に合わせる。
 # alias の compile_command、run_command、libraries は旧ジャッジ（main の src/lang_cmd.rs と
-# 旧 languages.ts）のもの。/languages の【旧】の項目に出すだけで、判定には使わない（S8b）。
+# 旧 languages.ts）のもの。/languages の【旧】の項目に出すだけで、ジャッジには使わない。
 
-# 判定用プログラム（checker、interactor）を testlib でコンパイルする方法（詳細設計 ②-8）。
+# 判定用プログラム（checker、interactor）を testlib でコンパイルする方法。
 # version の出力（1行目）を checker のキャッシュのキーに混ぜる。
 [testlib]
 source = "checker.cpp"

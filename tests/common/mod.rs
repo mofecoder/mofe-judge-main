@@ -128,7 +128,7 @@ impl TestDb {
         .last_insert_id() as i64
     }
 
-    /// コードテスト（S10）。`created_at` は `NOW(6) - age_secs`。
+    /// コードテスト。`created_at` は `NOW(6) - age_secs`。
     pub async fn insert_code_test(&self, status: &str, age_secs: i64, stdin: Option<&str>) -> i64 {
         sqlx::query(
             "INSERT INTO code_tests (user_id, path, status, lang, standard_in, created_at, updated_at)

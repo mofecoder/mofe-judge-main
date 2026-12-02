@@ -1,4 +1,4 @@
-// S7: pipeMapping の確認用の interactor（testlib なし）。
+// pipeMapping の確認用の interactor（testlib なし）。
 // in.txt の秘密の数を、提出に「? x」で当てさせる。「! x」で答え合わせ。
 // 正解なら stderr に "ok"、終了コード 0。外れ・EOF・質問が多すぎれば "wrong answer"、終了コード 1。
 #include <cstdio>

@@ -1,4 +1,4 @@
-//! judge_workers（詳細設計 ①-5 の3）: 起動時の登録、heartbeat、ベンチマークの結果。
+//! judge_workers: 起動時の登録、heartbeat、ベンチマークの結果。
 
 use super::{Db, DbError, Result};
 
@@ -13,7 +13,7 @@ pub struct WorkerInfo {
 
 impl Db {
     /// 登録する（同じ id があれば上書きする）。started_at と heartbeat_at は今。
-    /// accepting は新しい行なら既定（1）、既にある行なら手で切り替えた値をそのまま残す。
+    /// accepting は新しい行ならデフォルト（1）、既にある行なら手で切り替えた値をそのまま残す。
     pub async fn register_worker(&self, info: &WorkerInfo) -> Result<()> {
         super::timed(async {
             sqlx::query!(

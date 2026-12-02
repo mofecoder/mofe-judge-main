@@ -122,8 +122,8 @@ async fn sync_fetches_only_changed_generations() {
     assert_eq!(again, files);
     assert_eq!(gcs.download_count(), 4);
 
-    // 上書き（generation が変わる）したものだけ取り直す。古い版は判定中の別の slot が
-    // 使っているかもしれないので残し、evict（判定が無いとき）で消す。
+    // 上書き（generation が変わる）したものだけ取り直す。古い generation はジャッジ中の別の slot が
+    // 使っているかもしれないので残し、evict（ジャッジが無いとき）で消す。
     f.put("u1/input/01.txt", b"new").await;
     let updated = sync_testcases(&gcs, &cache, &f.bucket, "u1", &names)
         .await
@@ -168,7 +168,7 @@ async fn concurrent_sync_downloads_once() {
     assert_eq!(gcs.download_count(), 2);
 }
 
-/// 出力の保存（S7b）: 書いたものを読み戻せる。出力のバケットが空なら保存先を作らない。
+/// 出力の保存: 書いたものを読み戻せる。出力のバケットが空なら保存先を作らない。
 #[tokio::test]
 async fn output_store_uploads() {
     let none = OutputStore::new(&GcsConfig::default()).await.unwrap();

@@ -1,4 +1,4 @@
-// インタラクティブ（S12）の TLE: 質問を flush せずに応答を待つ（提出と interactor の両方が相手を待つ）。
+// インタラクティブの TLE: 質問を flush せずに応答を待つ（提出と interactor の両方が相手を待つ）。
 #include <cstdio>
 int main() {
     long long n;

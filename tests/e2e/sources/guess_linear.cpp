@@ -1,4 +1,4 @@
-// インタラクティブ（S12）: 1 から順に聞く。guess では 31 回目の質問で QLE、guess_partial では質問が多くて 40 点。
+// インタラクティブ: 1 から順に聞く。guess では 31 回目の質問で QLE、guess_partial では質問が多くて 40 点。
 #include <cstdio>
 int main() {
     long long n;

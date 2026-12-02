@@ -1,5 +1,5 @@
 //! GCS の JSON API を reqwest で呼ぶ薄いクライアント（list、get と、出力の保存の upload）。
-//! endpoint が既定（本物の GCS）のときだけ gcp_auth でトークンを付ける。
+//! endpoint がデフォルト（本物の GCS）のときだけ gcp_auth でトークンを付ける。
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::config::{GCS_DEFAULT_ENDPOINT, GcsConfig};
 
-/// 出力の保存（S7b）で書き込むので read_write。
+/// 出力の保存で書き込むので read_write。
 const SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_write";
 /// 失敗したときの再試行の回数（初回を除く）。
 const RETRIES: u32 = 3;
@@ -44,6 +44,7 @@ impl GcsError {
     }
 }
 
+/// list で返るオブジェクト1つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
     pub name: String,
@@ -51,6 +52,7 @@ pub struct Object {
     pub size: u64,
 }
 
+/// GCS の JSON API のクライアント。
 pub struct Gcs {
     http: reqwest::Client,
     endpoint: Url,
@@ -213,7 +215,7 @@ impl Gcs {
         .await
     }
 
-    /// オブジェクトの中身。`generation` を指定すればその版を取る。
+    /// オブジェクトの中身。`generation` を指定すればその世代を取る。
     pub async fn get(
         &self,
         bucket: &str,

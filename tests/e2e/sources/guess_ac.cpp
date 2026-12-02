@@ -1,4 +1,4 @@
-// インタラクティブ（S12）の AC: 二分探索。stderr に質問の回数を書く（デバッグ提出で見る）。
+// インタラクティブの AC: 二分探索。stderr に質問の回数を書く（デバッグ提出で見る）。
 #include <cstdio>
 int main() {
     long long n;

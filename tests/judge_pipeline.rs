@@ -234,7 +234,7 @@ async fn batch_cases_are_reported_in_order() {
     assert_eq!(runner.tracked(), 0);
 }
 
-/// インタラクティブ（S12）: 1回の `/run` に提出と interactor。01 は AC（tout の点数）、02 は
+/// インタラクティブ: 1回の `/run` に提出と interactor。01 は AC（tout の点数）、02 は
 /// interactor の終了コード 3 で IE、03 は提出の RE と interactor の WA で WA。デバッグ提出では
 /// 提出の stderr と interactor の tout、stderr を保存する（提出の stdout は無い）。
 #[tokio::test]
@@ -422,7 +422,7 @@ async fn compile_error_stops_before_running() {
     assert_eq!(rec.0, ["compile_error Main.cpp:1: error: x"]);
 }
 
-/// コンパイルの成果物は判定の最後まで残し、cleanup で消す。compile_cores の分だけコアを借りる。
+/// コンパイルの成果物はジャッジの最後まで残し、cleanup で消す。compile_cores の分だけコアを借りる。
 #[tokio::test]
 async fn compile_artifacts_are_kept_until_cleanup() {
     let server = server(json!([{"status":"Accepted","exitStatus":0,
@@ -478,7 +478,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
     assert!(deleted(&server).await.contains(&"BIN1".to_string()));
 }
 
-/// デバッグ提出（S7b）: 方針 all なら、ケースごとに提出と checker のストリームが Reporter に渡る。
+/// デバッグ提出: 方針 all なら、ケースごとに提出と checker のストリームが Reporter に渡る。
 /// stderr の上限は保存の上限まで上がり、stdout は fileId を消す前に読む。
 #[tokio::test]
 async fn capture_all_passes_streams() {
@@ -556,7 +556,7 @@ async fn capture_none_takes_nothing() {
     assert_eq!(gets, 0);
 }
 
-// ---- コードテスト（S10） ----
+// ---- コードテスト ----
 
 mod code_test {
     use mofe_judge_worker::judge::code_test::{self, CodeTestReporter, CodeTestResult};

@@ -19,7 +19,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo run -- languages check languages.toml
-      # languages.json（backend に配る言語一覧）が languages.toml と合っているか（S8）
+      # languages.json（backend に配る言語一覧）が languages.toml と合っているか
       - run: cargo run -- languages export-json | diff - languages.json
   integration:
     runs-on: ubuntu-latest
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # DB の TLS の証明書（tests/tls/。S9c）
+      # DB の TLS の証明書（tests/tls/）
       - run: tools/gen-test-certs.sh
       - run: docker compose -f compose.test.yaml up -d --wait
       - run: cargo test --test db_lease --test db_judge --test db_tls --test storage_gcs
@@ -40,7 +40,7 @@ jobs:
         env:
           DATABASE_URL: mysql://root:root@127.0.0.1:3307/mofe_test
           SQLX_OFFLINE: false
-  # worker のイメージを ghcr に push する（S9b。本番は deploy/compose.yaml の WORKER_IMAGE にこのタグを書く）。
+  # worker のイメージを ghcr に push する（本番は deploy/compose.yaml の WORKER_IMAGE にこのタグを書く）。
   # push のたびに作る（sha のタグだけなので上書きは無い）。
   image:
     needs: [check, integration]

@@ -1,5 +1,5 @@
 //! worker の設定。`/etc/mofe-judge/worker.toml`（`--config` で変更可）を読み、
-//! 環境変数 `MOFE_*` で上書きする。ファイルが無ければ既定値を使う。
+//! 環境変数 `MOFE_*` で上書きする。ファイルが無ければデフォルト値を使う。
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 pub const DEFAULT_PATH: &str = "/etc/mofe-judge/worker.toml";
 
+/// worker の設定全体。フィールドは worker.toml の表（`[gojudge]`、`[db]` など）に対応する。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
@@ -19,12 +20,12 @@ pub struct Config {
     pub worker: WorkerConfig,
     pub output: OutputConfig,
     pub notify: NotifyConfig,
-    /// 判定に使う CPU コア（cpuSetLimit に渡す番号）。slot 1 つにつき 1 コア。
+    /// ジャッジに使う CPU コア（cpuSetLimit に渡す番号）。slot 1 つにつき 1 コア。
     /// 空なら thread_siblings_list から物理コアごとに1つ選ぶ（コア 0 の物理コアは除く）。
     pub slots: Vec<u32>,
 }
 
-/// デバッグ提出の出力の保存（S7b）。保存先のバケットは `[gcs] output_bucket`。
+/// デバッグ提出の出力の保存。保存先のバケットは `[gcs] output_bucket`。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
@@ -40,17 +41,17 @@ impl Default for OutputConfig {
     }
 }
 
-/// 通知（S7c）。どれも空なら、その通知はしない。
+/// 通知。どれも空なら、その通知はしない。
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NotifyConfig {
-    /// IE と判定待ちの詰まりを送る Discord の webhook（秘密情報）。
+    /// IE とジャッジ待ちの詰まりを送る Discord の webhook（シークレット）。
     pub discord_webhook: String,
     /// heartbeat のたびに GET する Healthchecks.io の ping の URL（サーバ1台に1つ）。
     pub healthcheck_url: String,
     /// 提出の画面へのリンクを作る（例 `https://mofecoder.com`）。空ならリンクを付けない。
     pub site_url: String,
-    /// いちばん古い判定待ち（WJ）がこれより長く待っていたら詰まりとして知らせる（分）。
+    /// いちばん古いジャッジ待ち（WJ）がこれより長く待っていたら詰まりとして知らせる（分）。
     pub queue_stall_minutes: u64,
 }
 
@@ -81,14 +82,14 @@ impl fmt::Debug for NotifyConfig {
 /// worker のイメージに同梱する languages.toml の場所。
 pub const DEFAULT_LANGUAGES: &str = "/usr/local/share/mofe-judge/languages.toml";
 
+/// `[worker]`: イメージのタグ、languages.toml の場所、旧ジャッジと並べて動かすか。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorkerConfig {
     /// judge_workers.image_tag に書く値（worker と sandbox のイメージのタグ）。
     pub image_tag: String,
-    /// languages.toml
     pub languages: PathBuf,
-    /// 旧ジャッジと並べて動かすか（S8b）。true なら、旧ジャッジが判定する言語
+    /// 旧ジャッジと並べて動かすか。true なら、旧ジャッジがジャッジする言語
     /// （languages.toml の active な言語の alias）の提出を取らない。
     pub legacy_judge: bool,
 }
@@ -103,6 +104,7 @@ impl Default for WorkerConfig {
     }
 }
 
+/// `[gojudge]`: go-judge の URL と auth token（sandbox の `ES_AUTH_TOKEN` と同じ値）。
 #[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GoJudgeConfig {
@@ -120,6 +122,7 @@ impl fmt::Debug for GoJudgeConfig {
     }
 }
 
+/// `[db]`: DB の URL と worker_id。
 #[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DbConfig {
@@ -180,6 +183,7 @@ impl DbConfig {
 
 pub const GCS_DEFAULT_ENDPOINT: &str = "https://storage.googleapis.com";
 
+/// `[gcs]`: バケット、endpoint、サービスアカウントキー。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GcsConfig {
@@ -190,9 +194,9 @@ pub struct GcsConfig {
     /// デバッグ提出の出力（`<submission_id>/<judge_token>/<testcase_id>/<stream>`）。
     /// 空なら出力を保存しない。
     pub output_bucket: String,
-    /// 既定以外（fake-gcs-server など）なら認証しない。
+    /// デフォルト以外（fake-gcs-server など）なら認証しない。
     pub endpoint: String,
-    /// サービスアカウント鍵。無ければ gcp_auth の既定の探し方に任せる。
+    /// サービスアカウントキー。無ければ gcp_auth のデフォルトの探し方に任せる。
     pub credentials: Option<PathBuf>,
 }
 
@@ -208,6 +212,7 @@ impl Default for GcsConfig {
     }
 }
 
+/// `[cache]`: テストケースと判定用プログラムのキャッシュの場所と上限。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CacheConfig {
@@ -238,7 +243,7 @@ impl Default for CacheConfig {
 }
 
 impl Config {
-    /// `path` を読み（無ければ既定値）、実際の環境変数で上書きする。
+    /// `path` を読み（無ければデフォルト値）、実際の環境変数で上書きする。
     pub fn load(path: &Path) -> Result<Self> {
         Self::load_with_env(path, std::env::vars())
     }
@@ -472,19 +477,19 @@ queue_stall_minutes = 10
         let g = GcsConfig::default();
         assert_eq!(g.source_bucket, "cafecoder-submit-source");
         assert_eq!(g.testcase_bucket, "cafecoder-testcase");
-        assert_eq!(g.output_bucket, "", "既定は保存しない");
+        assert_eq!(g.output_bucket, "", "デフォルトは保存しない");
         assert_eq!(OutputConfig::default().max_bytes, 1024 * 1024);
         let n = NotifyConfig::default();
         assert_eq!(
             (n.discord_webhook.as_str(), n.healthcheck_url.as_str()),
             ("", ""),
-            "既定は通知しない"
+            "デフォルトは通知しない"
         );
         assert_eq!(n.queue_stall_minutes, 5);
         assert_eq!(g.endpoint, GCS_DEFAULT_ENDPOINT);
         assert!(
             !WorkerConfig::default().legacy_judge,
-            "既定は旧ジャッジと並べない"
+            "デフォルトは旧ジャッジと並べない"
         );
     }
 

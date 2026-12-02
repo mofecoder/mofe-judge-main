@@ -27,7 +27,7 @@ mount:
     source: /etc/alternatives
     target: /etc/alternatives
     readonly: true
-  # ツールチェーンとライブラリ（S3）
+  # ツールチェーンとライブラリ
   - type: bind
     source: /opt/gcc
     target: /opt/gcc
@@ -40,7 +40,7 @@ mount:
     source: /opt/testlib
     target: /opt/testlib
     readonly: true
-  # ツールチェーンとライブラリ（S4）
+  # ツールチェーンとライブラリ
   - type: bind
     source: /opt/python
     target: /opt/python
@@ -118,7 +118,7 @@ mount:
     source: /dev/full
     target: /dev/full
   # 作業ディレクトリ（実行ごとに空。A5）
-  # nr_inodes は C# の obj/、Go と Crystal のビルドキャッシュ（/tmp）のために 16k（S4）。
+  # nr_inodes は C# の obj/、Go と Crystal のビルドキャッシュ（/tmp）のために 16k。
   - type: tmpfs
     target: /w
     data: size=128m,nr_inodes=16k

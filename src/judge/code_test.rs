@@ -1,12 +1,12 @@
-//! コードテスト（S10）: 任意の入力でコードを1回だけ実行する方式。
+//! コードテスト: 任意の入力でコードを1回だけ実行する方式。
 //!
 //! テストケースも判定用プログラムも無い。コンパイル（[`pipeline::compile_source`]、提出と共有）→
-//! 1回の実行 → 書き先（[`CodeTestReporter`]）への記録。lease、後片付け、IE の通知は呼び出し側
-//! （段階 B の `pipeline::judge_code_test`）が提出と同じように行う。
+//! 1回の実行 → 書き先（[`CodeTestReporter`]）への記録。lease、クリーンアップ、IE の通知は呼び出し側
+//! （`pipeline::judge_code_test`）が提出と同じように行う。
 //!
 //! 出力は stdout と stderr の両方を copyOutCached で受け取り、`GET /file` で先頭だけ読む。
 //! 元のバイト数（Content-Length）を `stdout_size` / `stderr_size` に書き、画面で「残り N バイト」を
-//! 出せるようにする（decisions.md の「コードテスト（S10）」）。
+//! 出せるようにする（decisions.md の「コードテスト」）。
 
 use std::collections::BTreeMap;
 
@@ -26,7 +26,7 @@ pub const OUTPUT_MAX_CHARS: usize = 100_000;
 /// UTF-8 でないバイトは 1 バイト以上で U+FFFD 1文字になる。末尾で文字が切れても足りるよう + 3。
 pub const OUTPUT_HEAD_BYTES: u64 = 4 * OUTPUT_MAX_CHARS as u64 + 3;
 
-/// `code_tests.status` の最終結果（判定中は WJ → CP → WIP）。
+/// `code_tests.status` の最終結果（ジャッジ中は WJ → CP → WIP）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CodeTestStatus {
     OK,
@@ -123,14 +123,14 @@ pub fn exit_code(status: CodeTestStatus, r: &RunResult) -> Option<i32> {
     }
 }
 
-/// コードテストの結果の書き先（段階 B で code_tests に書く）。どの書き込みも、lease を失っていれば
+/// コードテストの結果の書き先。どの書き込みも、lease を失っていれば
 /// [`JudgeError::LostLease`]。
 #[expect(
     async_fn_in_trait,
     reason = "この crate の中でだけ実装し、具体的な型で呼ぶので Send は推論で決まる"
 )]
 pub trait CodeTestReporter {
-    /// 判定の段階（CP、WIP）。
+    /// ジャッジの段階（CP、WIP）。
     async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
     /// コンパイルエラーで終わる（lease を手放す）。
     async fn compile_error(&mut self, message: &str) -> Result<(), JudgeError>;

@@ -1,8 +1,8 @@
-//! shadow 比較（S9b）の読み取り。書き込みはしない（読み取り専用のユーザーで動かす）。
+//! shadow 比較の読み取り。書き込みはしない（読み取り専用のユーザーで動かす）。
 
 use super::{Db, Result};
 
-/// shadow 比較で判定し直す提出と、旧ジャッジの結果。
+/// shadow 比較でジャッジし直す提出と、旧ジャッジの結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShadowSubmission {
     pub id: i64,

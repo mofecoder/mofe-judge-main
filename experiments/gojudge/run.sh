@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S1: go-judge の挙動を確かめる。compose で go-judge を起動してから実行する。
+# go-judge の挙動を確かめる（docs/go-judge/gojudge-facts.md）。compose で go-judge を起動してから実行する。
 # 結果は out/ に保存する。RESTART=0 で再起動の検証を飛ばす。
 # 5050 番が使われているときは GOJUDGE_PORT=5060 docker compose up -d --build と GOJUDGE_URL=http://localhost:5060 で動かす。
 set -euo pipefail
@@ -44,7 +44,7 @@ for n in cpuset_3 cpuset_2t3 cpuset_2_4 cpuset_0; do
   printf '  %s: %s\n' "$n" "$(jq -r '.[0].files.stdout // ""' "$OUT/$n.json" | grep Cpus_allowed_list || true)"
 done
 
-# 2b. collector の上限を超えたとき（S7 の後のレビュー）
+# 2b. collector の上限を超えたとき
 #   compile_warn: -Wall -Wextra の警告が 64 KiB を超えるが、コンパイルは成功する
 #   compile_warn_error: 同じ警告に加えてエラーで失敗する
 #   stderr_1m*: 実行で stderr（上限 4 KiB）に 1 MiB を書く
@@ -66,7 +66,7 @@ for n in compile_warn compile_warn_error stderr_1m stderr_1m_pipe stderr_1m_exit
   printf '  %s: fileError=%s stderr=%s bytes\n' "$n" "$(jq -c '.[0].fileError' "$OUT/$n.json")" "$(jq -r '.[0].files.stderr | length' "$OUT/$n.json")"
 done
 
-# 2c. デバッグ提出の出力の保存（S7b）
+# 2c. デバッグ提出の出力の保存
 #   stderr の collector（pipe: true）の max を 1 MiB にしたときと、TLE / RE / MLE / OLE のときに
 #   stdout の fileId（copyOutCached）と stderr が返るか。stdout は GET /file で読み、Content-Length を見る。
 #   capture_binary は UTF-8 でないバイトが stderr（JSON の文字列）と stdout（GET /file）でどうなるか。
@@ -85,7 +85,7 @@ for n in capture_stderr_2m capture_tle capture_re capture_signalled capture_mle 
 done
 printf '  capture_binary: stderr=%s stdout=%s\n' "$(jq -j '.[0].files.stderr' "$OUT/capture_binary.json" | od -An -tx1 | tr -s ' ')" "$(od -An -tx1 < "$OUT/capture_binary.stdout.bin" | tr -s ' ')"
 
-# 2d. コードテスト（S10）
+# 2d. コードテスト
 #   stdout（collector）と stderr（pipe: true、max 64 MiB）の両方を copyOutCached にし、GET /file の Content-Length が
 #   元の大きさか、上限を超えたとき（stderr 200 MiB、stdout 64 MiB + 1）の大きさ、stderr がメモリに数えられないかを見る。
 for n in codetest_both codetest_empty codetest_stderr_over codetest_stdout_over codetest_re codetest_signalled codetest_tle codetest_mle; do
@@ -103,7 +103,7 @@ for n in codetest_both codetest_empty codetest_stderr_over codetest_stdout_over 
   printf '  %s: memory=%s fileError=%s\n' "$n" "$(jq '.[0].memory' "$OUT/$n.json")" "$(jq -c '.[0].fileError' "$OUT/$n.json")"
 done
 
-# 2e. インタラクティブ（S12）
+# 2e. インタラクティブ
 #   interactor は本番と同じ `./itr in.txt out.txt ans.txt`。tout（out.txt）を copyOut の "out.txt?" と copyOutMax 64 KiB で受け取る。
 #   interactor が先に終わったとき、flush を忘れたとき、pipeMapping の proxy（name、max）でパイプの中身を取れるか、
 #   10^5 往復の提出で interactor を同じコアに置くか別のコアに置くか（runTime を比べる。判断は x86_64）。
@@ -152,6 +152,6 @@ if [ "${RESTART:-1}" = 1 ]; then
   post restart_after "$(req restart_fileid)"
 fi
 
-# 5. 後片付け: 作った fileId を消す（消せなくても続ける）
+# 5. クリーンアップ: 作った fileId を消す（消せなくても続ける）
 for f in $(curl -s "$URL/file" | jq -r 'keys[]? // empty'); do curl -s -X DELETE "$URL/file/$f" >/dev/null || true; done
 echo done

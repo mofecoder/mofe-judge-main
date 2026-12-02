@@ -10,7 +10,7 @@ pub struct NewTestcaseResult<'a> {
     pub score: Option<i64>,
     pub execution_time: i32,
     pub execution_memory: i32,
-    /// 保存した出力のメタ情報の JSON（デバッグ提出のときだけ。S7b）
+    /// 保存した出力のメタ情報の JSON（デバッグ提出のときだけ）
     pub outputs: Option<&'a str>,
 }
 

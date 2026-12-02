@@ -1,8 +1,8 @@
 //! worker の常駐ループ（`run` サブコマンド）。
 //!
 //! slot ごとに「コアを取る → accepting を確かめる → 確保 → パイプライン」を繰り返す。
-//! 別のタスクで heartbeat（30 秒ごと）とキャッシュの evict（判定の合間）を行う。
-//! heartbeat では、Healthchecks.io への ping と判定待ちの詰まりの確認もする（S7c）。
+//! 別のタスクで heartbeat（30 秒ごと）とキャッシュの evict（ジャッジの合間）を行う。
+//! heartbeat では、Healthchecks.io への ping とジャッジ待ちの詰まりの確認もする。
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -28,11 +28,11 @@ use crate::slot::{CorePool, cpu_set, detect_slots};
 use crate::storage::{Cache, Gcs, OutputStore};
 
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
-/// 取れるジョブが無いときの待ち（今と同じ 1 秒）。
+/// 取れるジョブが無いときの待ち。
 const IDLE_WAIT: Duration = Duration::from_secs(1);
 /// accepting が false のときや DB のエラーのときの待ち。
 const PAUSE_WAIT: Duration = Duration::from_secs(5);
-/// evict を試す最短の間隔と、判定が続いていても必ず行う間隔。
+/// evict を試す最短の間隔と、ジャッジが続いていても必ず行う間隔。
 const EVICT_MIN_INTERVAL: Duration = Duration::from_secs(60);
 const EVICT_FORCE_INTERVAL: Duration = Duration::from_secs(600);
 /// 止めるときに、まとめている途中の通知を送り終えるまで待つ上限。
@@ -41,7 +41,7 @@ const NOTIFY_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const BENCH_LANG: &str = "cpp23";
 const BENCH_SOURCE: &str = include_str!("bench.cpp");
 
-/// 確保の順番（①-3、S10）: コードテストの WJ → lease 切れの回収（提出、コードテスト）→
+/// 確保の順番: コードテストの WJ → lease 切れの回収（提出、コードテスト）→
 /// 提出の WJ → WR。順番は [`Db::acquire`] の中で決める。
 pub async fn next_job(db: &Db) -> Result<AcquireOutcome, DbError> {
     db.acquire().await
@@ -61,8 +61,8 @@ pub fn resolve_slots(config: &Config) -> Result<Vec<u32>> {
     Ok(slots)
 }
 
-/// 判定に使うもの（[`Judge`]）を組み立てる。go-judge につながるまで待ち、判定用プログラムの
-/// コンパイラの版を取る。worker（`run`）と shadow 比較（S9b）で使う。
+/// ジャッジに使うもの（[`Judge`]）を組み立てる。go-judge につながるまで待ち、判定用プログラムの
+/// コンパイラのバージョンを取る。worker（`run`）と shadow 比較で使う。
 /// judge_workers への登録、ベンチマーク、heartbeat はしない。
 pub async fn build_judge(
     config: &Config,
@@ -114,7 +114,6 @@ pub async fn run(config: Config) -> Result<()> {
     let worker_id = config.db.resolve_worker_id();
     let mut db = Db::connect(&db_url, worker_id.clone(), slots.len() as u32 * 2 + 4).await?;
     if config.worker.legacy_judge {
-        // 旧ジャッジと並べて動かす（S8b）。旧ジャッジの言語の提出は取らない。
         db = db.excluding_langs(languages.legacy_langs());
         tracing::info!(
             langs = db.excluded_langs(),
@@ -203,11 +202,11 @@ pub async fn run(config: Config) -> Result<()> {
     Ok(())
 }
 
-/// go-judge に残っている fileId をすべて消す（判定を始める前に1回）。
+/// go-judge に残っている fileId をすべて消す（ジャッジを始める前に1回）。
 /// worker を止めるとき（SIGTERM）は実行中の `/run` を捨てるが、go-judge は要求が切れても
 /// collector の `copyOutCached`（提出の stdout）の fileId を作るので、知らない fileId が残る
-/// （gojudge-facts.md の S9c）。sandbox はこの worker 専用なので、起動時に残っているものは誰も使わない。
-/// 同じ sandbox で shadow 比較を流している最中なら、その判定はエラーになる（流し直せばよい）。
+/// （gojudge-facts.md の「`/run` の途中で HTTP を切ったとき」）。sandbox はこの worker 専用なので、起動時に残っているものは誰も使わない。
+/// 同じ sandbox で shadow 比較を流している最中なら、そのジャッジはエラーになる（流し直せばよい）。
 async fn sweep_gojudge_files(client: &Client) {
     let files = match client.list_files().await {
         Ok(f) => f,
@@ -262,7 +261,7 @@ pub async fn shutdown_signal() {
 
 async fn wait_for_signal(tx: watch::Sender<bool>) {
     shutdown_signal().await;
-    tracing::info!("止める合図を受けた。判定中の提出はやり直しに回す");
+    tracing::info!("止める合図を受けた。ジャッジ中の提出はやり直しに回す");
     let _ = tx.send(true);
 }
 
@@ -321,7 +320,7 @@ async fn slot_loop(
                 let elapsed_ms = started.elapsed().as_millis();
                 match &outcome {
                     JobOutcome::Released => {
-                        tracing::info!(kind, id, core = core.core(), elapsed_ms, "判定した")
+                        tracing::info!(kind, id, core = core.core(), elapsed_ms, "ジャッジした")
                     }
                     o => tracing::warn!(
                         kind,
@@ -329,7 +328,7 @@ async fn slot_loop(
                         core = core.core(),
                         elapsed_ms,
                         ?o,
-                        "判定を終えられなかった"
+                        "ジャッジを終えられなかった"
                     ),
                 }
                 None
@@ -340,7 +339,7 @@ async fn slot_loop(
                 attempts,
             }) => {
                 let reason = format!(
-                    "判定のやり直しが上限を超えた（{attempts} 回目の確保。worker のログに各回のエラー）"
+                    "ジャッジのやり直しが上限を超えた（{attempts} 回目の確保。worker のログに各回のエラー）"
                 );
                 notify_internal_error(&judge, submission_id, problem_id, &reason).await;
                 None
@@ -374,11 +373,11 @@ async fn slot_loop(
     }
 }
 
-/// heartbeat に付けて行うこと（S7c）。
+/// heartbeat に付けて行うこと。
 struct Health {
     /// Healthchecks.io（無ければ ping しない）
     healthcheck: Option<Healthcheck>,
-    /// 判定待ちの詰まりとみなす待ち時間
+    /// ジャッジ待ちの詰まりとみなす待ち時間
     stall_threshold: Duration,
 }
 
@@ -429,7 +428,7 @@ async fn heartbeat(
     }
 }
 
-/// 判定待ちの詰まりを確かめる。生きている worker のうち id がいちばん小さいものだけが行う。
+/// ジャッジ待ちの詰まりを確かめる。生きている worker のうち id がいちばん小さいものだけが行う。
 async fn watch_queue(judge: &Judge, stall: &mut StallMonitor, threshold: Duration) {
     match judge.db.is_queue_watcher().await {
         Ok(true) => {}
@@ -445,18 +444,18 @@ async fn watch_queue(judge: &Judge, stall: &mut StallMonitor, threshold: Duratio
     let snapshot = match judge.db.queue_snapshot().await {
         Ok(q) => q,
         Err(e) => {
-            tracing::warn!("判定待ちの件数を読めない: {e}");
+            tracing::warn!("ジャッジ待ちの件数を読めない: {e}");
             return;
         }
     };
     if let Some(event) = stall.check(&snapshot, threshold, tokio::time::Instant::now()) {
-        tracing::warn!(?snapshot, "判定待ちの詰まり: {event:?}");
+        tracing::warn!(?snapshot, "ジャッジ待ちの詰まり: {event:?}");
         judge.notifier.send(event);
     }
 }
 
-/// キャッシュの evict は判定の合間に行う（S6 の申し送り: 使用中のファイルを消さないため）。
-/// 判定は `gate` を読み取りで持ち、evict は書き込みで持つ。
+/// キャッシュの evict はジャッジの合間に行う（使用中のファイルを消さないため）。
+/// ジャッジは `gate` を読み取りで持ち、evict は書き込みで持つ。
 struct Evictor {
     gate: RwLock<()>,
     max_bytes: u64,
@@ -472,7 +471,7 @@ impl Evictor {
         }
     }
 
-    /// 判定の後に呼ぶ。他の slot が判定中なら何もしない。
+    /// ジャッジの後に呼ぶ。他の slot がジャッジ中なら何もしない。
     async fn try_evict(&self, cache: &Cache) {
         if self.last.lock().expect("last").elapsed() < EVICT_MIN_INTERVAL {
             return;
@@ -482,7 +481,7 @@ impl Evictor {
         }
     }
 
-    /// 判定が続いて合間が無いときも、ときどき（他の判定が終わるのを待って）行う。
+    /// ジャッジが続いて合間が無いときも、ときどき（他のジャッジが終わるのを待って）行う。
     async fn force_evict(&self, cache: &Cache) {
         if self.last.lock().expect("last").elapsed() < EVICT_FORCE_INTERVAL {
             return;

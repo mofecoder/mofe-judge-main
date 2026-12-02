@@ -1,8 +1,8 @@
-//! 判定用プログラム（checker、S12 の interactor）のコンパイルとキャッシュ（詳細設計 ②-2、②-8）。
+//! 判定用プログラム（checker、interactor）のコンパイルとキャッシュ。
 //!
 //! `copyOutCached` で成果物を go-judge に残し、`GET /file` で受け取って
 //! `cache/checker/<sha256>` に書き、fileId を消す。キーは
-//! `checker_key(ソース, 起動時に取ったコンパイラの版)` なので、版が変われば作り直す。
+//! `checker_key(ソース, 起動時に取ったコンパイラのバージョン)` なので、バージョンが変われば作り直す。
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -32,7 +32,7 @@ pub async fn toolchain_version(
         .unwrap_or_default();
     if r.status != crate::gojudge::Status::Accepted || line.is_empty() {
         return Err(JudgeError::Fatal(format!(
-            "コンパイラの版が取れない: {} {}",
+            "コンパイラのバージョンが取れない: {} {}",
             r.status,
             r.files
                 .get("stderr")

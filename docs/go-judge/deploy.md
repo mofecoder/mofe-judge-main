@@ -7,7 +7,7 @@
 - イメージ: worker は `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（`.github/workflows/worker.yml` の `image` job。feature/go-judge と main への push のたび）、sandbox は `ghcr.io/mofecoder/mofe-judge-sandbox:sha-<7桁>`（`images.yml`。今は `sha-d184f42`）
 
 ## 1. サーバ（GCE）
-- GCE の東京（asia-northeast1）の **t2d-standard-4**（4 vCPU = 物理コア 4、SMT なし）を 2 台（decisions.md の「インフラ（S9c）」）。
+- GCE の東京（asia-northeast1）の **t2d-standard-4**（4 vCPU = 物理コア 4、SMT なし）を 2 台（decisions.md の「インフラ」）。
   - `judge-1`: **Spot**（`--provisioning-model=SPOT --instance-termination-action=STOP`）。常時動かす。
   - `judge-2`: オンデマンド。ふだんは止めておき、コンテストのときだけ動かす（下の「judge-2 の運用」）。
 - VM の作り方は手順書の事前準備 6（`gcloud compute instances create`。Ubuntu 26.04、ディスク 60 GB の pd-balanced、静的な外部 IP（`judge-1-ip`、`judge-2-ip`）、`--no-service-account --no-scopes`、`--metadata-from-file=shutdown-script=deploy/gce/shutdown.sh`）。
@@ -15,12 +15,12 @@
 - x86_64、cgroup v2（`stat -fc %T /sys/fs/cgroup` が `cgroup2fs`）。Docker Engine と compose plugin（`docker compose version` が v2）。
 
 ### 止まる順番（shutdown script、Spot の回収）
-Spot の回収の猶予は最大 30 秒。shutdown script（`deploy/gce/shutdown.sh`）が `docker compose stop -t 25 worker` で worker に SIGTERM を送る。worker は判定中の `/run` を待たずに提出を判定待ちに戻して止まる（decisions.md の「止め方」。e2e の `STOP=1` で数秒）。そのために次の 2 つを置く（両方の VM）。
+Spot の回収の猶予は最大 30 秒。shutdown script（`deploy/gce/shutdown.sh`）が `docker compose stop -t 25 worker` で worker に SIGTERM を送る。worker はジャッジ中の `/run` を待たずに提出をジャッジ待ちに戻して止まる（decisions.md の「止め方」。e2e の `STOP=1` で数秒）。そのために次の 2 つを置く（両方の VM）。
 ```sh
 # shutdown script を dockerd より先に流す（After=docker.service。止めるときは逆順になる）
 sudo install -D -m 644 deploy/gce/google-shutdown-scripts.conf \
   /etc/systemd/system/google-shutdown-scripts.service.d/after-docker.conf
-# dockerd が先に止まる場合でも、コンテナを止めるのを 25 秒まで待つ（既定 15 秒）。既にあれば中身を足す
+# dockerd が先に止まる場合でも、コンテナを止めるのを 25 秒まで待つ（デフォルト 15 秒）。既にあれば中身を足す
 sudo install -m 644 deploy/gce/daemon.json /etc/docker/daemon.json
 sudo systemctl daemon-reload && sudo systemctl restart docker
 systemctl show google-shutdown-scripts.service -p After | tr ' ' '\n' | grep docker   # docker.service が出る
@@ -28,11 +28,11 @@ docker info --format '{{.ShutdownTimeout}}'                                     
 ```
 - worker は `restart: always`（deploy/compose.yaml）。shutdown script の `docker compose stop` は「手で止めた」扱いになり、`unless-stopped` だと VM が起動し直しても立ち上がらない。sandbox は dockerd が止めるので `unless-stopped` のままで戻る。
 - 回収された judge-1 は、Cloud Scheduler の `judge-1-keepalive`（5 分ごとに `instances.start`）が起動し直す。ディスクは残るので、イメージとキャッシュもそのまま使える。意図して止めるときは、先に `gcloud scheduler jobs pause judge-1-keepalive --location=asia-northeast1`。
-- 本番での確認は段階 2（cutover.md）: 判定中に `gcloud compute instances stop judge-1 --zone=<ZONE>` → 判定待ちに戻る → 5 分以内に起動し直して判定を続ける。
+- 本番での確認は段階 2（cutover.md）: ジャッジ中に `gcloud compute instances stop judge-1 --zone=<ZONE>` → ジャッジ待ちに戻る → 5 分以内に起動し直してジャッジを続ける。
 
 ### judge-2 の運用（コンテストのとき）
 - **始まる 30 分前**: `gcloud compute instances start judge-2 --zone=<ZONE>` → `UPDATE judge_workers SET accepting = 1 WHERE id = 'judge-2';`（止める前に 0 にしてある）→ `judge_workers` で `heartbeat_at` が進み、`bench_ms` が judge-1 に近いことを確かめる。Healthchecks.io のチェックは次の ping で自動的に再開する。
-- **終わった後**: `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-2';`（heartbeat で読まれ、判定中の提出は最後まで行う）→ `SELECT COUNT(*) FROM submissions WHERE judge_worker = 'judge-2' AND judge_token IS NOT NULL;` が 0 → Healthchecks.io の judge-2 のチェックを一時停止 → `gcloud compute instances stop judge-2 --zone=<ZONE>`。
+- **終わった後**: `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-2';`（heartbeat で読まれ、ジャッジ中の提出は最後まで行う）→ `SELECT COUNT(*) FROM submissions WHERE judge_worker = 'judge-2' AND judge_token IS NOT NULL;` が 0 → Healthchecks.io の judge-2 のチェックを一時停止 → `gcloud compute instances stop judge-2 --zone=<ZONE>`。
 - 止めたまま `.env` を変えたいときは、起動してから変えて `docker compose up -d worker`（段階 4 の `MOFE_WORKER_LEGACY_JUDGE=false` など）。
 
 ### その他
@@ -41,9 +41,9 @@ docker info --format '{{.ShutdownTimeout}}'                                     
   sudo mkdir -p /opt/mofe-judge /var/lib/mofe-judge/cache /var/lib/mofe-judge/shadow
   sudo install -d -m 700 -o root -g root /etc/mofe-judge
   ```
-  - `/var/lib/mofe-judge/cache`: テストケースと checker のキャッシュ（worker が書き、sandbox は `/cache` として読み取り専用）。上限は `[cache] max_bytes`（既定 20 GiB）なので、ディスクは 30 GB 以上空けておく。
+  - `/var/lib/mofe-judge/cache`: テストケースと checker のキャッシュ（worker が書き、sandbox は `/cache` として読み取り専用）。上限は `[cache] max_bytes`（デフォルト 20 GiB）なので、ディスクは 30 GB 以上空けておく。
   - `/var/lib/mofe-judge/shadow`: shadow 比較の JSONL（段階 2）。
-- `/opt/mofe-judge/compose.yaml` に `deploy/compose.yaml` を置き、隣に `.env`（`deploy/example/compose.env` を元にする。秘密は書かない）。
+- `/opt/mofe-judge/compose.yaml` に `deploy/compose.yaml` を置き、隣に `.env`（`deploy/example/compose.env` を元にする。シークレットは書かない）。
 
 ### CPU
 - governor と SMT を確かめる（時間の揺れを減らす）:
@@ -54,9 +54,9 @@ docker info --format '{{.ShutdownTimeout}}'                                     
   ```
   governor が powersave なら `cpupower frequency-set -g performance`（再起動で戻るので systemd の unit か tuned で固定する）。クラウドの VM では governor が無いことがある（そのままでよい）。
 - **t2d-standard-4 の値**（deploy/example/compose.env）: `SANDBOX_CPUSET=1-3`、`GOJUDGE_PARALLELISM=3`、`SANDBOX_SHM_SIZE=1g`（3 × 128 MiB ＋ 512 MiB）、`MOFE_SLOTS` は空（コア 1〜3 が選ばれる）。
-- **slot と `SANDBOX_CPUSET`**: worker は判定に「物理コアごとに1つ、コア 0 の物理コアは除く」を使う（`MOFE_SLOTS` が空のとき。`lscpu` の CORE が同じ論理 CPU は1つだけ使う）。worker 自身はコア 0（`cpuset: "0"`）。`SANDBOX_CPUSET` はコア 0 以外のすべて（例: 8 論理 CPU なら `1-7`）にして、slot のコアを必ず含める（含まないと go-judge が `failed to set cpuset limit` で Internal Error）。起動ログの `worker を起動した slots=[…]` で確かめる。
+- **slot と `SANDBOX_CPUSET`**: worker はジャッジに「物理コアごとに1つ、コア 0 の物理コアは除く」を使う（`MOFE_SLOTS` が空のとき。`lscpu` の CORE が同じ論理 CPU は1つだけ使う）。worker 自身はコア 0（`cpuset: "0"`）。`SANDBOX_CPUSET` はコア 0 以外のすべて（例: 8 論理 CPU なら `1-7`）にして、slot のコアを必ず含める（含まないと go-judge が `failed to set cpuset limit` で Internal Error）。起動ログの `worker を起動した slots=[…]` で確かめる。
   - SMT が有効なら、slot に選ばれない兄弟の論理 CPU はコンパイルにも使わない（`compile_cores` は slot のコアだけを借りる）。
-- **`GOJUDGE_PARALLELISM`**: go-judge が同時に動かすコマンドの数。slot 数と同じにする（slot は1件ずつ動かす。既定の「CPU 数」だと、コンテナから見える論理 CPU の数になる）。
+- **`GOJUDGE_PARALLELISM`**: go-judge が同時に動かすコマンドの数。slot 数と同じにする（slot は1件ずつ動かす。デフォルトの「CPU 数」だと、コンテナから見える論理 CPU の数になる）。
 - **`SANDBOX_SHM_SIZE`**: go-judge は fileId（コンパイルの成果物、提出の stdout。上限 64 MiB）を `/dev/shm/go-judge` に置く。目安は **slot 数 × 128 MiB ＋ 512 MiB**（stdout 64 MiB と成果物、checker の入出力の分。7 slot なら 1.4 GiB → `2g`）。足りないと `/run` が失敗して abandon（やり直し）が続く。
 
 ## 2. /etc/mofe-judge に置くファイル
@@ -65,7 +65,7 @@ docker info --format '{{.ShutdownTimeout}}'                                     
 | ファイル | 中身 | 読むもの |
 |---|---|---|
 | `worker.toml` | DB、GCS、出力、通知（`deploy/example/worker.toml`） | worker、shadow |
-| `gcs.json` | GCS のサービスアカウント鍵（`[gcs] credentials`） | worker、shadow |
+| `gcs.json` | GCS のサービスアカウントキー（`[gcs] credentials`） | worker、shadow |
 | `gojudge.env` | `ES_AUTH_TOKEN` と `MOFE_GOJUDGE_AUTH_TOKEN`（同じ値） | sandbox、worker、shadow |
 | `shadow.env` | 読み取り専用の `MOFE_DB_URL`（下の SQL で作るユーザー） | shadow |
 | `db-ca.pem` | DB の証明書の CA（手順書の事前準備 3 の `ca.pem`） | worker、shadow |
@@ -74,7 +74,7 @@ docker info --format '{{.ShutdownTimeout}}'                                     
 sudo install -m 600 worker.toml gcs.json shadow.env db-ca.pem /etc/mofe-judge/
 t=$(openssl rand -hex 32); printf 'ES_AUTH_TOKEN=%s\nMOFE_GOJUDGE_AUTH_TOKEN=%s\n' "$t" "$t" | sudo tee /etc/mofe-judge/gojudge.env >/dev/null; sudo chmod 600 /etc/mofe-judge/gojudge.env
 ```
-- go-judge は `ES_AUTH_TOKEN` を読む（S9b に dev-sandbox で確かめた: `/run` と `/file` はトークンが無いか違うと 401、`/version` と `/config` はトークンなしでも 200）。worker は `Authorization: Bearer` を付ける。トークンが違うと worker は起動時（コンパイラの版を取る `/run`）に失敗する。
+- go-judge は `ES_AUTH_TOKEN` を読む（S9b に dev-sandbox で確かめた: `/run` と `/file` はトークンが無いか違うと 401、`/version` と `/config` はトークンなしでも 200）。worker は `Authorization: Bearer` を付ける。トークンが違うと worker は起動時（コンパイラのバージョンを取る `/run`）に失敗する。
 - `worker.toml` に書かないもの（compose.yaml が環境変数で渡す）: `MOFE_DB_WORKER_ID`、`MOFE_GOJUDGE_URL`、`MOFE_WORKER_LEGACY_JUDGE`、`MOFE_WORKER_IMAGE_TAG`、`MOFE_SLOTS`、`MOFE_GOJUDGE_AUTH_TOKEN`。
 - `[gcs] credentials` はコンテナの中のパス（`/etc/mofe-judge/gcs.json`。ディレクトリごと読み取り専用でマウントする）。
 
@@ -115,7 +115,7 @@ url = "mysql://mofe_worker:<password>@<BACKEND_GLOBAL_IP>:3306/mofe_production?s
 ```
 - ホストは IP で書く（証明書の SAN は IP だけ。名前では検証に落ちる）。`ssl-mode=disabled` は使わない。
 - migration（S5 `20261126151036_add_judge_lease_to_submissions.rb`、`20261126151037_create_judge_workers.rb`、S7b `20261128120000_add_output_capture.rb`）は、手順書の当日 9（backend の feature/go-judge のデプロイで `bin/rails db:migrate`。cutover.md の段階 1）。
-- つながらないとき: worker のログの DB のエラーを見る。`invalid peer certificate`（CA か IP が違う）、`Access denied … (using password: YES)`（パスワード、接続元の IP、REQUIRE SSL）、接続の時間切れ（ufw、GCE の外向き）。
+- つながらないとき: worker のログの DB のエラーを見る。`invalid peer certificate`（CA か IP が違う）、`Access denied … (using password: YES)`（パスワード、接続元の IP、REQUIRE SSL）、接続のタイムアウト（ufw、GCE の外向き）。
 
 ### worker と shadow のユーザー
 手順書の当日 10 の SQL（`judge_workers` ができてから作る）。e2e（`tools/e2e.py` の `worker_grant_sql`、`shadow_grant_sql`）も同じ権限と REQUIRE SSL で作り、足りていることを確かめている（接続元だけ `'%'`）。
@@ -153,24 +153,24 @@ shadow 比較が終わったら `DROP USER 'mofe_shadow'@'<JUDGE1_IP>';`。
 旧ジャッジのサーバで、今の手順（legacy/coexist の README の `cargo build --release`）と同じく `DATABASE_URL`（`.env`）のある環境でビルドする（sqlx 0.7.1 は `SQLX_OFFLINE` でビルドできない）。
 ```sh
 git fetch origin && git checkout e45cc7b    # legacy/coexist
-git submodule update --init                 # cafecoder-docker-rs（判定用イメージは変えないので作り直さない）
+git submodule update --init                 # cafecoder-docker-rs（ジャッジ用イメージは変えないので作り直さない）
 cargo build --release
-# 判定中の提出が無いとき（CP / WIP が 0 件）に、今のプロセスを止めて新しいバイナリで起動する
+# ジャッジ中の提出が無いとき（CP / WIP が 0 件）に、今のプロセスを止めて新しいバイナリで起動する
 ./target/release/cafecoder-rs
 ```
 - legacy/coexist は旧ジャッジの言語（`LANG_CMD` のキー。cutover.md の一覧）の提出だけを取り、CP / WIP / IE にするときに `updated_at` を書く（decisions.md の「新旧の並行運用」）。
 - 戻すときは main のバイナリで起動し直す（段階 3 より前なら利用者から見て同じ）。
 
 ### MySQL 8.4 へのつなぎ方（段階 1。手順書の当日 11）
-- `.env` の `DATABASE_URL` は `mysql://mofe_judge_old:...@<BACKEND_PRIV_IP>:3306/mofe_production`。`ssl-mode` は付けない。判定用コンテナに渡す `DOCKER_DATABASE_URL` を別に書いているなら、そちらも同じにする。
+- `.env` の `DATABASE_URL` は `mysql://mofe_judge_old:...@<BACKEND_PRIV_IP>:3306/mofe_production`。`ssl-mode` は付けない。ジャッジ用コンテナに渡す `DOCKER_DATABASE_URL` を別に書いているなら、そちらも同じにする。
 - 旧ジャッジと cafecoder-docker-rs の sqlx 0.7.1 は TLS の feature なしでビルドされているので、つなぎ方は平文だけ（`ssl-mode=required` は「SQLx was built without TLS support」で失敗する）。そのため、プライベートネットワークの中だけでつなぐ。
-- 認証は `caching_sha2_password` のままでよい。キャッシュの無い完全認証も、平文のまま RSA で公開鍵を取ってつながる（mysql:8.4.13 で、`FLUSH PRIVILEGES` の後のビルドと実行で確かめた。S9c の A1）。つながらないときは、`mofe.cnf` に `mysql_native_password = ON` を足して再起動し、`mofe_judge_old` を `IDENTIFIED WITH mysql_native_password` で作り直す（これも A1 で通ることを確かめた。ログに非推奨の警告が出る）。
-- **`init_connect` が要る**。cafecoder-docker-rs は checker が点数を出さないとき、`testcase_results.score`（bigint）に文字列 `'NULL'` を入れる。MariaDB 10.0（sql_mode が空）では警告だけで 0 が入るが、MySQL 8.4 の既定の `STRICT_TRANS_TABLES` ではエラー 1366 になり、判定が失敗する。手順書の `mofe.cnf` に次を書き、旧ジャッジのユーザーだけ sql_mode を空にする（root、Rails、worker には効かない）。
+- 認証は `caching_sha2_password` のままでよい。キャッシュの無い完全認証も、平文のまま RSA で公開キーを取ってつながる（mysql:8.4.13 で、`FLUSH PRIVILEGES` の後のビルドと実行で確かめた。S9c の A1）。つながらないときは、`mofe.cnf` に `mysql_native_password = ON` を足して再起動し、`mofe_judge_old` を `IDENTIFIED WITH mysql_native_password` で作り直す（これも A1 で通ることを確かめた。ログに非推奨の警告が出る）。
+- **`init_connect` が要る**。cafecoder-docker-rs は checker が点数を出さないとき、`testcase_results.score`（bigint）に文字列 `'NULL'` を入れる。MariaDB 10.0（sql_mode が空）では警告だけで 0 が入るが、MySQL 8.4 のデフォルトの `STRICT_TRANS_TABLES` ではエラー 1366 になり、ジャッジが失敗する。手順書の `mofe.cnf` に次を書き、旧ジャッジのユーザーだけ sql_mode を空にする（root、Rails、worker には効かない）。
   ```ini
   init_connect = "SET SESSION sql_mode = IF(SUBSTRING_INDEX(CURRENT_USER(), '@', 1) = 'mofe_judge_old', '', @@SESSION.sql_mode)"
   ```
   つないだ後、旧ジャッジのユーザーで `SELECT CURRENT_USER(), @@SESSION.sql_mode;` の sql_mode が空であることを確かめる。
-- 判定用のイメージは作り直さない。作り直すと、今の `rust:slim-bookworm` では cafecoder-docker-rs の依存（`time` 0.1 系）がビルドできない（rustc 1.79 ならビルドできる）。
+- ジャッジ用のイメージは作り直さない。作り直すと、今の `rust:slim-bookworm` では cafecoder-docker-rs の依存（`time` 0.1 系）がビルドできない（rustc 1.79 ならビルドできる）。
 
 ## 8. 起動、更新、止める
 ```sh
@@ -180,13 +180,13 @@ sudo docker compose up -d
 sudo docker compose logs -f worker      # 「go-judge に接続した」「worker を起動した slots=[…]」「起動時ベンチマーク bench_ms=…」
 ```
 - 確かめる: `SELECT * FROM judge_workers;`（`id` が `judge-1`、`image_tag` が `worker:sha-…+sandbox:sha-…`、`heartbeat_at` が 30 秒ごとに進む）、Healthchecks.io が up。
-- **更新**: `.env` の `WORKER_TAG`（と `SANDBOX_TAG`）を変える → Healthchecks.io を一時停止 → `docker compose pull && docker compose up -d`。worker は SIGTERM で、判定中の `/run` を待たずに提出をやり直しに回して止まる（ふつうは数秒。`stop_grace_period: 60s`）。sandbox を入れ替えると fileId が消えるが、worker はやり直すので問題ない。
-- **止める**: Healthchecks.io を一時停止 → `docker compose stop worker`。worker は `restart: always` なので、VM か Docker を起動し直すと立ち上がる（ずっと止めておくなら VM を止めるか、`accepting = 0` にする）（判定を受けないだけなら、DB で `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-1';`。heartbeat で読み、判定中の提出は最後まで行う）。
+- **更新**: `.env` の `WORKER_TAG`（と `SANDBOX_TAG`）を変える → Healthchecks.io を一時停止 → `docker compose pull && docker compose up -d`。worker は SIGTERM で、ジャッジ中の `/run` を待たずに提出をやり直しに回して止まる（ふつうは数秒。`stop_grace_period: 60s`）。sandbox を入れ替えると fileId が消えるが、worker はやり直すので問題ない。
+- **止める**: Healthchecks.io を一時停止 → `docker compose stop worker`。worker は `restart: always` なので、VM か Docker を起動し直すと立ち上がる（ずっと止めておくなら VM を止めるか、`accepting = 0` にする）（ジャッジを受けないだけなら、DB で `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-1';`。heartbeat で読み、ジャッジ中の提出は最後まで行う）。
 - ログは json-file（50 MB × 5）。`docker compose logs --since 1h worker`。
 - `legacy_judge` を変える（段階 4）: `.env` の `MOFE_WORKER_LEGACY_JUDGE=false` → `docker compose up -d worker`。
 
 ## 9. コードテスト（S10）のデプロイ
-S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取って行う。順番を守る（古い worker は code_tests を見ないので、先に API を出すとコードテストが WJ のまま残る）。決めたことは decisions.md の「コードテスト（S10）」。
+S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取って行う。順番を守る（古い worker は code_tests を見ないので、先に API を出すとコードテストが WJ のまま残る）。決めたことは decisions.md の「コードテスト」。
 1. backend の migration（code_tests の列と index。backend の feature/go-judge のデプロイで `bin/rails db:migrate`）。
 2. worker の DB の権限を足す（手順書の当日 10 の SQL は変えず、ここで足す。e2e の `WORKER_GRANTS` も同じ）:
    ```sql
@@ -197,7 +197,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 5. 確かめる: 画面から Hello World（OK、exit_code 0）と無限ループ（TLE）が動く。worker のログに IE が無い。
 
 ## 10. インタラクティブ（S12）のデプロイ
-ユーザーの確認を取って行う。順番を守る（**S12 の worker は `problems.judge_type` と `interactor_path` が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。決めたことは decisions.md の「インタラクティブ（S12）」。worker の DB の権限は今のまま（problems の SELECT）。新しい台を足すときの手順は Claude Docs の「新しい worker（ジャッジサーバ）のセットアップ」（https://claude.ai/artifact/3uFQjDVDZC2kduprZ7vED4 ）。
+ユーザーの確認を取って行う。順番を守る（**S12 の worker は `problems.judge_type` と `interactor_path` が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。決めたことは decisions.md の「インタラクティブ」。worker の DB の権限は今のまま（problems の SELECT）。新しい台を足すときの手順は Claude Docs の「新しい worker（ジャッジサーバ）のセットアップ」（https://claude.ai/artifact/3uFQjDVDZC2kduprZ7vED4 ）。
 
 1. **backend**（`ssh -t cafecoder-back`。`/srv/cafecoder-back`、systemd の `mofe-backend`。`.env.production` は root しか読めない）: feature/go-judge の 51c844d（migration は 033adeb の `20261202120000_add_interactive_to_problems.rb`）。
    ```sh

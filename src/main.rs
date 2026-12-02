@@ -8,9 +8,9 @@ use mofe_judge_worker::shadow;
 use mofe_judge_worker::smoke;
 
 #[derive(Parser)]
-#[command(version, about = "MofeJudge の判定 worker")]
+#[command(version, about = "MofeJudge のジャッジ worker")]
 struct Cli {
-    /// 設定ファイル（無ければ既定値。環境変数 MOFE_* で上書き）
+    /// 設定ファイル（無ければデフォルト値。環境変数 MOFE_* で上書き）
     #[arg(long, global = true, default_value = config::DEFAULT_PATH)]
     config: PathBuf,
     #[command(subcommand)]
@@ -19,7 +19,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// worker を常駐させる（DB からジョブを取って判定する）
+    /// worker を常駐させる（DB からジョブを取ってジャッジする）
     Run,
     /// languages.toml の検証と languages.json の出力
     Languages {
@@ -28,9 +28,9 @@ enum Command {
     },
     /// tests/smoke/<key>/ のケースを go-judge で動かして確かめる
     Smoke(smoke::Options),
-    /// 旧ジャッジが判定した提出を判定し直し、結果を JSONL に書く（DB には書かない。S9b）
+    /// 旧ジャッジがジャッジした提出をジャッジし直し、結果を JSONL に書く（DB には書かない）
     Shadow(shadow::Options),
-    /// shadow の JSONL を分けて Markdown を出す（「それ以外」があれば終了コード 1。S9b）
+    /// shadow の JSONL を分けて Markdown を出す（「それ以外」があれば終了コード 1）
     ShadowReport(ShadowReportArgs),
 }
 
@@ -55,7 +55,7 @@ enum LanguagesCommand {
         languages: PathBuf,
         path: Option<PathBuf>,
     },
-    /// 旧ジャッジが判定する lang（active な言語の alias）を出す
+    /// 旧ジャッジがジャッジする lang（active な言語の alias）を出す
     LegacyLangs {
         /// languages.toml
         #[arg(long, default_value = "languages.toml")]

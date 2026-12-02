@@ -4,6 +4,7 @@ use reqwest::StatusCode;
 
 use super::types::{Request, RunResult, Version};
 
+/// go-judge の呼び出しの失敗。
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// fileId が無い（go-judge の再起動などで消えた）。HTTP 404 で本文は JSON 文字列。
@@ -30,6 +31,7 @@ pub struct FileHead {
     pub truncated: bool,
 }
 
+/// go-judge の REST API のクライアント。auth token があれば `Authorization: Bearer` を付ける。
 #[derive(Debug, Clone)]
 pub struct Client {
     http: reqwest::Client,

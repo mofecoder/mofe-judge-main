@@ -1,10 +1,10 @@
-//! 通知（詳細設計 ②-9、作業計画 S7c）。
+//! 通知。
 //!
-//! - 提出が IE になったときと判定待ちの詰まりを、Discord の webhook に送る（[`Notifier`]）。
+//! - 提出が IE になったときとジャッジ待ちの詰まりを、Discord の webhook に送る（[`Notifier`]）。
 //! - worker が落ちた・固まったことは、Healthchecks.io への ping が途切れることで検知する
 //!   （[`Healthcheck`]）。
 //!
-//! 送れなくても判定には影響させない（ログだけ）。
+//! 送れなくてもジャッジには影響させない（ログだけ）。
 
 pub mod discord;
 pub mod healthcheck;
@@ -37,7 +37,7 @@ pub const COLOR_IE: u32 = 0xD9_3F_3F;
 pub const COLOR_STALLED: u32 = 0xE0_9B_1A;
 pub const COLOR_RECOVERED: u32 = 0x2F_9E_5B;
 
-/// IE になったジョブの種類（S10）。
+/// IE になったジョブの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
     Submission,
@@ -66,7 +66,7 @@ pub enum Event {
         link: Option<String>,
         reason: String,
     },
-    /// 判定待ちが詰まっている。`repeat` は送り直し。
+    /// ジャッジ待ちが詰まっている。`repeat` は送り直し。
     QueueStalled {
         waiting: i64,
         oldest_wait_secs: i64,
@@ -329,7 +329,7 @@ impl Notifier {
         });
     }
 
-    /// コードテストが IE になった（S10。問題もリンクも無い）。
+    /// コードテストが IE になった（問題もリンクも無い）。
     pub fn code_test_internal_error(&self, code_test_id: i64, reason: &str) {
         self.send(Event::InternalError {
             kind: JobKind::CodeTest,

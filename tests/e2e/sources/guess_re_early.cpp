@@ -1,4 +1,4 @@
-// インタラクティブ（S12）: 1 回質問して終了コード 1。interactor は EOF を読んで WA になり、提出の RE より WA が先。
+// インタラクティブ: 1 回質問して終了コード 1。interactor は EOF を読んで WA になり、提出の RE より WA が先。
 #include <cstdio>
 int main() {
     long long n;

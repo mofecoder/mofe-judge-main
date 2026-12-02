@@ -1,4 +1,4 @@
-//! 判定の準備で読む問題とテストケース。
+//! ジャッジの準備で読む問題とテストケース。
 
 use std::collections::HashMap;
 
@@ -8,10 +8,10 @@ use crate::judge::scoring::{AggregateType, TestcaseSet};
 /// `problems.checker_path` が NULL のときの checker（source バケット内のパス）。
 pub const DEFAULT_CHECKER_PATH: &str = "checker_sources/wcmp.cpp";
 
-/// `problems.judge_type`（S12）。
+/// `problems.judge_type`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JudgeType {
-    /// 通常の問題（checker で判定する）
+    /// 通常の問題（出力を checker にかける）
     Batch,
     /// 提出と interactor をパイプでつなぐ
     Interactive,
@@ -27,19 +27,21 @@ impl JudgeType {
     }
 }
 
+/// ジャッジに使う問題の列。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub uuid: String,
     /// ミリ秒。
     pub execution_time_limit: i32,
     pub checker_path: String,
-    /// TLE ノックアウトを使えるか（NULL は既定。`judge::knockout::enabled`）
+    /// TLE ノックアウトを使えるか（NULL はデフォルト。`judge::knockout::enabled`）
     pub tle_knockout: Option<bool>,
     pub judge_type: JudgeType,
     /// interactor のソース（source バケット内のパス。空文字は None）
     pub interactor_path: Option<String>,
 }
 
+/// 削除されていないテストケース1件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Testcase {
     pub id: i64,

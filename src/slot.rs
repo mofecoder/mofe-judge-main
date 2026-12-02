@@ -1,4 +1,4 @@
-//! CPU コアの貸し出し（詳細設計 ②-6）。judge-engine の `CorePool` を流用。
+//! CPU コアの貸し出し。
 //!
 //! slot 1つにつきコアを1つ使う。コンパイルに複数のコアを使う言語（`compile_cores`）は、
 //! 空いているコアがあれば待たずに借りる（[`CorePool::try_acquire`]）。
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 
+/// slot に使うコアのプール。
 pub struct CorePool {
     available: Mutex<VecDeque<u32>>,
     notify: Notify,
@@ -42,7 +43,6 @@ impl CorePool {
         })
     }
 
-    /// 空いているコアの数。
     pub fn available(&self) -> usize {
         self.available.lock().expect("cores").len()
     }

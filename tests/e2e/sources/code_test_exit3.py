@@ -1,4 +1,4 @@
-# コードテスト（S10）: 終了コード 3 の RE。
+# コードテスト: 終了コード 3 の RE。
 import sys
 
 print("before")

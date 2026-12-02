@@ -1,9 +1,9 @@
-//! 判定結果と、go-judge の status からの対応（詳細設計 ②-5）。
+//! ジャッジ結果と、go-judge の status からの対応。
 //!
-//! ②-5 の表を、判定方式によらない3つの関数に分ける。
+//! 対応は判定方式によらない3つの関数に分ける。
 //! - コンパイルの列: [`compile_outcome`]
 //! - 実行の列（Batch でもインタラクティブの提出側でも同じ）: [`run_outcome`]
-//! - checker の列（S12 の interactor も同じ）: [`program_outcome`]
+//! - checker の列（interactor も同じ）: [`program_outcome`]
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +12,7 @@ use std::str::FromStr;
 use crate::gojudge::{RunResult, Status};
 use crate::lang::request::RunLimits;
 
-/// submissions.status / testcase_results.status に書く判定結果。
+/// submissions.status / testcase_results.status に書くジャッジ結果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum JudgeStatus {
     AC,
@@ -91,12 +91,12 @@ impl FromStr for JudgeStatus {
             "RE" => Self::RE,
             "CE" => Self::CE,
             "IE" => Self::IE,
-            other => return Err(format!("未知の判定結果: {other}")),
+            other => return Err(format!("未知のジャッジ結果: {other}")),
         })
     }
 }
 
-/// やり直す理由（②-7。File Error、Internal Error など）。
+/// やり直す理由（File Error、Internal Error など）。
 fn retry_reason(r: &RunResult) -> String {
     match &r.error {
         Some(e) if !e.is_empty() => format!("{}: {e}", r.status),
@@ -191,7 +191,7 @@ pub enum RunOutcome {
 /// `max(time, runTime) > TL` なら TLE、`memory > メモリ上限` なら MLE にする（D4）。
 /// 順番は旧ジャッジと同じく TLE、MLE、RE。
 ///
-/// stderr は判定に使わないので、stderr の collector だけが上限を超えた Output Limit Exceeded は
+/// stderr は結果の判定に使わないので、stderr の collector だけが上限を超えた Output Limit Exceeded は
 /// 正常終了として扱う（超えたぶんは捨てる）。stdout も超えていれば OLE。
 pub fn run_outcome(r: &RunResult, limits: RunLimits) -> RunOutcome {
     let over_time = r.judge_time() > limits.time_limit_ms * 1_000_000;
@@ -249,7 +249,7 @@ pub fn program_outcome(r: &RunResult) -> ProgramOutcome {
         | Status::MemoryLimitExceeded
         | Status::OutputLimitExceeded
         | Status::DangerousSyscall => ProgramOutcome::IE(format!(
-            "判定用プログラムが異常終了しました: {} (exit {})",
+            "判定用プログラムが異常終了した: {} (exit {})",
             r.status, r.exit_status
         )),
         Status::FileError | Status::InternalError | Status::Unknown(_) => {
@@ -522,7 +522,7 @@ mod tests {
         }
     }
 
-    /// インタラクティブの提出側も同じ関数で見る（fixture は S7 の実機確認）。
+    /// インタラクティブの提出側も同じ関数で見る（fixture は gojudge-facts.md の「インタラクティブ（pipeMapping）」）。
     #[test]
     fn run_interactive_submission_side() {
         let text = std::fs::read_to_string(format!(

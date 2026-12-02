@@ -8,16 +8,17 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+/// languages.toml の全体（言語の一覧と `[testlib]`）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LanguagesFile {
     #[serde(rename = "language", default)]
     pub languages: Vec<Language>,
-    /// 判定用プログラム（checker、S12 の interactor）のコンパイル。worker の `run` では必須。
+    /// 判定用プログラム（checker、interactor）のコンパイル。worker の `run` では必須。
     pub testlib: Option<Testlib>,
 }
 
-/// `[testlib]`: 判定用プログラムを testlib でコンパイルする方法（詳細設計 ②-8）。
+/// `[testlib]`: 判定用プログラムを testlib でコンパイルする方法。
 /// パスはサンドボックスのイメージに合わせる（worker のコードにツールチェーンのパスを書かないため）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,13 +29,14 @@ pub struct Testlib {
     pub compile: Vec<String>,
     /// 成果物のファイル名（例: `checker`）
     pub artifact: String,
-    /// 既定の env に足す・上書きする `KEY=VALUE`
+    /// デフォルトの env に足す・上書きする `KEY=VALUE`
     #[serde(default)]
     pub env: Vec<String>,
-    /// コンパイラの版を出す args。出力をキャッシュのキーに混ぜる（版が変われば作り直す）
+    /// コンパイラのバージョンを出す args。出力をキャッシュのキーに混ぜる（バージョンが変われば作り直す）
     pub version: Vec<String>,
 }
 
+/// 言語1つ（languages.toml の `[[language]]`）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Language {
@@ -54,14 +56,14 @@ pub struct Language {
     pub artifacts: Vec<String>,
     /// 実行の args
     pub run: Option<Vec<String>>,
-    /// 既定の env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`
+    /// デフォルトの env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`
     #[serde(default)]
     pub env: Vec<String>,
-    /// コンパイルの前に作業ディレクトリへコピーする雛形のディレクトリ（サンドボックスの中のパス）
+    /// コンパイルの前に作業ディレクトリへコピーするテンプレートのディレクトリ（サンドボックスの中のパス）
     pub template: Option<String>,
-    /// 実行時のプロセス・スレッド数の上限（既定 32）
+    /// 実行時のプロセス・スレッド数の上限（デフォルト 32）
     pub proc_limit: Option<u64>,
-    /// コンパイルに使うコア数（既定 1）
+    /// コンパイルに使うコア数（デフォルト 1）
     pub compile_cores: Option<u32>,
     #[serde(default = "default_true")]
     pub active: bool,
@@ -73,7 +75,7 @@ pub struct Language {
     pub libraries: String,
 }
 
-/// 過去の `submissions.lang` の値。worker は今の言語で判定し、画面は当時の名前を出す（S8）。
+/// 過去の `submissions.lang` の値。worker は今の言語でジャッジし、画面は当時の名前を出す。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alias {
@@ -81,7 +83,7 @@ pub struct Alias {
     pub lang: String,
     /// そのときの表示名（例: `C++23 (g++ 12.2.0)`）
     pub name: String,
-    /// 以下の 3 つは旧ジャッジ（S8b）の言語として /languages に出すためのもの。判定には使わない。
+    /// 以下の 3 つは旧ジャッジの言語として /languages に出すためのもの。ジャッジには使わない。
     /// 旧ジャッジのコンパイルのコマンド（main の `src/lang_cmd.rs`）。無ければ出さない
     #[serde(default)]
     pub compile_command: Option<String>,
@@ -159,8 +161,8 @@ impl LanguagesFile {
             .find(|l| l.key == key_or_alias || l.aliases.iter().any(|a| a.lang == key_or_alias))
     }
 
-    /// 旧ジャッジが判定する言語（active な言語の alias の lang）。旧ジャッジの `LANG_CMD` の
-    /// キーと同じ集合（tests/languages.rs で確かめる）。並行運用（S8b）で `legacy_judge` が
+    /// 旧ジャッジがジャッジする言語（active な言語の alias の lang）。旧ジャッジの `LANG_CMD` の
+    /// キーと同じ集合（tests/languages.rs で確かめる）。並行運用で `legacy_judge` が
     /// true の worker は、この lang の提出を取らない。
     pub fn legacy_langs(&self) -> Vec<&str> {
         self.languages
@@ -183,7 +185,7 @@ impl LanguagesFile {
                 if a.is_empty() || name.is_empty() {
                     errors.push(format!("{}: alias の lang と name は空にできません", l.key));
                 }
-                // 旧ジャッジの言語の一覧を FIND_IN_SET に渡すため（S8b）
+                // 旧ジャッジの言語の一覧を FIND_IN_SET に渡すため
                 if a.contains(',') {
                     errors.push(format!("{}: alias `{a}` に `,` は使えません", l.key));
                 }

@@ -1,4 +1,4 @@
-# コードテスト（S10）: 標準入力をそのまま返し、stderr に文字数を書く。
+# コードテスト: 標準入力をそのまま返し、stderr に文字数を書く。
 import sys
 
 d = sys.stdin.read()

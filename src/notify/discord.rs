@@ -1,4 +1,4 @@
-//! Discord の webhook に `content` と Embed を POST する（詳細設計 ②-9）。
+//! Discord の webhook に `content` と Embed を POST する。
 //!
 //! content は 2,000 文字で切り、Embed は Discord の上限に収める。HTTP 429 なら `retry_after` だけ待ってやり直し、5xx と接続の失敗は
 //! 2回までやり直す。メンション（@everyone など）は無効にする（理由の文に提出の言語名など、
@@ -30,6 +30,7 @@ pub struct Message {
     pub embeds: Vec<Embed>,
 }
 
+/// Discord の Embed。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Embed {
     pub title: String,
@@ -46,6 +47,7 @@ pub struct Embed {
     pub footer: Option<Footer>,
 }
 
+/// Embed の field。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Field {
     pub name: String,
@@ -53,6 +55,7 @@ pub struct Field {
     pub inline: bool,
 }
 
+/// Embed の footer。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Footer {
     pub text: String,
@@ -128,13 +131,14 @@ pub enum DiscordError {
     RateLimited,
 }
 
+/// Discord の webhook に送るクライアント。
 #[derive(Clone)]
 pub struct Discord {
     http: reqwest::Client,
     url: String,
 }
 
-/// URL は秘密情報なので出さない。
+/// URL はシークレットなので出さない。
 impl std::fmt::Debug for Discord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Discord { url: *** }")

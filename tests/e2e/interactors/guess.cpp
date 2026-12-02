@@ -1,4 +1,4 @@
-// e2e 用の interactor（S12）: in.txt の「n 秘密の数」を、提出に「? x」で当てさせる。
+// e2e 用の interactor: in.txt の「n 秘密の数」を、提出に「? x」で当てさせる。
 // 応答は 秘密 < x なら「<」、秘密 > x なら「>」、同じなら「=」。「! x」で答える。質問は 30 回まで。
 // 31 回目の質問で tout に MofeJudge::Status(QLE) を書いて WA。正解なら tout に質問の回数を書く。
 #include <iostream>

@@ -1,5 +1,5 @@
 <!--
-  C# の提出のプロジェクト（S4）。イメージのビルドで /w に置いて restore し、
+  C# の提出のプロジェクト。イメージのビルドで /w に置いて restore し、
   この Main.csproj と obj/ を /opt/csharp/template にコピーする（サンドボックスの中でも /w なので assets のパスが合う）。
   提出のコンパイルは restore なしで publish し、成果物は Main（single file、framework-dependent）1つ。
 -->

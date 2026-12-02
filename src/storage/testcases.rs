@@ -32,8 +32,8 @@ pub struct TestcaseFiles {
 /// `input/` と `output/` を1回ずつ一覧し、generation が手元と違うものだけ取得する。
 /// 同じ uuid は同時に1つしか動かない。
 ///
-/// 古い generation のファイルはここでは消さない。同じ問題を判定中の別の slot が使っている
-/// ことがあるため（判定中にテストケースを差し替えたとき）。判定が無いときに [`Cache::evict`]
+/// 古い generation のファイルはここでは消さない。同じ問題をジャッジ中の別の slot が使っている
+/// ことがあるため（ジャッジ中にテストケースを差し替えたとき）。ジャッジが無いときに [`Cache::evict`]
 /// が消す。
 pub async fn sync_testcases(
     gcs: &Gcs,

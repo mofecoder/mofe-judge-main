@@ -1,4 +1,4 @@
-// デバッグ提出（S7b）: 少し書いてからビジーループ（TLE）。checker は動かないので user のストリームだけ。
+// デバッグ提出: 少し書いてからビジーループ（TLE）。checker は動かないので user のストリームだけ。
 #include <iostream>
 int main() {
     std::cout << "partial answer" << std::endl;

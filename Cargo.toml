@@ -3,7 +3,7 @@ name = "mofe-judge-worker"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
-description = "MofeJudge の判定 worker（go-judge を使う）"
+description = "MofeJudge のジャッジ worker（go-judge を使う）"
 license = "MIT"
 publish = false
 

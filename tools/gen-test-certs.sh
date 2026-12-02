@@ -1,5 +1,5 @@
 #!/bin/sh
-# テスト用の DB の証明書を tests/tls/ に作る（S9c。gitignore 済み）。
+# テスト用の DB の証明書を tests/tls/ に作る（gitignore 済み）。
 # 手順書の「MySQL 8.4 を構築する」の openssl のコマンドをそのまま、本番と同じ Ubuntu（OpenSSL 3）のコンテナで流す。
 #   ca.pem / ca-key.pem          自前の CA
 #   server.pem / server-key.pem  DB のサーバ証明書。SAN は IP だけ（127.0.0.1 と compose.e2e.yaml の DB の固定 IP）
@@ -27,7 +27,7 @@ openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -d
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
   -keyout other-ca-key.pem -out other-ca.pem -subj "/CN=mofe-db-ca"
 rm -f server.csr ca.srl other-ca-key.pem
-# mysqld（コンテナの中では uid 999）が鍵を読めるようにする。テスト用なので 644 でよい。
+# mysqld（コンテナの中では uid 999）がキーを読めるようにする。テスト用なので 644 でよい。
 chmod 644 *.pem
 chown "$HOST_UID:$HOST_GID" *.pem
 openssl x509 -in server.pem -noout -ext subjectAltName

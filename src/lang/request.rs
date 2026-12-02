@@ -1,4 +1,4 @@
-//! 言語定義から go-judge の `/run` リクエストを組み立てる（詳細設計 ②-3、②-4）。
+//! 言語定義から go-judge の `/run` リクエストを組み立てる。
 
 use std::collections::BTreeMap;
 
@@ -20,19 +20,19 @@ pub const COMPILE_OUTPUT_MAX: u64 = 64 * KIB;
 pub const RUN_CPU_EXTRA: u64 = 200 * MS;
 pub const RUN_CLOCK_EXTRA: u64 = SEC;
 pub const RUN_STDOUT_MAX: u64 = 64 * MIB;
-/// 実行の stderr（判定には使わない。パイプで読み、超えたぶんは捨てる）。
+/// 実行の stderr（結果の判定には使わない。パイプで読み、超えたぶんは捨てる）。
 pub const RUN_STDERR_MAX: u64 = 4 * KIB;
-/// 今と同じ固定値（1,024,000 KB）
+/// 提出とコードテストのメモリの上限（1,024,000 KB）
 pub const DEFAULT_MEMORY_LIMIT: u64 = 1_024_000 * KIB;
 
 const BASE_ENV: [&str; 2] = ["PATH=/usr/bin:/bin", "HOME=/w"];
 
-/// 既定の env に言語の env を重ねる（同じ KEY は言語側が勝つ）。
+/// デフォルトの env に言語の env を重ねる（同じ KEY は言語側が勝つ）。
 pub fn env(lang: &Language) -> Vec<String> {
     merge_env(&lang.env)
 }
 
-/// 既定の env に `extra` を重ねる（同じ KEY は `extra` が勝つ）。
+/// デフォルトの env に `extra` を重ねる（同じ KEY は `extra` が勝つ）。
 pub fn merge_env(extra: &[String]) -> Vec<String> {
     let mut out: Vec<String> = BASE_ENV.iter().map(|s| s.to_string()).collect();
     for e in extra {
@@ -50,7 +50,7 @@ pub fn merge_env(extra: &[String]) -> Vec<String> {
 const WITH_TEMPLATE: &str = r#"cp -a "$0"/. . && exec "$@""#;
 
 /// コンパイルの args。template があれば、サンドボックスの中でそれをコピーしてから実行する
-/// （雛形はサンドボックスのイメージの中にあり、worker からは読めないため copyIn できない）。
+/// （テンプレートはサンドボックスのイメージの中にあり、worker からは読めないため copyIn できない）。
 pub fn compile_args(lang: &Language) -> Option<Vec<String>> {
     let args = lang.compile.clone()?;
     Some(match &lang.template {
@@ -156,15 +156,15 @@ pub fn run(
     }
 }
 
-/// コードテストの制限（S10）。TL 5 秒（cpuLimit 5.2 秒、clockLimit 6 秒）、メモリは提出と同じ。
+/// コードテストの制限。TL 5 秒（cpuLimit 5.2 秒、clockLimit 6 秒）、メモリは提出と同じ。
 pub const CODE_TEST_LIMITS: RunLimits = RunLimits {
     time_limit_ms: 5_000,
     memory_limit: DEFAULT_MEMORY_LIMIT,
 };
-/// コードテストの stderr（`pipe: true` で copyOutCached。メモリに数えられない。gojudge-facts.md の S10）。
+/// コードテストの stderr（`pipe: true` で copyOutCached。メモリに数えられない。gojudge-facts.md の「コードテストの出力」）。
 pub const CODE_TEST_STDERR_MAX: u64 = RUN_STDOUT_MAX;
 
-/// コードテストの実行のリクエスト（S10）。stdin は `content`、stdout と stderr はどちらも
+/// コードテストの実行のリクエスト。stdin は `content`、stdout と stderr はどちらも
 /// copyOutCached で受け取り、先頭だけ `GET /file` で読む（元の大きさは Content-Length）。
 pub fn code_test_run(
     lang: &Language,
@@ -244,7 +244,7 @@ pub fn program_run(
     }
 }
 
-/// copyIn で置く interactor のファイル名（S12）。
+/// copyIn で置く interactor のファイル名。
 pub const INTERACTOR: &str = "interactor";
 /// interactor の tout（out.txt。testlib の 2 番目の引数）の上限。`MofeJudge::Score` と
 /// `MofeJudge::Status` を読むためのもの。超えると interactor の失敗（IE）にする。
@@ -252,7 +252,7 @@ pub const TOUT_MAX: u64 = PROGRAM_OUTPUT_MAX;
 /// interactor の tout のファイル名。
 pub const TOUT: &str = "out.txt";
 
-/// インタラクティブのテストケース1件のリクエスト（S12）。cmd 0 が提出、cmd 1 が interactor
+/// インタラクティブのテストケース1件のリクエスト。cmd 0 が提出、cmd 1 が interactor
 /// （`./interactor in.txt out.txt ans.txt`）で、提出の stdout と interactor の stdin、interactor の
 /// stdout と提出の stdin をパイプでつなぐ。
 ///
@@ -324,7 +324,7 @@ pub fn program_compile(testlib: &Testlib, source: &str, cpu_set: Option<&str>) -
     }
 }
 
-/// コンパイラの版を出すリクエスト（`[testlib] version`）。
+/// コンパイラのバージョンを出すリクエスト（`[testlib] version`）。
 pub fn program_version(testlib: &Testlib, cpu_set: Option<&str>) -> Request {
     let mut req = program_compile(testlib, "", cpu_set);
     let cmd = &mut req.cmd[0];

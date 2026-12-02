@@ -183,7 +183,7 @@ async fn rejudge_loses_lease() {
         .unwrap();
     assert_eq!(t.count_results(s).await, 1);
 
-    // backend のリジャッジ（S5）と同じ更新。
+    // backend のリジャッジと同じ更新。
     t.exec(
         "UPDATE submissions SET status = 'WR', judge_token = NULL, lease_until = NULL,
            judge_attempts = 0",
@@ -315,7 +315,7 @@ async fn skips_deleted_submissions() {
     t.exec("UPDATE submissions SET deleted_at = NOW(6)").await;
     assert_eq!(t.db("w").acquire().await.unwrap(), AcquireOutcome::Empty);
 
-    // 判定中に削除されたら lease を失う。
+    // ジャッジ中に削除されたら lease を失う。
     t.exec("UPDATE submissions SET deleted_at = NULL").await;
     let job = acquired(t.db("w").acquire().await.unwrap());
     t.exec("UPDATE submissions SET deleted_at = NOW(6)").await;
@@ -378,7 +378,7 @@ async fn reads_problem_and_testcases() {
     assert_eq!(problem.execution_time_limit, 1500);
     assert_eq!(problem.checker_path, DEFAULT_CHECKER_PATH);
     assert_eq!(problem.tle_knockout, None);
-    // judge_type の既定は batch、interactor_path は NULL（S12）。
+    // judge_type のデフォルトは batch、interactor_path は NULL。
     assert_eq!(problem.judge_type, JudgeType::Batch);
     assert_eq!(problem.interactor_path, None);
     t.exec(&format!(
@@ -419,7 +419,7 @@ async fn reads_problem_and_testcases() {
     t.drop_db().await;
 }
 
-/// 旧ジャッジと並べて動かす（S8b）: `legacy_judge` の worker は旧ジャッジの言語（active な言語の
+/// 旧ジャッジと並べて動かす: `legacy_judge` の worker は旧ジャッジの言語（active な言語の
 /// alias）の WJ / WR を取らない。旧言語（`cpp17_gcc10`）と新しい key は取る。そうでない worker は全部取る。
 #[tokio::test]
 async fn legacy_judge_skips_legacy_langs() {
@@ -471,7 +471,7 @@ async fn legacy_judge_skips_legacy_langs() {
         assert_eq!((r.judge_token, r.judge_attempts), (None, 0), "{id}");
     }
 
-    // legacy_judge でない worker（既定）は旧ジャッジの言語も取る。
+    // legacy_judge でない worker（デフォルト）は旧ジャッジの言語も取る。
     let all = t.db("all");
     assert_eq!(all.excluded_langs(), "");
     assert_eq!(acquired(all.acquire().await.unwrap()).lease.id, old_cpp);
@@ -480,7 +480,7 @@ async fn legacy_judge_skips_legacy_langs() {
     t.drop_db().await;
 }
 
-// ---- コードテスト（S10） ----
+// ---- コードテスト ----
 
 /// どのテーブルの何番を取ったか。
 fn which(o: AcquireOutcome) -> (&'static str, i64) {
@@ -611,7 +611,7 @@ async fn code_test_lease_and_result() {
     t.drop_db().await;
 }
 
-/// 判定の途中の IE（Fatal）は status だけ。
+/// ジャッジの途中の IE（Fatal）は status だけ。
 #[tokio::test]
 async fn code_test_release_ie_writes_status_only() {
     let t = test_db!();

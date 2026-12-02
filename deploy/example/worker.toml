@@ -10,7 +10,7 @@ url = "mysql://mofe_worker:CHANGE_ME@203.0.113.10:3306/mofe_production?ssl-mode=
 [gcs]
 source_bucket = "cafecoder-submit-source"
 testcase_bucket = "cafecoder-testcase"
-# デバッグ提出の出力（S7b）。空なら保存しない
+# デバッグ提出の出力。空なら保存しない
 output_bucket = "mofe-judge-output"
 # コンテナの中のパス（/etc/mofe-judge をそのままマウントする）
 credentials = "/etc/mofe-judge/gcs.json"

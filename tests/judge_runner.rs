@@ -1,4 +1,4 @@
-//! 判定の go-judge 呼び出し（②-7 の再試行と fileId の後片付け）。wiremock を使う。
+//! ジャッジの go-judge 呼び出し（再試行と fileId のクリーンアップ）。wiremock を使う。
 
 use std::time::Duration;
 

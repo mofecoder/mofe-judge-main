@@ -1,4 +1,4 @@
-//! デバッグ提出の出力の保存（詳細設計 ②-8 の「出力の保存」、S7b）。
+//! デバッグ提出の出力の保存。
 //!
 //! worker は役割（writer など）を知らず、提出の列 `submissions.output_capture` の値だけに従う。
 //! どのストリームを保存するかを [`Capture`] にし、判定方式が [`Captured`] を集め、
@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::text::truncate_bytes;
 
 /// 保存するストリーム。名前は GCS のオブジェクト名と `testcase_results.outputs` のキーに使う。
-/// インタラクティブ（S12）では `user_stdout` と checker のストリームは無く、`interactor_stdout` は
+/// インタラクティブでは `user_stdout` と checker のストリームは無く、`interactor_stdout` は
 /// interactor の tout（out.txt。interactor の本当の stdout は提出へのパイプなので取れない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stream {
@@ -46,7 +46,7 @@ impl Stream {
     }
 }
 
-/// 保存の上限の既定値（ストリーム1つにつき 1 MiB）。
+/// 保存の上限のデフォルト値（ストリーム1つにつき 1 MiB）。
 pub const DEFAULT_MAX_BYTES: u64 = 1024 * 1024;
 
 /// どのストリームを、何バイトまで保存するか。
@@ -157,6 +157,7 @@ pub struct OutputsMeta {
     pub streams: BTreeMap<&'static str, StreamMeta>,
 }
 
+/// `testcase_results.outputs` のストリーム1つ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StreamMeta {
     pub size: Option<u64>,
@@ -172,7 +173,7 @@ pub struct StreamMeta {
 pub const ERROR_CAPTURE: &str = "capture";
 pub const ERROR_UPLOAD: &str = "upload";
 
-/// オブジェクト名の先頭。判定トークンを入れるので、リジャッジや lease 切れの古い試行と混ざらない。
+/// オブジェクト名の先頭。ジャッジトークンを入れるので、リジャッジや lease 切れの古い試行と混ざらない。
 pub fn object_prefix(submission_id: i64, judge_token: &str, testcase_id: i64) -> String {
     format!("{submission_id}/{judge_token}/{testcase_id}/")
 }

@@ -1,4 +1,4 @@
-//! 判定で使う読み取りと judge_workers（MOFE_TEST_DB_URL が無ければ飛ばす）。
+//! ジャッジで使う読み取りと judge_workers（MOFE_TEST_DB_URL が無ければ飛ばす）。
 
 #[macro_use]
 mod common;
@@ -229,7 +229,7 @@ async fn finish_maps_errors_to_lease_actions() {
     t.drop_db().await;
 }
 
-// ---- コードテスト（S10） ----
+// ---- コードテスト ----
 
 #[tokio::test]
 async fn code_test_reporter_writes_stages_and_result() {
@@ -375,7 +375,7 @@ async fn register_heartbeat_and_bench() {
     t.drop_db().await;
 }
 
-/// 確保した提出の output_capture（S7b）と tle_knockout を読む。
+/// 確保した提出の output_capture と tle_knockout を読む。
 #[tokio::test]
 async fn acquire_reads_output_capture() {
     let t = test_db!();
@@ -424,7 +424,7 @@ async fn outputs_of(t: &TestDb, submission_id: i64) -> Vec<(i64, Option<String>)
 }
 
 /// 出力を保存してから、outputs の JSON 付きで INSERT する。保存できなかったストリームは
-/// error を書いて続ける。lease を失っていれば INSERT しない（S7b）。
+/// error を書いて続ける。lease を失っていれば INSERT しない。
 #[tokio::test]
 async fn submission_reporter_saves_outputs() {
     let t = test_db!();
@@ -524,7 +524,7 @@ async fn submission_reporter_saves_outputs() {
     t.drop_db().await;
 }
 
-/// 判定待ちの詰まり（S7c）: WJ でトークンが無く、削除されていないものだけを数える。
+/// ジャッジ待ちの詰まり: WJ でトークンが無く、削除されていないものだけを数える。
 #[tokio::test]
 async fn queue_snapshot_counts_waiting_wj_only() {
     let t = test_db!();
@@ -551,7 +551,7 @@ async fn queue_snapshot_counts_waiting_wj_only() {
     t.drop_db().await;
 }
 
-/// 旧ジャッジと並べて動かすとき（S8b）は、旧ジャッジの言語の判定待ちを数えない。
+/// 旧ジャッジと並べて動かすときは、旧ジャッジの言語のジャッジ待ちを数えない。
 #[tokio::test]
 async fn queue_snapshot_skips_excluded_langs() {
     let t = test_db!();
@@ -578,7 +578,7 @@ async fn queue_snapshot_skips_excluded_langs() {
     t.drop_db().await;
 }
 
-/// 詰まりを確かめるのは、heartbeat が 90 秒以内の worker のうち id がいちばん小さいもの（S7c）。
+/// 詰まりを確かめるのは、heartbeat が 90 秒以内の worker のうち id がいちばん小さいもの。
 #[tokio::test]
 async fn queue_watcher_is_smallest_alive_worker() {
     let t = test_db!();
@@ -606,7 +606,7 @@ async fn queue_watcher_is_smallest_alive_worker() {
     t.drop_db().await;
 }
 
-/// IE の通知のリンクに使うコンテストの slug（S7c）。
+/// IE の通知のリンクに使うコンテストの slug。
 #[tokio::test]
 async fn contest_slug_of_problem() {
     let t = test_db!();

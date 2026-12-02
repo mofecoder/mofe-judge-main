@@ -87,7 +87,7 @@ async fn follows_pages() {
     assert_eq!(names, [("p/a", 1, 10), ("p/b", 2, 20)]);
 }
 
-/// 出力の保存（S7b）も同じ再試行をする。
+/// 出力の保存も同じ再試行をする。
 #[tokio::test]
 async fn upload_retries_server_errors() {
     use wiremock::matchers::query_param;

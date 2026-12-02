@@ -1,11 +1,11 @@
-//! 通知のための読み取り（S7c）: 判定待ちの詰まり、詰まりを確かめる worker、提出の画面のリンク。
+//! 通知のための読み取り: ジャッジ待ちの詰まり、詰まりを確かめる worker、提出の画面のリンク。
 
 use super::{Db, Result};
 use crate::notify::QueueSnapshot;
 
 impl Db {
-    /// 判定待ち（WJ。リジャッジの WR は数えない）の件数と、いちばん古いものの待ち時間（DB の時刻）。
-    /// 旧ジャッジの言語（`excluded_langs`。S8b）は数えない（旧ジャッジの詰まりは監視しない）。
+    /// ジャッジ待ち（WJ。リジャッジの WR は数えない）の件数と、いちばん古いものの待ち時間（DB の時刻）。
+    /// 旧ジャッジの言語（`excluded_langs`）は数えない（旧ジャッジの詰まりは監視しない）。
     pub async fn queue_snapshot(&self) -> Result<QueueSnapshot> {
         super::timed(async {
             let r = sqlx::query!(

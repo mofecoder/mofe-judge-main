@@ -1,4 +1,4 @@
-// e2e 用の部分点の interactor（S12）: guess.cpp と同じやり取りで、質問は n 回まで。
+// e2e 用の部分点の interactor: guess.cpp と同じやり取りで、質問は n 回まで。
 // 正解のとき、質問が 12 回以下なら MofeJudge::Score(100) で AC、それより多ければ MofeJudge::Score(40) で WA。
 #include <iostream>
 #include "testlib.h"

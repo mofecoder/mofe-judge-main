@@ -1,4 +1,4 @@
-//! `/run` と `/version` の型（詳細設計 ②-3）。時間はナノ秒、メモリはバイト。
+//! `/run` と `/version` の型。時間はナノ秒、メモリはバイト。
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub cmd: Vec<Cmd>,
-    /// cmd 同士の fd をパイプでつなぐ（インタラクティブ。詳細設計 ②-8）。
+    /// cmd 同士の fd をパイプでつなぐ（インタラクティブ）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pipe_mapping: Vec<PipeMap>,
 }
@@ -23,6 +23,7 @@ pub struct PipeMap {
     pub out: PipeIndex,
 }
 
+/// `pipeMapping` の片側（cmd の添字と fd）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipeIndex {
     /// cmd の添字
@@ -40,6 +41,7 @@ impl PipeMap {
     }
 }
 
+/// `/run` で動かすコマンド1つ（args、env、files、制限、copyIn と copyOut）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Cmd {
@@ -62,7 +64,7 @@ pub struct Cmd {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copy_out_cached: Vec<String>,
     /// copyOut するファイル1つの上限（バイト）。超えると status が File Error になり、
-    /// `fileError` に `CopyOutSizeExceeded`（gojudge-facts.md の S12）。
+    /// `fileError` に `CopyOutSizeExceeded`（gojudge-facts.md の「インタラクティブ」）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_out_max: Option<u64>,
 }

@@ -1,10 +1,10 @@
-//! shadow 比較の結果（JSONL）を分けて Markdown にする（`shadow-report` サブコマンド、S9b）。
+//! shadow 比較の結果（JSONL）を分けて Markdown にする（`shadow-report` サブコマンド）。
 //!
-//! 分け方は decisions.md の「shadow の差分の分け方」（S9a）と同じ順で決める。
+//! 分け方は decisions.md の「shadow の差分の分け方」と同じ順で決める。
 //! 1. skip があれば「比べない」、error があれば「エラー」
 //! 2. status と point が同じなら「一致」
-//! 3. 言語の版（A7）: CE かどうかが変わった
-//! 4. 判定環境: A1（時間の境目）、A2（新が OLE）、A3（旧 WA → 新 IE）、score と Min
+//! 3. 言語のバージョン（A7）: CE かどうかが変わった
+//! 4. 実行環境: A1（時間の境目）、A2（新が OLE）、A3（旧 WA → 新 IE）、score と Min
 //! 5. それ以外（受け入れのリストにあれば、その分類に数える）
 
 use std::collections::{BTreeMap, HashMap};
@@ -29,7 +29,7 @@ pub enum Diff {
     A3,
     /// テストケース間のファイル（受け入れのリストでしか入らない）
     A5,
-    /// 言語の版
+    /// 言語のバージョン
     A7,
     /// score と Min
     #[serde(rename = "min")]
@@ -91,7 +91,7 @@ pub fn classify(line: &ShadowLine) -> Class {
     if same_result(old, new) {
         return Class::Match;
     }
-    // 言語の版（A7）: CE かどうかが変わった。
+    // 言語のバージョン（A7）: CE かどうかが変わった。
     if is(&old.status, JudgeStatus::CE) != is(&new.status, JudgeStatus::CE) {
         return Class::Diff(Diff::A7);
     }
@@ -136,6 +136,7 @@ pub struct AcceptList {
     pub accept: Vec<Accepted>,
 }
 
+/// 受け入れのリストの1件（`[[accept]]`）。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Accepted {
@@ -244,7 +245,7 @@ pub struct Report {
     pub skipped: BTreeMap<SkipReason, usize>,
     pub errors: Vec<(i64, String)>,
     pub matched: usize,
-    /// 判定環境（A1、A2、A3、A5、min）の分類ごとの件数
+    /// 実行環境（A1、A2、A3、A5、min）の分類ごとの件数
     pub env: BTreeMap<Diff, usize>,
     /// A7 の言語（key）ごとの件数
     pub a7: BTreeMap<String, usize>,
@@ -378,7 +379,7 @@ impl Report {
         let _ = writeln!(s);
         let _ = writeln!(s, "| 分類 | 件数 |\n|---|---:|");
         let _ = writeln!(s, "| 一致 | {} |", self.matched);
-        let _ = writeln!(s, "| 判定環境 | {env} |");
+        let _ = writeln!(s, "| 実行環境 | {env} |");
         for d in [Diff::A1, Diff::A2, Diff::A3, Diff::A5, Diff::Min] {
             let _ = writeln!(
                 s,
@@ -387,7 +388,7 @@ impl Report {
                 self.env.get(&d).copied().unwrap_or(0)
             );
         }
-        let _ = writeln!(s, "| 言語の版（A7） | {a7} |");
+        let _ = writeln!(s, "| 言語のバージョン（A7） | {a7} |");
         for (k, n) in &self.a7 {
             let _ = writeln!(s, "| 　{k} | {n} |");
         }

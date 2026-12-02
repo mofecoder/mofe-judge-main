@@ -1,5 +1,5 @@
 #!/bin/sh
-# テスト用のスキーマ tests/schema/schema.sql を作る（S9c）。本番は MySQL 8.4（utf8mb4_0900_ai_ci）。
+# テスト用のスキーマ tests/schema/schema.sql を作る。本番は MySQL 8.4（utf8mb4_0900_ai_ci）。
 #
 #   tools/dump-schema.sh               仮: backend の開発 DB（コンテナ backend-db-1）の --no-data の dump を
 #                                      使い捨ての mysql:8.4 に入れ、手順書の当日 7 と同じ CONVERT TO を当ててから

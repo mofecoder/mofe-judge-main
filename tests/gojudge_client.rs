@@ -137,7 +137,7 @@ async fn connection_refused_is_transport() {
     assert!(matches!(c.version().await, Err(Error::Transport(_))));
 }
 
-/// デバッグ提出（S7b）: 先頭だけ読み、Content-Length を元の大きさにする。
+/// デバッグ提出: 先頭だけ読み、Content-Length を元の大きさにする。
 #[tokio::test]
 async fn get_file_head_truncates() {
     let server = MockServer::start().await;

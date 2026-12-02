@@ -1,4 +1,4 @@
-// 標準エラー出力に 1 MiB を書いてから正しく答える（stderr は判定に使わない）。
+// 標準エラー出力に 1 MiB を書いてから正しく答える（stderr は結果の判定に使わない）。
 #include <iostream>
 #include <string>
 int main() {

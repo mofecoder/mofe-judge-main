@@ -1,4 +1,4 @@
-# S1: go-judge の挙動を x86_64 で確かめる（手動トリガ）
+# go-judge の挙動を x86_64 で確かめる（手動トリガ）
 name: gojudge-facts
 on:
   workflow_dispatch:

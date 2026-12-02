@@ -1,4 +1,4 @@
-//! Healthchecks.io への ping（詳細設計 ②-9）。
+//! Healthchecks.io への ping。
 //!
 //! heartbeat のたびに、DB への heartbeat の書き込みと go-judge の `/version` が両方成功した
 //! ときだけ ping を送る。失敗しても何もしない（ping が途切れることが通知になる）。
@@ -9,6 +9,7 @@ use crate::gojudge::Client;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Healthchecks.io に ping を送るクライアント。
 #[derive(Clone)]
 pub struct Healthcheck {
     http: reqwest::Client,

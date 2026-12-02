@@ -1,4 +1,4 @@
-// インタラクティブ（S12）の RE: 正しく答えてから終了コード 1（interactor は ok なので RE）。
+// インタラクティブの RE: 正しく答えてから終了コード 1（interactor は ok なので RE）。
 #include <cstdio>
 int main() {
     long long n;

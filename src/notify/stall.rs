@@ -1,6 +1,6 @@
-//! 判定待ちの詰まりの判定（詳細設計 ②-9）。DB を読まない純粋なロジック。
+//! ジャッジ待ちの詰まりの検出。DB を読まない純粋なロジック。
 //!
-//! いちばん古い判定待ち（WJ）が閾値を超えて待っていたら知らせる。続くあいだは
+//! いちばん古いジャッジ待ち（WJ）が閾値を超えて待っていたら知らせる。続くあいだは
 //! [`RENOTIFY_INTERVAL`] ごとに送り直し、解消したら1回だけ知らせる。状態は worker のメモリに持つ。
 
 use std::time::Duration;
@@ -12,10 +12,10 @@ use super::Event;
 /// 詰まりが続くときに送り直す間隔。
 pub const RENOTIFY_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
-/// 判定待ちの様子（DB の時刻で測る）。
+/// ジャッジ待ちの様子（DB の時刻で測る）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueSnapshot {
-    /// 判定待ち（`status = 'WJ' AND judge_token IS NULL AND deleted_at IS NULL`）の件数。
+    /// ジャッジ待ち（`status = 'WJ' AND judge_token IS NULL AND deleted_at IS NULL`）の件数。
     pub waiting: i64,
     /// そのうちいちばん古い updated_at からの秒数（無ければ None）。
     pub oldest_wait_secs: Option<i64>,
@@ -29,6 +29,7 @@ struct Stalled {
     last: Instant,
 }
 
+/// ジャッジ待ちの詰まりの状態。
 #[derive(Debug, Default)]
 pub struct StallMonitor {
     stalled: Option<Stalled>,

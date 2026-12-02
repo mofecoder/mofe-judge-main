@@ -1,4 +1,4 @@
-// デバッグ提出（S7b）: stderr にデバッグ出力を書き、差を答える（WA）。4 ストリームすべてが保存される。
+// デバッグ提出: stderr にデバッグ出力を書き、差を答える（WA）。4 ストリームすべてが保存される。
 #include <iostream>
 int main() {
     long long a, b;

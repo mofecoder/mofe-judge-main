@@ -43,6 +43,7 @@ impl AggregateType {
     }
 }
 
+/// テストケースの集合（testcase_sets の1行と、属するテストケース）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestcaseSet {
     pub id: i64,
@@ -151,7 +152,7 @@ mod tests {
     }
 
     /// TLE などの score は 0 なので、Min では 0 になる（旧ジャッジは NULL として飛ばしていた。
-    /// decisions.md の S7 の項目）。
+    /// decisions.md の「score と Min」）。
     #[test]
     fn min() {
         let s = set(AggregateType::Min, 0, &[1, 2, 3]);

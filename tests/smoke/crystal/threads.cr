@@ -1,4 +1,4 @@
-# 4つの fiber が1コアでも正しく終わること。Crystal の既定は1スレッドなので、fiber で並行に動かす。
+# 4つの fiber が1コアでも正しく終わること。Crystal のデフォルトは1スレッドなので、fiber で並行に動かす。
 ch = Channel(Int64).new
 4.times do
   spawn do

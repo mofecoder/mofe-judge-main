@@ -1,4 +1,4 @@
-//! 通知（S7c）: Discord の webhook と Healthchecks.io（wiremock）、集約（時計を止めて）。
+//! 通知: Discord の webhook と Healthchecks.io（wiremock）、集約（時計を止めて）。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -357,7 +357,7 @@ async fn flush_sends_pending_now() {
     assert_eq!(rec.sent().len(), 2);
 }
 
-/// コードテスト（S10）の IE は、サイトの URL があってもリンクと問題 ID を付けない。提出と同じ通知にまとめる。
+/// コードテストの IE は、サイトの URL があってもリンクと問題 ID を付けない。提出と同じ通知にまとめる。
 #[tokio::test(start_paused = true)]
 async fn code_test_ie_has_no_link() {
     let rec = Recorder::new();

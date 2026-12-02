@@ -1,14 +1,14 @@
-//! インタラクティブの問題（S12）: 提出と interactor をパイプでつないで1回の `/run` で動かす。
+//! インタラクティブの問題: 提出と interactor をパイプでつないで1回の `/run` で動かす。
 //!
-//! 結果は D5（decisions.md の「インタラクティブ（S12）」）の順で決める（[`decide`]）。
-//! 1. interactor の失敗（終了コード 3、異常終了、時間切れ、tout が上限を超えた）→ IE
+//! 結果は D5（decisions.md の「インタラクティブ」）の順で決める（[`decide`]）。
+//! 1. interactor の失敗（終了コード 3、異常終了、タイムアウト、tout が上限を超えた）→ IE
 //! 2. 提出の TLE / MLE（OLE も。提出の stdout はパイプなので普通は出ない）
 //! 3. interactor の WA（tout の `MofeJudge::Status(QLE|OLE)` を含む）
 //! 4. 提出の RE
 //! 5. AC（点数は tout の `MofeJudge::Score`）
 //!
 //! interactor が SIGPIPE で終わったときは、提出が先に終わって書けなくなったので
-//! interactor の失敗ではなく WA とする（gojudge-facts.md の S12）。
+//! interactor の失敗ではなく WA とする（gojudge-facts.md の「インタラクティブ」）。
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,13 +24,14 @@ use crate::lang::request::{self, INTERACTOR, RunLimits, TOUT};
 /// SIGPIPE のシグナル番号。
 const SIGPIPE: i64 = 13;
 
+/// インタラクティブの問題の判定方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interactive {
     /// コンパイル済みの interactor（go-judge から見えるパス）
     pub interactor: PathBuf,
 }
 
-/// ケース1件の判定の結果。
+/// ケース1件のジャッジ結果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     /// 結果が決まった。`ie` は IE にした理由（ログに残す）。
@@ -167,7 +168,7 @@ pub fn decide(user: &RunResult, interactor: &RunResult, limits: RunLimits) -> De
 }
 
 /// デバッグ提出で保存するもの: 提出の stderr、interactor の tout（`interactor_stdout`）と stderr。
-/// 提出の stdout はパイプで interactor に渡るので保存しない（proxy は判定を変えるので使わない）。
+/// 提出の stdout はパイプで interactor に渡るので保存しない（proxy はジャッジ結果を変えるので使わない）。
 fn capture(cx: &CaseContext<'_>, user: &RunResult, interactor: &RunResult) -> Vec<Captured> {
     let max = cx.capture.max_bytes();
     let mut outputs = Vec::new();
@@ -303,7 +304,7 @@ mod tests {
     fn noflush_is_tle() {
         let (u, i) = fixture("interactive_s12_noflush.json");
         assert_eq!(status_score(decide(&u, &i, LIMITS)), (TLE, Some(0)));
-        // 古い fixture（S7）: 提出がビジーループで TLE。
+        // gojudge-facts.md の「インタラクティブ（pipeMapping）」の fixture: 提出がビジーループで TLE。
         let (u, i) = fixture("interactive_pipe_tle.json");
         assert_eq!(status_score(decide(&u, &i, LIMITS)), (TLE, Some(0)));
     }

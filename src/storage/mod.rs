@@ -1,4 +1,4 @@
-//! GCS からのテストケース・checker の取得と、手元のキャッシュ（詳細設計 ②-2）。
+//! GCS からのテストケース・checker の取得と、手元のキャッシュ。
 
 mod cache;
 mod checker;

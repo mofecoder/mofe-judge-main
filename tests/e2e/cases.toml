@@ -5,15 +5,15 @@
 #   uuid        GCS のテストケースのパス（<uuid>/input|output/<testcase>）
 #   time_limit  ms
 #   checker     tests/e2e/checkers/ のファイル。GCS の source バケットの checker_path に置く（インタラクティブでは省く）
-#   checker_path  problems.checker_path。省くと NULL（既定の checker_sources/wcmp.cpp）
+#   checker_path  problems.checker_path。省くと NULL（デフォルトの checker_sources/wcmp.cpp）
 #   testcases   テストケースの名前（id 順）
 #   sets        testcase_sets（aggregate: 0 None、1 Sum、2 Max、3 Min）
-#   contest     コンテストの slug（省くとコンテストに属さない）。IE の通知のリンクに使う（S7c）
+#   contest     コンテストの slug（省くとコンテストに属さない）。IE の通知のリンクに使う
 #   files       テストケースのディレクトリ（tests/e2e/problems/<files>）。省くと name
-#   tle_knockout  problems.tle_knockout（true / false。省くと NULL = 既定）
-#   judge_type  problems.judge_type（batch / interactive。省くと batch。S12）
-#   interactor  tests/e2e/interactors/ のファイル。GCS の source バケットの interactor_path に置く（S12）
-#   interactor_path  problems.interactor_path（S12）
+#   tle_knockout  problems.tle_knockout（true / false。省くと NULL = デフォルト）
+#   judge_type  problems.judge_type（batch / interactive。省くと batch）
+#   interactor  tests/e2e/interactors/ のファイル。GCS の source バケットの interactor_path に置く
+#   interactor_path  problems.interactor_path
 #
 # [[case]]
 #   name     提出の名前（表に出す）
@@ -21,16 +21,16 @@
 #   lang     languages.toml の key
 #   source   tests/e2e/sources/ のファイル
 #   status, point, results  期待する最終結果、点、testcase_results の件数
-#   rejudge  true なら、判定中（testcase_results が1件以上できた時点）に Rails と同じリジャッジをする
-#   output_capture  submissions.output_capture（省くと NULL。S7b）。NULL のケースは outputs が NULL であることも確かめる
-#   [case.outputs]  output_capture があるときに期待する出力（S7b）
+#   rejudge  true なら、ジャッジ中（testcase_results が1件以上できた時点）に Rails と同じリジャッジをする
+#   output_capture  submissions.output_capture（省くと NULL）。NULL のケースは outputs が NULL であることも確かめる
+#   [case.outputs]  output_capture があるときに期待する出力
 #     streams    どの testcase_result にも保存されているストリーム（error が無く、GCS の中身の長さが saved と同じ）
 #     truncated  途中まで（truncated: true）のストリーム。ほかは false
 #     saved      { stream = バイト数 }。保存したバイト数
 #     contains   { "<testcase>" = { stream = "文字列" } }。保存した中身に含まれる文字列
 #   tle_knockout  true なら submissions.tle_knockout = TRUE（TLE ノックアウト）
 #   ran      実行したテストケースの名前（testcase_results のテストケース。省くと確かめない）
-#   notify   true なら IE の通知が Discord（e2e では webhook サービス）にちょうど1回届くこと（S7c）。
+#   notify   true なら IE の通知が Discord（e2e では webhook サービス）にちょうど1回届くこと。
 #            ほかのケースの提出は通知に出てこないこと
 
 [[problem]]
@@ -55,7 +55,7 @@ sets = [
   { name = "all", points = 0, aggregate = 1, sample = false, testcases = ["01", "02"] },
 ]
 
-# checker がコンパイルできない問題（S7c）。提出は IE になり、通知が届く。
+# checker がコンパイルできない問題。提出は IE になり、通知が届く。
 [[problem]]
 name = "broken_checker"
 uuid = "e2e-broken-checker"
@@ -97,7 +97,7 @@ sets = [
   { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
 ]
 
-# 合計の集合があるので、既定（NULL）では無効。
+# 合計の集合があるので、デフォルト（NULL）では無効。
 [[problem]]
 name = "knockout_sum"
 uuid = "e2e-knockout"
@@ -111,7 +111,7 @@ sets = [
   { name = "C", points = 50, aggregate = 0, sample = false, testcases = ["01", "02", "03", "04", "05", "06"] },
 ]
 
-# インタラクティブ（S12）。interactor は「n 秘密の数」を読み、質問は 30 回まで（31 回目で QLE）。
+# インタラクティブ。interactor は「n 秘密の数」を読み、質問は 30 回まで（31 回目で QLE）。
 [[problem]]
 name = "guess"
 uuid = "e2e-guess"
@@ -152,7 +152,7 @@ sets = [
   { name = "all", points = 100, aggregate = 0, sample = false, testcases = ["01"] },
 ]
 
-# 判定中のリジャッジは最初に置く（すぐ確保され、途中でリジャッジできるように）。
+# ジャッジ中のリジャッジは最初に置く（すぐ確保され、途中でリジャッジできるように）。
 [[case]]
 name = "rejudge"
 problem = "aplusb"
@@ -282,7 +282,7 @@ status = "AC"
 point = 200
 results = 2
 
-# デバッグ提出（S7b）: 提出と checker の 4 ストリームを保存する。
+# デバッグ提出: 提出と checker の 4 ストリームを保存する。
 [[case]]
 name = "debug_wa"
 problem = "aplusb"
@@ -328,7 +328,7 @@ truncated = ["user_stderr"]
 saved = { user_stderr = 1048576 }
 contains = { "03" = { user_stdout = "2000000000" } }
 
-# checker の CE で IE（S7c）。Discord に1通届き、リンクはコンテストの提出の画面。
+# checker の CE で IE。Discord に1通届き、リンクはコンテストの提出の画面。
 [[case]]
 name = "ie_checker_ce"
 problem = "broken_checker"
@@ -372,7 +372,7 @@ point = 30
 results = 6
 tle_knockout = true
 
-# 合計の集合がある問題は既定で無効。
+# 合計の集合がある問題はデフォルトで無効。
 [[case]]
 name = "knockout_sum_default"
 problem = "knockout_sum"
@@ -383,7 +383,7 @@ point = 30
 results = 6
 tle_knockout = true
 
-# インタラクティブ（S12）。D5: interactor の失敗 → IE、提出の TLE / MLE、interactor の WA、提出の RE、AC。
+# インタラクティブ。D5: interactor の失敗 → IE、提出の TLE / MLE、interactor の WA、提出の RE、AC。
 [[case]]
 name = "interactive_ac_cpp"
 problem = "guess"
@@ -506,7 +506,7 @@ streams = ["interactor_stderr", "interactor_stdout", "user_stderr"]
 truncated = []
 contains = { "02" = { user_stderr = "queries=", interactor_stdout = "queries ", interactor_stderr = "ok " } }
 
-# コードテスト（S10）。code_tests の行を足すだけでケースを増やせる。提出より先に確保される。
+# コードテスト。code_tests の行を足すだけでケースを増やせる。提出より先に確保される。
 #
 # [[code_test]]
 #   name     表に出す名前

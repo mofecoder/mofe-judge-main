@@ -1,5 +1,5 @@
 # 開発用のサンドボックス: go-judge 公式イメージに apt の g++、gfortran、python3 を足し、
-# 本番のサンドボックス（S3〜S5）と同じパス（/opt/gcc、/opt/python、/opt/ac-library、/opt/testlib）に見せる。
+# 本番のサンドボックスと同じパス（/opt/gcc、/opt/python、/opt/ac-library、/opt/testlib）に見せる。
 # multi-arch（linux/amd64, linux/arm64）でビルドできること。
 ARG GOJUDGE_VERSION=v1.14.2
 FROM criyle/go-judge:${GOJUDGE_VERSION}

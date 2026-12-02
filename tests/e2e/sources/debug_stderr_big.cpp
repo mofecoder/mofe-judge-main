@@ -1,4 +1,4 @@
-// デバッグ提出（S7b）: stderr に 2 MiB 書いてから正しく答える（AC）。
+// デバッグ提出: stderr に 2 MiB 書いてから正しく答える（AC）。
 // user_stderr は保存の上限（1 MiB）で途中まで。
 #include <iostream>
 #include <string>

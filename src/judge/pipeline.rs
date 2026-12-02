@@ -1,6 +1,6 @@
-//! 判定の共通の流れ（詳細設計 ②-1、②-8）。
+//! ジャッジの共通の流れ。
 //!
-//! 準備 → コンパイル → 判定方式ごとの実行 → 書き先へ記録 → 後片付け。
+//! 準備 → コンパイル → 判定方式ごとの実行 → 書き先へ記録 → クリーンアップ。
 //! ジョブの種類ごとに違うのは「準備」（[`Plan`] と [`Reporter`] を作る）だけ。
 
 use std::collections::BTreeMap;
@@ -29,10 +29,10 @@ use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
 pub const EXTEND_INTERVAL: Duration = Duration::from_secs(30);
 /// worker を止めるとき（SIGTERM）の abandon の上限。Spot の回収の猶予（30 秒）に収めるため。
 pub const SHUTDOWN_ABANDON_TIMEOUT: Duration = Duration::from_secs(5);
-/// worker を止めるときの、知っている fileId の後片付けの上限（ベストエフォート）。
+/// worker を止めるときの、知っている fileId のクリーンアップの上限（ベストエフォート）。
 pub const SHUTDOWN_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 判定に使うもの（worker 全体で共有する）。
+/// ジャッジに使うもの（worker 全体で共有する）。
 pub struct Judge {
     pub client: Client,
     pub db: Db,
@@ -40,15 +40,15 @@ pub struct Judge {
     pub cache: Cache,
     pub languages: LanguagesFile,
     pub testlib: Testlib,
-    /// 判定用プログラムのコンパイラの版（キャッシュのキーに混ぜる）
+    /// 判定用プログラムのコンパイラのバージョン（キャッシュのキーに混ぜる）
     pub toolchain: String,
     pub source_bucket: String,
     pub testcase_bucket: String,
-    /// デバッグ提出の出力の保存先（無ければ保存しない。S7b）
+    /// デバッグ提出の出力の保存先（無ければ保存しない）
     pub outputs: Option<OutputStore>,
     /// ストリーム1つにつき保存する上限
     pub output_max_bytes: u64,
-    /// IE と判定待ちの詰まりの通知（S7c）
+    /// IE とジャッジ待ちの詰まりの通知
     pub notifier: Notifier,
 }
 
@@ -74,7 +74,7 @@ pub async fn notify_internal_error(
         .internal_error(submission_id, Some(problem_id), slug.as_deref(), reason);
 }
 
-/// 判定する slot（自分のコアと、コンパイルのときに借りるコアのプール）。
+/// ジャッジする slot（自分のコアと、コンパイルのときに借りるコアのプール）。
 pub struct Slot<'a> {
     pub core: u32,
     pub pool: &'a Arc<CorePool>,
@@ -87,13 +87,13 @@ pub struct Plan<'a> {
     pub limits: RunLimits,
     pub cases: Vec<Case>,
     pub method: JudgeMethod,
-    /// 何を保存するか（S7b）
+    /// 何を保存するか
     pub capture: Capture,
-    /// 問題の TLE ノックアウトの設定（`problems.tle_knockout`。NULL は既定）
+    /// 問題の TLE ノックアウトの設定（`problems.tle_knockout`。NULL はデフォルト）
     pub problem_tle_knockout: Option<bool>,
 }
 
-/// 1件の判定がどう終わったか（ログとテスト用）。
+/// 1件のジャッジがどう終わったか（ログとテスト用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobOutcome {
     /// 最終結果か CE を書いて解放した。
@@ -106,7 +106,7 @@ pub enum JobOutcome {
     InternalError(String),
 }
 
-/// 提出1件を判定する。lease の延長、エラーの分類、後片付けまで行う。
+/// 提出1件をジャッジする。lease の延長、エラーの分類、クリーンアップまで行う。
 pub async fn judge_submission(
     judge: &Judge,
     slot: Slot<'_>,
@@ -128,7 +128,7 @@ pub async fn judge_submission(
     outcome
 }
 
-/// コードテスト1件を実行する（S10）。lease の延長、エラーの分類、後片付けは提出と同じ。
+/// コードテスト1件を実行する。lease の延長、エラーの分類、クリーンアップは提出と同じ。
 pub async fn judge_code_test(
     judge: &Judge,
     slot: Slot<'_>,
@@ -145,7 +145,7 @@ pub async fn judge_code_test(
     outcome
 }
 
-/// lease を延ばしながら `work` を動かし、結果を lease に反映して後片付けする（ジョブの種類によらない）。
+/// lease を延ばしながら `work` を動かし、結果を lease に反映してクリーンアップする（ジョブの種類によらない）。
 /// `work` が成功したときだけ、その値を返す。
 async fn run_leased<T>(
     judge: &Judge,
@@ -162,7 +162,7 @@ async fn run_leased<T>(
         shutdown,
     ));
     let runner = Runner::new(judge.client.clone(), cancel.clone());
-    // worker を止めるとき（SIGTERM）は、実行中の `/run` を待たずに判定を捨てる。
+    // worker を止めるとき（SIGTERM）は、実行中の `/run` を待たずにジャッジを捨てる。
     // コンパイルは最大 30 秒かかり、Spot の回収の猶予（30 秒）に収まらないため（decisions.md の「止め方」）。
     let result = tokio::select! {
         r = work(&runner) => r,
@@ -181,12 +181,12 @@ async fn run_leased<T>(
     (finish(&judge.db, lease, result).await, value)
 }
 
-/// 判定の結果を lease に反映する（Retry は abandon、Fatal は IE で解放）。
+/// ジャッジの結果を lease に反映する（Retry は abandon、Fatal は IE で解放）。
 pub async fn finish(db: &Db, lease: &Lease, result: Result<(), JudgeError>) -> JobOutcome {
     match result {
         Ok(()) => JobOutcome::Released,
         Err(JudgeError::LostLease) => {
-            tracing::info!(id = lease.id, "lease を失ったので判定をやめた");
+            tracing::info!(id = lease.id, "lease を失ったのでジャッジをやめた");
             JobOutcome::LostLease
         }
         Err(JudgeError::Retry(m)) => {
@@ -229,11 +229,11 @@ async fn shutdown_requested(shutdown: &mut watch::Receiver<bool>) {
     }
 }
 
-/// worker を止めるときのやり直し。判定の future は捨ててあるので、`/run` の結果は待たない。
-/// abandon に [`SHUTDOWN_ABANDON_TIMEOUT`]、知っている fileId の後片付けに
+/// worker を止めるときのやり直し。ジャッジの future は捨ててあるので、`/run` の結果は待たない。
+/// abandon に [`SHUTDOWN_ABANDON_TIMEOUT`]、知っている fileId のクリーンアップに
 /// [`SHUTDOWN_CLEANUP_TIMEOUT`] をかける。abandon できなければ lease 切れ（90 秒）で回収される。
 async fn abandon_on_shutdown(db: &Db, lease: &Lease, runner: &Runner) -> JobOutcome {
-    let reason = "worker を止める（判定の途中で捨てた）".to_string();
+    let reason = "worker を止める（ジャッジの途中で捨てた）".to_string();
     tracing::warn!(id = lease.id, "やり直しに回す: {reason}");
     let outcome = match tokio::time::timeout(SHUTDOWN_ABANDON_TIMEOUT, db.abandon(lease)).await {
         Ok(Ok(())) => JobOutcome::Abandoned(reason),
@@ -259,13 +259,13 @@ async fn abandon_on_shutdown(db: &Db, lease: &Lease, runner: &Runner) -> JobOutc
     {
         tracing::warn!(
             id = lease.id,
-            "fileId の後片付けが終わらない（go-judge に残る）"
+            "fileId のクリーンアップが終わらない（go-judge に残る）"
         );
     }
     outcome
 }
 
-/// 30 秒ごとに lease を延ばす。0行なら判定を中断させる。worker を止めるときも中断させる。
+/// 30 秒ごとに lease を延ばす。0行ならジャッジを中断させる。worker を止めるときも中断させる。
 async fn extend_lease(db: Db, lease: Lease, cancel: Cancel, mut shutdown: watch::Receiver<bool>) {
     loop {
         tokio::select! {
@@ -289,7 +289,7 @@ async fn extend_lease(db: Db, lease: Lease, cancel: Cancel, mut shutdown: watch:
     }
 }
 
-/// コードテストを実行する（S10）。言語を引き、ソースを取ってきて、コンパイルと1回の実行。
+/// コードテストを実行する。言語を引き、ソースを取ってきて、コンパイルと1回の実行。
 async fn run_code_test(
     judge: &Judge,
     slot: &Slot<'_>,
@@ -307,7 +307,7 @@ async fn run_code_test(
     code_test::execute(runner, slot, lang, &source, &job.standard_in, &mut reporter).await
 }
 
-/// 提出を判定する。最終結果が IE で解放したら、その理由を返す。
+/// 提出をジャッジする。最終結果が IE で解放したら、その理由を返す。
 async fn run_submission(
     judge: &Judge,
     slot: &Slot<'_>,
@@ -340,8 +340,8 @@ async fn run_submission(
     Ok(reporter.internal_error().map(str::to_string))
 }
 
-/// 提出の判定の準備: 言語を引き、問題とテストケースを読み、ソースとテストケースを取ってきて、
-/// 判定方式（checker のコンパイル）を作る。worker と shadow 比較（S9b）で同じものを使う。
+/// 提出のジャッジの準備: 言語を引き、問題とテストケースを読み、ソースとテストケースを取ってきて、
+/// 判定方式（checker のコンパイル）を作る。worker と shadow 比較で同じものを使う。
 pub async fn prepare_plan<'a>(
     judge: &'a Judge,
     runner: &Runner,
@@ -403,7 +403,7 @@ pub async fn prepare_plan<'a>(
 }
 
 /// 問題から判定方式を作る。`judge_type` が batch なら checker、interactive なら interactor を
-/// コンパイルする（どちらも同じキャッシュ。S12）。
+/// コンパイルする（どちらも同じキャッシュ）。
 async fn method_for(
     judge: &Judge,
     runner: &Runner,
@@ -446,8 +446,8 @@ pub enum Compiled {
     CE(String),
 }
 
-/// ソースをコンパイルする（インタプリタ言語はそのまま）。提出とコードテスト（S10）で共有する。
-/// 成果物の fileId は `runner` が覚え、後片付けで消す。
+/// ソースをコンパイルする（インタプリタ言語はそのまま）。提出とコードテストで共有する。
+/// 成果物の fileId は `runner` が覚え、クリーンアップで消す。
 pub async fn compile_source(
     runner: &Runner,
     slot: &Slot<'_>,

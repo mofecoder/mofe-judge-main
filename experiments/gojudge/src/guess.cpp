@@ -1,4 +1,4 @@
-// S7: pipeMapping の確認用の提出。1..1000 を二分探索する。
+// pipeMapping の確認用の提出。1..1000 を二分探索する。
 // 引数 "busy" なら何も読まずにビジーループ（TLE）、"exit" なら1問目で RE（終了コード 1）。
 #include <cstdio>
 #include <cstring>

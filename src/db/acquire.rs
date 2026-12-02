@@ -1,12 +1,12 @@
-//! ①-3 ジョブの確保。
+//! ジョブの確保。
 
 use super::{Db, DbError, JudgeToken, Lease, LeaseTarget, MAX_ATTEMPTS, Result};
 
-/// 確保したジョブ（詳細設計 ②-8 のジョブの種類）。
+/// 確保したジョブ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
     Submission(SubmissionJob),
-    /// コードテスト（S10）
+    /// コードテスト
     CodeTest(CodeTestJob),
 }
 
@@ -19,7 +19,7 @@ impl Job {
     }
 }
 
-/// 確保したコードテストと、実行に使う列（S10）。
+/// 確保したコードテストと、実行に使う列。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeTestJob {
     pub lease: Lease,
@@ -31,7 +31,7 @@ pub struct CodeTestJob {
     pub judge_attempts: i8,
 }
 
-/// 確保した提出と、判定に使う列。
+/// 確保した提出と、ジャッジに使う列。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubmissionJob {
     pub lease: Lease,
@@ -40,7 +40,7 @@ pub struct SubmissionJob {
     pub path: String,
     pub lang: String,
     pub judge_attempts: i8,
-    /// 何を保存するか（NULL は保存しない、`all` はデバッグ提出。S7b）
+    /// 何を保存するか（NULL は保存しない、`all` はデバッグ提出）
     pub output_capture: Option<String>,
     /// TLE ノックアウトを選んだか（問題の設定と合わせて決める。`judge::knockout::enabled`）
     pub tle_knockout: bool,
@@ -56,7 +56,7 @@ pub enum AcquireOutcome {
         /// 確保した回数（上限を超えた値）
         attempts: i8,
     },
-    /// コードテスト（S10）を確保したが試行回数が上限を超えたので IE にして解放した。
+    /// コードテストを確保したが試行回数が上限を超えたので IE にして解放した。
     CodeTestGaveUp {
         code_test_id: i64,
         attempts: i8,
@@ -79,7 +79,7 @@ fn is_lock_conflict(e: &DbError) -> bool {
 
 impl Db {
     /// コードテストの WJ → lease 切れの回収（submissions、code_tests）→ 提出の WJ → WR（リジャッジ）
-    /// の順に試す（S10。コードテストは1回の実行で短いので先に取る）。
+    /// の順に試す（コードテストは1回の実行で短いので先に取る）。
     ///
     /// 取れなかったら、すぐにもう1回試す（同時に同じ行を狙って負けた場合、次の行が残っている
     /// かもしれないため）。ロックの競合と、確保した直後にリジャッジされた（`load_acquired` が
@@ -168,11 +168,11 @@ impl Db {
         Ok(r.rows_affected() > 0)
     }
 
-    /// (b) 判定待ちの提出（`status` は WJ か WR）を古い順に取る。
+    /// (b) ジャッジ待ちの提出（`status` は WJ か WR）を古い順に取る。
     /// WJ と WR を1つの文で `ORDER BY (status = 'WR'), updated_at` にすると index
-    /// `[status, updated_at]` が使えず、判定待ちの行をすべて読んでロックするので、分けて呼ぶ。
+    /// `[status, updated_at]` が使えず、ジャッジ待ちの行をすべて読んでロックするので、分けて呼ぶ。
     /// 新規とリジャッジ後は judge_attempts が 0 なので 1 になる。abandon の後は数え続ける。
-    /// 旧ジャッジの言語（`excluded_langs`。S8b）の行は index の順に読んで飛ばす。
+    /// 旧ジャッジの言語（`excluded_langs`）の行は index の順に読んで飛ばす。
     /// lease 切れの回収（`try_reclaim`）はこの worker たちが取った行しか対象にしないので除かない。
     async fn try_take_status(&self, token: &JudgeToken, status: &str) -> Result<bool> {
         let r = sqlx::query!(
@@ -261,7 +261,7 @@ impl Db {
         })))
     }
 
-    /// コードテスト（S10）の WJ を古い順に取る（index `[status, created_at]`）。
+    /// コードテストの WJ を古い順に取る（index `[status, created_at]`）。
     /// 旧ジャッジの言語は backend が受け付けないので、`excluded_langs` で除かない。
     async fn try_take_code_test(&self, token: &JudgeToken) -> Result<bool> {
         let r = sqlx::query!(

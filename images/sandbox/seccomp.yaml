@@ -1,6 +1,6 @@
 # サンドボックスの seccomp（go-judge の -seccomp-conf。Dockerfile の ES_SECCOMP_CONF で読ませる）。
-# go-judge v1.14.2 の埋め込みの seccomp/moby.yaml（Docker の既定プロファイルが元）の写しに、
-# base の末尾に「S4 で足したもの」を加えた。どれも Docker の既定プロファイルでは許可されている syscall。
+# go-judge v1.14.2 の埋め込みの seccomp/moby.yaml（Docker のデフォルトプロファイルが元）の写しに、
+# base の末尾に「足したもの」を加えた。どれも Docker のデフォルトプロファイルでは許可されている syscall。
 #   copy_file_range、sendfile: Java（jar）や .NET のファイルのコピー
 #   memfd_create: .NET の W^X（実行可能メモリの二重マッピング）
 #   rt_sigqueueinfo、rt_tgsigqueueinfo、tkill: Crystal（Boehm GC）のスレッドの停止など
@@ -287,7 +287,7 @@ base:
     - names:
         - unshare
       action: allow
-    # ---- S4 で足したもの ----
+    # ---- 足したもの（Java、.NET、Crystal が使う） ----
     - names:
         - copy_file_range
         - sendfile

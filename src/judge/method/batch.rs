@@ -14,6 +14,7 @@ use crate::lang::request;
 /// copyIn で置く checker のファイル名。
 const CHECKER: &str = "checker";
 
+/// 通常の問題の判定方式。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
     /// コンパイル済みの checker（go-judge から見えるパス）
@@ -49,7 +50,7 @@ impl Batch {
         let result = self
             .judge(cx, case, &run, stdout_id.as_deref(), &mut outputs)
             .await;
-        // 保存は判定に影響させない（取り出せなくても status は同じ）。fileId を消す前に読む。
+        // 保存はジャッジ結果に影響させない（取り出せなくても status は同じ）。fileId を消す前に読む。
         if result.is_ok() {
             capture_user(cx, &run, &mut outputs).await;
         }

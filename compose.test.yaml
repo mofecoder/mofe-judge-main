@@ -1,4 +1,4 @@
-# 結合テスト用（S6）。
+# 結合テスト用。
 #   tools/gen-test-certs.sh && docker compose -f compose.test.yaml up -d --wait
 #   MOFE_TEST_DB_URL=mysql://root:root@127.0.0.1:3307/mofe_test \
 #   MOFE_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 cargo test

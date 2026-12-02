@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # e2e: MySQL 8.4、fake-gcs、go-judge、webhook（Discord と Healthchecks.io の代わり）、worker を compose で起動し、tests/e2e/cases.toml の提出を
-# 判定させて、DB の最終状態を期待値と比べる。
+# ジャッジさせて、DB の最終状態を期待値と比べる。
 #
 #   SANDBOX=dev  tools/e2e.sh   # Mac など: dev-sandbox（images/dev-sandbox）をビルドして使う
 #   SANDBOX=prod tools/e2e.sh   # x86_64: 本番の sandbox イメージ（SANDBOX_IMAGE で変えられる）
 #
-# SHADOW=1 で、verify の後に shadow 比較（自分自身との比較。S9b）も確かめる。
-# STOP=1 で、判定中の worker を止めたとき（Spot の回収の再現。S9c）を確かめる。
-# RESILIENCE=1 で、判定中に DB を再起動する・60 秒止めるときを確かめる（S9c）。
+# SHADOW=1 で、verify の後に shadow 比較（自分自身との比較）も確かめる。
+# STOP=1 で、ジャッジ中の worker を止めたとき（Spot の回収の再現）を確かめる。
+# RESILIENCE=1 で、ジャッジ中に DB を再起動する・60 秒止めるときを確かめる。
 # KEEP=1 で終わった後もコンテナを残す（docker compose -f compose.e2e.yaml down -v で消す）。
 set -euo pipefail
 cd "$(dirname "$0")/.."

@@ -1,4 +1,4 @@
-# インタラクティブ（S12）の AC（Python）: print の flush=True を忘れない。
+# インタラクティブの AC（Python）: print の flush=True を忘れない。
 n = int(input())
 lo, hi = 1, n
 while True:

@@ -1,6 +1,6 @@
-# Rust の提出で使える crate（S4）。rustc に --extern で渡すために、イメージのビルドで一度だけ cargo build する。
+# Rust の提出で使える crate。rustc に --extern で渡すために、イメージのビルドで一度だけ cargo build する。
 # 元: cafecoder-dev/language-update の Rust/Cargo.toml（AtCoder 2023年の言語アップデートの crate 一覧）。
-# 版は 2026-11-27 時点の最新（crates.io の max_stable_version）。変えたら Cargo.lock も作り直す（cargo generate-lockfile）。
+# バージョンは 2026-11-27 時点の最新（crates.io の max_stable_version）。変えたら Cargo.lock も作り直す（cargo generate-lockfile）。
 [package]
 name = "mofe-rust-deps"
 version = "0.1.0"

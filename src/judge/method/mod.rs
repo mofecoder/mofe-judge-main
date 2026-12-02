@@ -1,7 +1,7 @@
-//! 判定方式（詳細設計 ②-8）: テストケース1件をどう実行し、どう判定するか。
+//! 判定方式: テストケース1件をどう実行し、どう結果を決めるか。
 //!
-//! 通常の問題は [`Batch`]、インタラクティブの問題（S12）は [`Interactive`]。
-//! S10 のコードテストは1回だけ実行するので、ここではなく `judge::code_test`。
+//! 通常の問題は [`Batch`]、インタラクティブの問題は [`Interactive`]。
+//! コードテストは1回だけ実行するので、ここではなく `judge::code_test`。
 
 mod batch;
 mod interactive;
@@ -19,7 +19,7 @@ use crate::gojudge::{CmdFile, RunResult};
 use crate::lang::Language;
 use crate::lang::request::RunLimits;
 
-/// 判定するケース1件（go-judge から見えるパス）。
+/// ジャッジするケース1件（go-judge から見えるパス）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
     pub testcase_id: i64,
@@ -67,7 +67,7 @@ pub struct CaseContext<'a> {
     pub copy_in: &'a BTreeMap<String, CmdFile>,
     pub limits: RunLimits,
     pub cpu_set: &'a str,
-    /// 何を保存するか（S7b）
+    /// 何を保存するか
     pub capture: &'a Capture,
 }
 

@@ -1,4 +1,4 @@
-//! 判定用プログラム（checker、S12 の interactor）の出力の解釈。旧 `checker.rs` と同じ規則。
+//! 判定用プログラム（checker、interactor）の出力の解釈。旧ジャッジの `checker.rs` と同じ規則。
 //!
 //! - 終了コード 3（testlib の `_fail`）は IE（D3）。
 //! - stderr が `ok` で始まれば AC。
@@ -10,6 +10,7 @@ use super::status::JudgeStatus;
 /// testlib の `_fail` の終了コード。
 pub const EXIT_FAIL: i64 = 3;
 
+/// 判定用プログラムの出力から決めた結果と点数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramResult {
     pub status: JudgeStatus,

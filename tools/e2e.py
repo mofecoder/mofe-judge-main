@@ -2,17 +2,17 @@
 """e2e の本体（tools/e2e.sh から呼ぶ。標準ライブラリだけを使う）。
 
   seed    問題・テストケース・checker・提出を DB と fake-gcs に入れる
-  wait    全提出の判定が終わるまで待つ（rejudge のケースは途中でリジャッジする）
+  wait    全提出のジャッジが終わるまで待つ（rejudge のケースは途中でリジャッジする）
   verify  期待値と比べて表を出す（GITHUB_STEP_SUMMARY があればそこにも書く）
-  webhook Discord の webhook と Healthchecks.io の代わり（compose の webhook サービスで動く。S7c）
+  webhook Discord の webhook と Healthchecks.io の代わり（compose の webhook サービスで動く）
   shadow  verify の後に、読み取り専用のユーザーで shadow 比較を流し、自分自身との比較で
-          「それ以外」が 0 件であることと、DB が変わっていないことを確かめる（S9b。SHADOW=1）
-  stop    判定中（長いコンパイル、長い実行）の worker を `docker compose stop -t 25` で止め、
-          止まるまでの秒数、提出が判定待ちに戻ること、起動し直した後に判定し終え、go-judge に
-          fileId が残らないことを確かめる（S9c。Spot の回収の再現。STOP=1）
-  resilience  判定中に DB を再起動する、DB を 60 秒止める（docker compose pause）、その時点の接続の
+          「それ以外」が 0 件であることと、DB が変わっていないことを確かめる（SHADOW=1）
+  stop    ジャッジ中（長いコンパイル、長い実行）の worker を `docker compose stop -t 25` で止め、
+          止まるまでの秒数、提出がジャッジ待ちに戻ること、起動し直した後にジャッジし終え、go-judge に
+          fileId が残らないことを確かめる（Spot の回収の再現。STOP=1）
+  resilience  ジャッジ中に DB を再起動する、DB を 60 秒止める（docker compose pause）、その時点の接続の
           パケットを黙って捨て続ける（iptables。GCE が使われていない接続を落とすのに近い）。どれでも
-          worker が止まったままにならず、判定し終えて heartbeat が戻ることを確かめる（S9c。RESILIENCE=1）
+          worker が止まったままにならず、ジャッジし終えて heartbeat が戻ることを確かめる（RESILIENCE=1）
 
 DB は `docker compose exec mysql`（root）で、GCS は 127.0.0.1:$E2E_GCS_PORT、webhook は
 127.0.0.1:$E2E_WEBHOOK_PORT で触る。
@@ -39,12 +39,12 @@ WEBHOOK = f"http://127.0.0.1:{os.environ.get('E2E_WEBHOOK_PORT', '4460')}"
 SITE_URL = "https://mofe.example"  # compose.e2e.yaml の MOFE_NOTIFY_SITE_URL
 SOURCE_BUCKET = "e2e-source"
 TESTCASE_BUCKET = "e2e-testcase"
-OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（S7b。compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
+OUTPUT_BUCKET = "e2e-output"  # デバッグ提出の出力（compose.e2e.yaml の MOFE_GCS_OUTPUT_BUCKET）
 DEFAULT_CHECKER_PATH = "checker_sources/wcmp.cpp"
 FINAL = {"AC", "WA", "TLE", "MLE", "OLE", "QLE", "RE", "CE", "IE"}
-CODE_TEST_FINAL = {"OK", "CE", "TLE", "MLE", "OLE", "RE", "IE"}  # S10
+CODE_TEST_FINAL = {"OK", "CE", "TLE", "MLE", "OLE", "RE", "IE"}
 STATE = E2E / ".state.json"  # rejudge したかどうか（wait → verify）
-SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力（S9b）
+SHADOW_JSONL = E2E / ".shadow.jsonl"  # shadow の出力
 # DB の接続先（compose.e2e.yaml の mysql の固定 IP。証明書の SAN もこの IP）。worker と同じく証明書を検証する。
 DB_TLS = "172.30.99.10:3306/mofe?ssl-mode=verify_identity&ssl-ca=/etc/mofe-judge/db-ca.pem"
 # worker のユーザー（手順書の当日 10 と同じ role と権限。パスワードは e2e だけのもの。compose.e2e.yaml の MOFE_DB_URL）
@@ -59,7 +59,7 @@ WORKER_GRANTS = [
     ("SELECT", "testcase_sets"),
     ("SELECT", "testcase_testcase_sets"),
     ("SELECT", "contests"),
-    ("SELECT, UPDATE", "code_tests"),  # S10（deploy.md の 9。手順書の当日 10 には無い）
+    ("SELECT, UPDATE", "code_tests"),  # deploy.md の 9（手順書の当日 10 には無い）
 ]
 # shadow 比較の読み取り専用のユーザー（手順書の当日 10 と同じ SQL。パスワードは e2e だけのもの）
 SHADOW_USER = "mofe_shadow"
@@ -81,7 +81,7 @@ def load():
 
 
 def load_code_tests():
-    """コードテスト（S10）のケース。id は 1 から順に振る。"""
+    """コードテストのケース。id は 1 から順に振る。"""
     with open(E2E / "cases.toml", "rb") as f:
         data = tomllib.load(f)
     code_tests = data.get("code_test", [])
@@ -147,7 +147,7 @@ def seed():
         checker_path = p.get("checker_path")
         if "checker" in p:
             upload(SOURCE_BUCKET, checker_path or DEFAULT_CHECKER_PATH, (E2E / "checkers" / p["checker"]).read_bytes())
-        # インタラクティブ（S12）: interactor を source バケットの interactor_path に置く。
+        # インタラクティブ: interactor を source バケットの interactor_path に置く。
         interactor_path = p.get("interactor_path")
         if "interactor" in p:
             upload(SOURCE_BUCKET, interactor_path, (E2E / "interactors" / p["interactor"]).read_bytes())
@@ -249,7 +249,7 @@ def ran_testcases(sid):
 
 
 def code_test_rows():
-    """コードテスト（S10）の行。出力は HEX で受け取る（mysql -B は改行などをエスケープするため）。"""
+    """コードテストの行。出力は HEX で受け取る（mysql -B は改行などをエスケープするため）。"""
     cols = ["id", "status", "token_null", "judge_worker", "exit_code", "stdout_hex", "stdout_chars",
             "stdout_size", "stderr_hex", "stderr_size", "compile_error", "time", "memory"]
     rs = sql(
@@ -276,29 +276,29 @@ def wait(timeout):
         rs = rows()
         for sid in sorted(pending_rejudge):
             r = rs[sid]
-            # 判定中（トークンあり）で、testcase_results ができ始めたらリジャッジする。
+            # ジャッジ中（トークンあり）で、testcase_results ができ始めたらリジャッジする。
             if r[3] == "0" and int(r[5]) >= 1:
                 rejudge(sid)
                 pending_rejudge.discard(sid)
                 state["rejudged"].append(sid)
                 STATE.write_text(json.dumps(state))
-                print(f"wait: 提出 {sid} を判定中にリジャッジした（testcase_results {r[5]} 件の時点）")
+                print(f"wait: 提出 {sid} をジャッジ中にリジャッジした（testcase_results {r[5]} 件の時点）")
         done = [r for r in rs.values() if r[1] in FINAL and r[3] == "1"]
         ct_done = [r for r in code_test_rows().values() if r["status"] in CODE_TEST_FINAL and r["token_null"] == "1"]
         if len(done) == len(cases) and len(ct_done) == len(code_tests) and not pending_rejudge:
-            print(f"wait: 全 {len(cases)} 件の判定と {len(code_tests)} 件のコードテストが終わった")
+            print(f"wait: 全 {len(cases)} 件のジャッジと {len(code_tests)} 件のコードテストが終わった")
             return
         time.sleep(0.2)
     rs = rows()
     cts = code_test_rows()
     sys.exit(
-        "wait: 時間切れ。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items())
+        "wait: タイムアウト。" + ", ".join(f"{sid}:{r[1]}" for sid, r in rs.items())
         + "。コードテスト " + ", ".join(f"{i}:{r['status']}" for i, r in cts.items())
     )
 
 
 def check_outputs(c):
-    """testcase_results.outputs と、fake-gcs に保存された中身を確かめる（S7b）。問題点のリストを返す。"""
+    """testcase_results.outputs と、fake-gcs に保存された中身を確かめる。問題点のリストを返す。"""
     got = sql(
         "SELECT t.name, IFNULL(r.outputs, 'NULL') FROM testcase_results r"
         f" JOIN testcases t ON t.id = r.testcase_id WHERE r.submission_id = {c['id']} ORDER BY t.id"
@@ -353,8 +353,8 @@ def message_text(msg):
 
 
 def check_notifications(problems, cases, code_tests):
-    """IE の通知（S7c、S10）: notify = true の提出とコードテストがちょうど1回ずつ出てきて、ほかは出てこない。
-    (問題点のリスト, 表に出す行) を返す。通知は判定の後に送られるので、少し待つ。"""
+    """IE の通知: notify = true の提出とコードテストがちょうど1回ずつ出てきて、ほかは出てこない。
+    (問題点のリスト, 表に出す行) を返す。通知はジャッジの後に送られるので、少し待つ。"""
     want = {c["id"]: c for c in cases if c.get("notify")}
     want_ct = {c["id"]: c for c in code_tests if c.get("notify")}
 
@@ -400,7 +400,7 @@ def check_notifications(problems, cases, code_tests):
                 problems_found.append(f"{e['title']}: リンクがある（{e['url']}）")
     for msg in got["discord"]:
         if "詰まり" in message_text(msg) or "詰まって" in message_text(msg):
-            problems_found.append("判定待ちの詰まりの通知が届いた")
+            problems_found.append("ジャッジ待ちの詰まりの通知が届いた")
         if msg.get("allowed_mentions") != {"parse": []}:
             problems_found.append(f"allowed_mentions: {msg.get('allowed_mentions')}")
     lines = [f"Discord の通知: {len(got['discord'])} 通、Healthchecks.io の ping: {got['pings']} 回"]
@@ -423,7 +423,7 @@ def verify():
     state = json.loads(STATE.read_text()) if STATE.exists() else {"rejudged": []}
     rs = rows()
     lines = [
-        "| ケース | 言語 | 期待 | 結果 | point | 件数 | 時間 ms | メモリ KB | 判定 |",
+        "| ケース | 言語 | 期待 | 結果 | point | 件数 | 時間 ms | メモリ KB | 確認 |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     ok_all = True
@@ -447,7 +447,7 @@ def verify():
                 notes.append(f"実行したケース {ran}（期待 {c['ran']}）")
         if c.get("rejudge"):
             if c["id"] in state["rejudged"]:
-                notes.append("判定中にリジャッジ")
+                notes.append("ジャッジ中にリジャッジ")
             else:
                 ok = False
                 notes.append("リジャッジできなかった")
@@ -489,10 +489,10 @@ def verify():
 
 
 def verify_code_tests(code_tests):
-    """コードテスト（S10）の最終結果を期待値と比べる。(すべて一致したか, 表の行) を返す。"""
+    """コードテストの最終結果を期待値と比べる。(すべて一致したか, 表の行) を返す。"""
     rs = code_test_rows()
     lines = [
-        "| コードテスト | 言語 | 期待 | 結果 | exit_code | stdout（文字 / size） | stderr（size） | 時間 ms | メモリ KB | 判定 |",
+        "| コードテスト | 言語 | 期待 | 結果 | exit_code | stdout（文字 / size） | stderr（size） | 時間 ms | メモリ KB | 確認 |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     ok_all = True
@@ -590,7 +590,7 @@ def shadow():
     skipped = sorted(line["id"] for line in lines if line["skip"] is not None)
     errors = [(line["id"], line["error"]) for line in lines if line["error"] is not None]
     if len(judged) != n - len(uncompared):
-        problems.append(f"判定した数 {len(judged)}（IE と TLE ノックアウト以外は {n - len(uncompared)}）")
+        problems.append(f"ジャッジした数 {len(judged)}（IE と TLE ノックアウト以外は {n - len(uncompared)}）")
     if skipped != uncompared:
         problems.append(f"比べない提出 {skipped}（IE の提出は {ie}、TLE ノックアウトは {knockout}）")
     if errors:
@@ -609,10 +609,10 @@ def shadow():
             f.write(f"### shadow（e2e の提出を自分自身と比べる）\n\n{text}\n")
     if problems:
         sys.exit("shadow: " + "、".join(problems))
-    print(f"shadow: 判定 {len(judged)} 件、比べない {len(skipped)} 件（IE、TLE ノックアウト）、「それ以外」0 件、DB は変わっていない")
+    print(f"shadow: ジャッジ {len(judged)} 件、比べない {len(skipped)} 件（IE、TLE ノックアウト）、「それ以外」0 件、DB は変わっていない")
 
 
-# ---- stop と resilience（S9c）: seed の提出の後ろに提出を足して使う ----
+# ---- stop と resilience: seed の提出の後ろに提出を足して使う ----
 
 STOP_TIMEOUT = 25  # 本番の shutdown script と同じ（deploy/gce/shutdown.sh）
 
@@ -657,7 +657,7 @@ def wait_for(pred, timeout, what):
 
 
 def worker_up():
-    """worker が止まっていれば起動し、起動時ベンチマークが終わる（判定を始める）まで待つ。"""
+    """worker が止まっていれば起動し、起動時ベンチマークが終わる（ジャッジを始める）まで待つ。"""
     running = subprocess.run(COMPOSE + ["--profile", "worker", "ps", "--status", "running", "-q", "worker"],
                              capture_output=True, text=True).stdout.strip()
     if running:
@@ -693,7 +693,7 @@ def stop():
         ("長い実行（TL 10 秒の無限ループ）", "tle_busy.cpp", "WIP"),
     ]
     lines = [
-        "| 判定中の段階 | 止めるまでの秒数 | 終了コード | 止めた後 | judge_attempts | 止めた直後の fileId | 起動し直した後 | その後の fileId | 判定 |",
+        "| ジャッジ中の段階 | 止めるまでの秒数 | 終了コード | 止めた後 | judge_attempts | 止めた直後の fileId | 起動し直した後 | その後の fileId | 確認 |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     ok_all = True
@@ -710,10 +710,10 @@ def stop():
         status, token_null, attempts = submission(sid)
         left = len(gojudge_files())
         worker_up()
-        wait_for(lambda: submission(sid)[0] in FINAL and submission(sid)[1], 300, f"{name}: 判定し終える")
+        wait_for(lambda: submission(sid)[0] in FINAL and submission(sid)[1], 300, f"{name}: ジャッジし終える")
         final = submission(sid)[0]
         # 実行中の /run を捨てると、go-judge は提出の stdout（collector の copyOutCached）の fileId を作る
-        # （gojudge-facts.md の S9c）。止めた直後は残ってよく、起動し直した worker が消す。
+        # （gojudge-facts.md の「`/run` の途中で HTTP を切ったとき」）。止めた直後は残ってよく、起動し直した worker が消す。
         left_after = len(gojudge_files())
         ok = took < STOP_TIMEOUT - 1 and code == "0" and status == "WJ" and token_null and left_after == 0
         ok_all &= ok
@@ -721,10 +721,10 @@ def stop():
             f"| {name} | {took:.1f} | {code} | {status}（judge_token {'NULL' if token_null else 'あり'}） | {attempts}"
             f" | {left} | {final} | {left_after} | {'OK' if ok else 'NG'} |"
         )
-    summary("stop（判定中の worker を止める。Spot の回収の再現）", "\n".join(lines))
+    summary("stop（ジャッジ中の worker を止める。Spot の回収の再現）", "\n".join(lines))
     if not ok_all:
         sys.exit("stop: 期待と違う")
-    print("stop: どちらも判定待ちに戻り、起動し直した後に判定し終えた")
+    print("stop: どちらもジャッジ待ちに戻り、起動し直した後にジャッジし終えた")
 
 
 def resilience():
@@ -732,7 +732,7 @@ def resilience():
     aplusb = problems["aplusb"]
     sql(f"UPDATE problems SET execution_time_limit = 1000 WHERE id = {aplusb['id']};")
     lines = [
-        "| DB に起きたこと | 提出 | 戻ってから判定し終えるまでの秒数 | 結果 | heartbeat の ago | 判定 |",
+        "| DB に起きたこと | 提出 | 戻ってからジャッジし終えるまでの秒数 | 結果 | heartbeat の ago | 確認 |",
         "|---|---|---|---|---|---|",
     ]
     ok_all = True
@@ -742,7 +742,7 @@ def resilience():
         nonlocal ok_all
         sids = [add_submission(aplusb, "cpp23", "slow_compile.cpp")]
         sids += [add_submission(aplusb, "cpp23", "ac.cpp") for _ in range(4)]
-        wait_for(lambda: not submission(sids[0])[1], 120, f"{name}: 判定が始まる")
+        wait_for(lambda: not submission(sids[0])[1], 120, f"{name}: ジャッジが始まる")
         time.sleep(2)
         disturb()
         back = time.time()
@@ -788,9 +788,9 @@ def resilience():
                             "alpine:3", "sh", "-c", script], check=True, capture_output=True, text=True)
         print(f"resilience: 捨てる接続 {len(r.stdout.split())} 本: {' '.join(r.stdout.split())}")
 
-    trial("判定中に再起動（docker compose restart）", restart)
-    trial("判定中に 60 秒止める（docker compose pause）", pause)
-    trial("判定中に、その時点の接続を黙って捨てる（iptables）", drop_existing)
+    trial("ジャッジ中に再起動（docker compose restart）", restart)
+    trial("ジャッジ中に 60 秒止める（docker compose pause）", pause)
+    trial("ジャッジ中に、その時点の接続を黙って捨てる（iptables）", drop_existing)
     logs = subprocess.run(COMPOSE + ["--profile", "worker", "logs", "--no-color", "worker"],
                           capture_output=True, text=True).stdout
     timeouts = logs.count("で終わらない")
@@ -799,7 +799,7 @@ def resilience():
     summary("resilience（DB の再起動と、応答しない DB）", "\n".join(lines))
     if not ok_all:
         sys.exit("resilience: 期待と違う")
-    print("resilience: どちらも判定し終え、heartbeat が戻った")
+    print("resilience: どちらもジャッジし終え、heartbeat が戻った")
 
 
 def webhook(port):

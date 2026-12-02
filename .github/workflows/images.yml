@@ -1,8 +1,8 @@
-# 本番イメージ（GCC toolchain、sandbox）を x86_64 でビルドして GHCR に push し、sandbox で smoke --all を回す（S3、S4）。
+# 本番イメージ（GCC toolchain、sandbox）を x86_64 でビルドして GHCR に push し、sandbox で smoke --all を回す。
 # - gcc: images/gcc が変わったとき、または手動（build_gcc）。ビルドが長いので普段は動かさない。
 # - sandbox: 毎回（push・タグ sandbox-*・手動）。タグは <YYMM> と sha-<短い sha>。
 # - smoke: いまビルドした sandbox（sha タグ）を privileged で起動し、worker の smoke を実行する。
-# workflow_dispatch は既定ブランチにこのファイルが無いと使えないので、feature/go-judge への push でも動かす（decisions.md）。
+# workflow_dispatch はデフォルトブランチにこのファイルが無いと使えないので、feature/go-judge への push でも動かす（decisions.md）。
 name: images
 on:
   workflow_dispatch:
@@ -42,7 +42,7 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
-          # 既定は既定ブランチ（main）との比較で、feature/go-judge では毎回 gcc が変わったことになる。
+          # デフォルトはデフォルトブランチ（main）との比較で、feature/go-judge では毎回 gcc が変わったことになる。
           # 同じブランチを指すと、push の前のコミットとの比較になる。
           base: ${{ github.ref_name }}
           filters: |
@@ -179,7 +179,7 @@ jobs:
       - name: Sandbox logs
         if: always()
         run: docker logs sandbox 2>&1 | tail -50
-      # smoke が落ちたときだけ、seccomp を「止めずに記録する」版で動かし直し、止められていた syscall を出す。
+      # smoke が落ちたときだけ、seccomp を「止めずに記録する」プロファイルで動かし直し、止められていた syscall を出す。
       - name: Seccomp audit
         if: failure() && steps.smoke.outcome == 'failure'
         run: |
@@ -202,7 +202,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: smoke-s4
+          name: smoke
           path: |
             smoke.txt
             smoke-audit.txt

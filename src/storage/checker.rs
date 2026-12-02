@@ -2,7 +2,7 @@
 
 use sha2::{Digest, Sha256};
 
-/// `sha256(source ‖ toolchain)` の16進。`toolchain` は S7 で GCC のバージョンなどを渡す。
+/// `sha256(source ‖ toolchain)` の16進。`toolchain` はコンパイラのバージョン（`[testlib] version` の出力）。
 /// 境界があいまいにならないよう、source の長さを先に混ぜる。
 pub fn checker_key(source: &[u8], toolchain: &str) -> String {
     let mut h = Sha256::new();

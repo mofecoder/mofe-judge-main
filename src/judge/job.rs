@@ -1,6 +1,5 @@
-//! ジョブの種類と結果の書き先（詳細設計 ②-8）。
-//!
-//! S7 は提出（submissions）だけ。S10 のコードテスト（code_tests）の書き先は `judge::code_test::CodeTestReporter`。
+//! 結果の書き先。提出は [`SubmissionReporter`]、コードテストは [`CodeTestDbReporter`]
+//! （`judge::code_test::CodeTestReporter` の実装）。
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -19,7 +18,7 @@ use crate::text::{to_utf8mb3, truncate_bytes};
 /// compile_error の上限（MySQL の TEXT は 65,535 バイト）。
 pub const COMPILE_ERROR_MAX: usize = 65_535;
 
-/// 判定の途中の段階。
+/// ジャッジの途中の段階。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     /// 準備とコンパイル（CP）
@@ -34,9 +33,9 @@ pub enum Stage {
     reason = "この crate の中でだけ実装し、具体的な型で呼ぶので Send は推論で決まる"
 )]
 pub trait Reporter {
-    /// 判定の段階（CP、WIP）。
+    /// ジャッジの段階（CP、WIP）。
     async fn stage(&mut self, stage: Stage) -> Result<(), JudgeError>;
-    /// ケース1件の結果と、保存する出力（デバッグ提出のときだけ。S7b）。
+    /// ケース1件の結果と、保存する出力（デバッグ提出のときだけ）。
     async fn testcase(
         &mut self,
         case: &Case,
@@ -57,7 +56,7 @@ pub struct SubmissionReporter<'a> {
     lease: &'a Lease,
     sets: Vec<TestcaseSet>,
     outputs: Option<&'a OutputStore>,
-    /// 最終結果が IE で解放したときの理由（S7c の通知用）
+    /// 最終結果が IE で解放したときの理由（通知に使う）
     internal_error: Option<String>,
 }
 
@@ -83,7 +82,7 @@ impl<'a> SubmissionReporter<'a> {
     }
 
     /// 出力を保存し、`testcase_results.outputs` の JSON を返す。保存できなかったストリームは
-    /// `error` を書いて続ける（判定には影響させない）。保存先が無いか、出力が無ければ None。
+    /// `error` を書いて続ける（ジャッジ結果には影響させない）。保存先が無いか、出力が無ければ None。
     async fn save_outputs(&self, testcase_id: i64, outputs: &[Captured]) -> Option<String> {
         if outputs.is_empty() {
             return None;
@@ -218,7 +217,7 @@ impl Reporter for SubmissionReporter<'_> {
     }
 }
 
-/// code_tests に書く（S10）。
+/// code_tests に書く。
 pub struct CodeTestDbReporter<'a> {
     db: &'a Db,
     lease: &'a Lease,

@@ -1,4 +1,4 @@
-//! S1 で保存した go-judge の実際のレスポンス（tests/fixtures/gojudge/）を読めること。
+//! gojudge-facts.md の確認で保存した go-judge の実際のレスポンス（tests/fixtures/gojudge/）を読めること。
 
 use mofe_judge_worker::gojudge::{RunResult, Status, Version};
 
@@ -161,8 +161,8 @@ fn interactive_pipe_re() {
     assert_eq!(inter.files["stderr"], "wrong answer unexpected EOF\n");
 }
 
-/// S12: 本番と同じ形（`./itr in.txt out.txt ans.txt`、tout は `copyOut: ["out.txt?"]` と
-/// `copyOutMax` 64 KiB）で確かめた結果（gojudge-facts.md の S12）。
+/// インタラクティブ: 本番と同じ形（`./itr in.txt out.txt ans.txt`、tout は `copyOut: ["out.txt?"]` と
+/// `copyOutMax` 64 KiB）で確かめた結果（gojudge-facts.md の「インタラクティブ」）。
 #[test]
 fn interactive_s12() {
     // tout は files の out.txt に入る。
@@ -215,7 +215,7 @@ fn interactive_s12() {
     let (sub, _) = two("interactive_s12_proxy_max.json");
     assert_eq!(sub.files["to_interactor"], "? 500\n? 750\n? 87");
     assert!(sub.file_error.is_empty());
-    // proxy は判定を変える: interactor が先に終わっても SIGPIPE にならず TLE。
+    // proxy はジャッジ結果を変える: interactor が先に終わっても SIGPIPE にならず TLE。
     let (sub, _) = two("interactive_s12_proxy_early_flood.json");
     assert_eq!(sub.status, Status::TimeLimitExceeded);
 }
@@ -231,7 +231,7 @@ fn every_fixture_is_covered() {
     assert_eq!(n, 45);
 }
 
-/// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る（S7 の後のレビュー）。
+/// collector が上限を超えても、プロセスは最後まで動き、fileError に名前が出る。
 #[test]
 fn collector_exceeded() {
     let r = one("compile_output_limit_exceeded_with_artifact.json");
@@ -263,7 +263,7 @@ fn collector_exceeded() {
     );
 }
 
-/// デバッグ提出（S7b）: stderr の collector の max を 1 MiB にしたときと、異常終了のときも
+/// デバッグ提出: stderr の collector の max を 1 MiB にしたときと、異常終了のときも
 /// stdout の fileId と stderr が返る。UTF-8 でない stderr のバイトは U+FFFD になる。
 #[test]
 fn capture_outputs() {
@@ -319,7 +319,7 @@ fn pipe_request_round_trip() {
     assert_eq!(back, orig);
 }
 
-/// コードテスト（S10）: stdout と stderr（`pipe: true`）の両方を copyOutCached にした結果。
+/// コードテスト: stdout と stderr（`pipe: true`）の両方を copyOutCached にした結果。
 #[test]
 fn code_test_outputs() {
     for name in [

@@ -1,9 +1,8 @@
 # 本番のサンドボックス（go-judge + 言語のツールチェーン）。linux/amd64 専用。
 #   タグ: ghcr.io/mofecoder/mofe-judge-sandbox:<YYMM>
-# S3: GCC（C、C++、Fortran）、AC Library、testlib。S4: 残りの 15 言語。
 # worker はパスを知らない: コマンドと env は languages.toml、ライブラリのパスは /etc/ld.so.conf.d に置く。
 #
-# 言語ごとの stage で /opt/<言語> を作り、最後の stage へ COPY する。版はすべて ARG（decisions.md に記録）。
+# 言語ごとの stage で /opt/<言語> を作り、最後の stage へ COPY する。バージョンはすべて ARG。
 # 各 stage の最後で --version などを実行して、壊れたツールチェーンを入れないようにする。
 # 1つの stage だけ試す: docker buildx build --platform linux/amd64 --target <stage> images/sandbox
 ARG GOJUDGE_VERSION=v1.14.2
@@ -103,7 +102,7 @@ RUN mkdir /opt/dotnet \
     | tar -xz -C /opt/dotnet \
  && /opt/dotnet/dotnet --version
 # サンドボックスの作業ディレクトリと同じ /w で restore する（obj/project.assets.json が /w/Main.csproj を指す）。
-# 雛形は restore 直後の Main.csproj と obj/ だけ。試しの publish はそのあとで行い、雛形には入れない。
+# テンプレートは restore 直後の Main.csproj と obj/ だけ。試しの publish はそのあとで行い、テンプレートには入れない。
 WORKDIR /w
 COPY csharp/Main.csproj /w/Main.csproj
 RUN /opt/dotnet/dotnet restore \
@@ -231,8 +230,8 @@ RUN echo /opt/gcc/lib64 > /etc/ld.so.conf.d/00-gcc.conf && ldconfig \
  && echo '2 3 + p' | dc
 
 COPY mount.yaml /opt/mount.yaml
-# seccomp: go-judge の既定（moby.yaml）に、Java、.NET、Crystal が使う syscall を足したもの（seccomp.yaml の先頭を参照）。
-# seccomp-audit.yaml は止める代わりに記録する版（調べるときだけ -seccomp-conf=/opt/seccomp-audit.yaml で起動する）。
+# seccomp: go-judge のデフォルト（moby.yaml）に、Java、.NET、Crystal が使う syscall を足したもの（seccomp.yaml の先頭を参照）。
+# seccomp-audit.yaml は止める代わりに記録するプロファイル（調べるときだけ -seccomp-conf=/opt/seccomp-audit.yaml で起動する）。
 COPY seccomp.yaml /opt/seccomp.yaml
 RUN sed 's/^default_action: errno$/default_action: log/' /opt/seccomp.yaml > /opt/seccomp-audit.yaml \
  && grep -q '^default_action: log$' /opt/seccomp-audit.yaml

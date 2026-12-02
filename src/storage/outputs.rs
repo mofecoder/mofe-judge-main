@@ -1,4 +1,4 @@
-//! デバッグ提出の出力の保存先（S7b）。GCS の専用バケット（lifecycle で3日で消える）。
+//! デバッグ提出の出力の保存先。GCS の専用バケット（lifecycle で3日で消える）。
 //! R2 などに替えるときは、ここだけを直す。
 
 use bytes::Bytes;
@@ -6,6 +6,7 @@ use bytes::Bytes;
 use super::{Gcs, GcsError};
 use crate::config::GcsConfig;
 
+/// デバッグ提出の出力の保存先（GCS の出力のバケット）。
 pub struct OutputStore {
     gcs: Gcs,
     bucket: String,
