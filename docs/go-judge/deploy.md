@@ -197,8 +197,32 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 5. 確かめる: 画面から Hello World（OK、exit_code 0）と無限ループ（TLE）が動く。worker のログに IE が無い。
 
 ## 10. インタラクティブ（S12）のデプロイ
-ユーザーの確認を取って行う。順番を守る（**S12 の worker は `problems.judge_type` と `interactor_path` が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。決めたことは decisions.md の「インタラクティブ（S12）」。
-1. backend の migration（`problems.judge_type`、`problems.interactor_path`。backend の feature/go-judge のデプロイで `bin/rails db:migrate`）。worker の DB の権限は今のまま（problems の SELECT）。
-2. 新しい worker のイメージ（S12 の後のタグ。PROGRESS.md）に入れ替える（8 の「更新」。judge-1 と judge-2 の両方）。
-3. backend の API と frontend の画面を出す。並行運用（段階 3）のあいだは、インタラクティブの問題に旧ジャッジの言語で提出できない（backend が 422 にする）。
-4. 確かめる: テスト用の問題を interactive にして interactor を上げ、AC と WA（または TLE）の提出が期待どおりになる。worker のログに IE が無い。
+ユーザーの確認を取って行う。順番を守る（**S12 の worker は `problems.judge_type` と `interactor_path` が無いと問題の SELECT で失敗する**ので、migration より先に入れ替えない。入れ替え前の worker は列を読まないので、migration だけ先に当てるのは構わない）。決めたことは decisions.md の「インタラクティブ（S12）」。worker の DB の権限は今のまま（problems の SELECT）。新しい台を足すときの手順は Claude Docs の「新しい worker（ジャッジサーバ）のセットアップ」（https://claude.ai/artifact/3uFQjDVDZC2kduprZ7vED4 ）。
+
+1. **backend**（`ssh -t cafecoder-back`。`/srv/cafecoder-back`、systemd の `mofe-backend`。`.env.production` は root しか読めない）: feature/go-judge の 51c844d（migration は 033adeb の `20261202120000_add_interactive_to_problems.rb`）。
+   ```sh
+   cd /srv/cafecoder-back && git pull --ff-only origin feature/go-judge && git log --oneline -1   # 51c844d
+   mkdir -p ~/tmp && TMPDIR=~/tmp bundle install -j3     # Gemfile は変わっていない
+   # サービスと同じ環境で migration を流す（いつもの流し方があればそれでよい）
+   sudo systemd-run --wait --pty --uid=cafecoder --working-directory=/srv/cafecoder-back \
+     -p EnvironmentFile=/srv/cafecoder-back/.env.production -E RAILS_ENV=production -E HOME=/home/cafecoder \
+     /home/cafecoder/.rbenv/shims/bundle exec rails db:migrate
+   sudo systemctl restart mofe-backend && systemctl is-active mofe-backend
+   sudo mysql mofe_production -e "SHOW COLUMNS FROM problems WHERE Field IN ('judge_type','interactor_path')"
+   ```
+   既存の問題は `judge_type = 'batch'` になる。backend はこの時点で、インタラクティブの問題への旧ジャッジの言語の提出とリジャッジを 422 にする。
+2. **judge-1**（`ssh -t mofe-judge1`。今は `WORKER_TAG=sha-71998ce`）: Healthchecks.io の judge-1 を一時停止してから。
+   ```sh
+   cd /opt/mofe-judge
+   sudo sed -i 's/^WORKER_TAG=.*/WORKER_TAG=sha-35ce0e2/' .env && grep WORKER_TAG .env
+   sudo docker compose pull worker && sudo docker compose up -d worker
+   sudo docker compose logs --since 3m worker | grep -E 'worker を起動した|bench_ms|ERROR'
+   ```
+3. **judge-2**: 止めてあるなら、次に起動したときに 2 と同じ入れ替えをする（起動した直後に古いイメージが列を読まずに動くのは構わない）。動いているなら今 2 と同じことをする。
+4. **確かめる**（cafecoder-back）:
+   ```sh
+   sudo mysql mofe_production -e "SELECT id, image_tag, bench_ms, accepting, heartbeat_at FROM judge_workers"
+   ```
+   judge-1 の `image_tag` が `worker:sha-35ce0e2+sandbox:sha-d184f42`、`heartbeat_at` が進む、Healthchecks.io が up、worker のログに IE が無い。ふつうの提出（新しい言語）が AC になる。
+5. **frontend**: 別のセッションの実装（`docs/go-judge/Claude outputs/interactive-frontend-prompt.md`）が終わってから出す。出すまでは問題の判定方式を画面から変えられないだけ（API では変えられる）。
+6. **frontend を出した後に確かめる**: テスト用の問題を interactive にして interactor（例: `tests/e2e/interactors/guess.cpp`、テストケースは `tests/e2e/problems/guess/`）を上げ、AC（`tests/e2e/sources/guess_ac.cpp`）と TLE（`guess_noflush.cpp`）が期待どおりになる。旧ジャッジの言語で提出すると 422。
