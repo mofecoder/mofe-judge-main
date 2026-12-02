@@ -237,7 +237,7 @@ key = "swift"
 name = "Swift (6.4.3)"
 mime = "text/x-swift"
 source = "Main.swift"
-compile = ["/opt/swift/usr/bin/swiftc", "-O", "-DONLINE_JUDGE", "-module-cache-path", "/tmp/swift-module-cache", "Main.swift", "-o", "Main"]
+compile = ["/opt/swift/usr/bin/swiftc", "-O", "-DONLINE_JUDGE", "-module-cache-path", "/tmp/swift-module-cache", "-Xclang-linker", "--gcc-toolchain=/opt/gcc", "Main.swift", "-o", "Main"]
 artifacts = ["Main"]
 run = ["./Main"]
 env = ["PATH=/opt/swift/usr/bin:/usr/bin:/bin", "TMPDIR=/tmp"]

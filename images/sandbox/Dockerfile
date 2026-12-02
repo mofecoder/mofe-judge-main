@@ -226,11 +226,14 @@ RUN PATH=/opt/node/bin:$PATH npm ci --no-audit --no-fund \
 
 # ---- Swift（swift.org の debian13 の tarball）----
 # ジャッジに要らないもの（lldb、sourcekit-lsp、docc、SwiftPM、clangd、Embedded Swift、静的リンク用の標準ライブラリ）は消す（decisions.md の「言語」）。
-FROM build AS swift
+# 自己テストは最後のイメージと同じ条件（システムの gcc は無く、crt と libgcc は /opt/gcc）で行う。
+FROM fetch AS swift
 ARG SWIFT_VERSION=6.4.3
+COPY --from=gcc /opt/gcc /opt/gcc
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libcurl4t64 libedit2 libsqlite3-0 libxml2 libncurses6 libz3-4 tzdata uuid-dev \
+ && apt-get install -y --no-install-recommends binutils libc6-dev libcurl4t64 libedit2 libsqlite3-0 libxml2 libncurses6 libz3-4 tzdata \
  && rm -rf /var/lib/apt/lists/* \
+ && echo /opt/gcc/lib64 > /etc/ld.so.conf.d/00-gcc.conf && ldconfig \
  && mkdir /opt/swift \
  && curl -fsSL "https://download.swift.org/swift-${SWIFT_VERSION}-release/debian13/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-debian13.tar.gz" \
     | tar -xz -C /opt/swift --strip-components=1 \
@@ -243,7 +246,7 @@ RUN apt-get update \
       share/doc share/docc share/man share/swift/features.json \
  && du -sh /opt/swift \
  && cd /tmp && printf 'import Foundation\nprint(String(format: "%%d", 1 + 2))\n' > Main.swift \
- && /opt/swift/usr/bin/swiftc -O -DONLINE_JUDGE Main.swift -o Main \
+ && /opt/swift/usr/bin/swiftc -O -DONLINE_JUDGE -Xclang-linker --gcc-toolchain=/opt/gcc Main.swift -o Main \
  && ./Main && ldd ./Main && ldd /opt/swift/usr/bin/swift-frontend \
  && rm -f Main Main.swift
 
