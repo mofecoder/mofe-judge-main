@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`\n                 FROM problems WHERE id = ?",
+  "query": "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`,\n                        judge_type, interactor_path\n                 FROM problems WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -66,6 +66,38 @@
             "name": "tle_knockout"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "judge_type",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "judge_type"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "interactor_path",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "collation": 255,
+          "max_size": 1020
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "interactor_path"
+          }
+        }
       }
     ],
     "parameters": {
@@ -75,8 +107,10 @@
       true,
       false,
       true,
+      true,
+      false,
       true
     ]
   },
-  "hash": "ddf1096973273a7ca2263a9005f3aff45ffc877b96b73c7f44ca795492267e40"
+  "hash": "4097d3dd5219029c8df8c45cf053df06c32cb6c0d7b034ea31850c3fde839af7"
 }

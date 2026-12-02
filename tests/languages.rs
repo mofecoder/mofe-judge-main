@@ -326,6 +326,65 @@ fn cpp23_code_test_request() {
     );
 }
 
+/// インタラクティブ（S12）: cmd 0 が提出、cmd 1 が interactor。stdin と stdout はパイプでつなぐ。
+#[test]
+fn cpp23_interactive_request() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("cpp23").unwrap();
+    let ids = BTreeMap::from([("Main".to_string(), "FID".to_string())]);
+    let interactor_copy_in = BTreeMap::from([
+        ("interactor".to_string(), CmdFile::src("/cache/checker/abc")),
+        ("in.txt".to_string(), CmdFile::src("/cache/tc/u/01.in")),
+        ("ans.txt".to_string(), CmdFile::src("/cache/tc/u/01.out")),
+    ]);
+    let req = request::interactive_run(
+        lang,
+        request::run_copy_in(lang, "ignored", &ids),
+        request::RunLimits {
+            time_limit_ms: 2000,
+            memory_limit: request::DEFAULT_MEMORY_LIMIT,
+        },
+        Some("3"),
+        interactor_copy_in,
+        Some("3"),
+    );
+    assert_eq!(
+        serde_json::to_value(&req).unwrap(),
+        json!({"cmd": [{
+            "args": ["./Main"],
+            "env": ["PATH=/opt/gcc/bin:/usr/bin:/bin", "HOME=/w"],
+            "files": [null, null, {"name": "stderr", "max": 4096, "pipe": true}],
+            "cpuLimit": 2200000000u64, "clockLimit": 3000000000u64,
+            "memoryLimit": 1048576000u64, "stackLimit": 1048576000u64, "procLimit": 32,
+            "cpuSetLimit": "3",
+            "copyIn": {"Main": {"fileId": "FID"}},
+            "copyOut": ["stderr"],
+        }, {
+            "args": ["./interactor", "in.txt", "out.txt", "ans.txt"],
+            "env": ["PATH=/usr/bin:/bin", "HOME=/w"],
+            "files": [null, null, {"name": "stderr", "max": 65536}],
+            "cpuLimit": 10000000000u64, "clockLimit": 20000000000u64,
+            "memoryLimit": 1073741824u64, "stackLimit": 1073741824u64, "procLimit": 1,
+            "cpuSetLimit": "3",
+            "copyIn": {
+                "interactor": {"src": "/cache/checker/abc"},
+                "in.txt": {"src": "/cache/tc/u/01.in"},
+                "ans.txt": {"src": "/cache/tc/u/01.out"},
+            },
+            "copyOut": ["stderr", "out.txt?"],
+            "copyOutMax": 65536,
+        }],
+        "pipeMapping": [
+            {"in": {"index": 0, "fd": 1}, "out": {"index": 1, "fd": 0}},
+            {"in": {"index": 1, "fd": 1}, "out": {"index": 0, "fd": 0}},
+        ]})
+    );
+    // user_stderr を保存するときは提出の stderr だけを上げる（interactor は 64 KiB のまま）。
+    let v = serde_json::to_value(request::with_stderr_max(req, 1 << 20)).unwrap();
+    assert_eq!(v["cmd"][0]["files"][2]["max"], 1 << 20);
+    assert_eq!(v["cmd"][1]["files"][2]["max"], 65536);
+}
+
 #[test]
 fn python_has_no_compile_and_copies_source() {
     let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();

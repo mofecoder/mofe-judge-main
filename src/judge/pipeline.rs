@@ -13,11 +13,11 @@ use super::capture::Capture;
 use super::code_test;
 use super::job::{CodeTestDbReporter, Reporter, Stage, SubmissionReporter};
 use super::knockout::{self, Knockout};
-use super::method::{Batch, Case, CaseContext, CaseResult, JudgeMethod};
+use super::method::{Batch, Case, CaseContext, CaseResult, Interactive, JudgeMethod};
 use super::program;
 use super::runner::{Cancel, CancelReason, JudgeError, Runner};
 use super::status::{CompileOutcome, JudgeStatus, compile_outcome};
-use crate::db::{CodeTestJob, Db, DbError, Lease, Problem, SubmissionJob, Verdict};
+use crate::db::{CodeTestJob, Db, DbError, JudgeType, Lease, Problem, SubmissionJob, Verdict};
 use crate::gojudge::{Client, CmdFile};
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
@@ -402,18 +402,25 @@ pub async fn prepare_plan<'a>(
     })
 }
 
-/// 問題から判定方式を作る。S7 ではすべて Batch（S12 で judge_type を見る）。
+/// 問題から判定方式を作る。`judge_type` が batch なら checker、interactive なら interactor を
+/// コンパイルする（どちらも同じキャッシュ。S12）。
 async fn method_for(
     judge: &Judge,
     runner: &Runner,
     problem: &Problem,
     cpu: &str,
 ) -> Result<JudgeMethod, JudgeError> {
-    let source = judge
-        .gcs
-        .get(&judge.source_bucket, &problem.checker_path, None)
-        .await?;
-    let checker = program::ensure_program(
+    let path = match problem.judge_type {
+        JudgeType::Batch => &problem.checker_path,
+        JudgeType::Interactive => problem.interactor_path.as_ref().ok_or_else(|| {
+            JudgeError::Fatal(format!(
+                "インタラクティブの問題（uuid {}）に interactor が無い",
+                problem.uuid
+            ))
+        })?,
+    };
+    let source = judge.gcs.get(&judge.source_bucket, path, None).await?;
+    let program = program::ensure_program(
         runner,
         &judge.cache,
         &judge.testlib,
@@ -422,7 +429,12 @@ async fn method_for(
         Some(cpu),
     )
     .await?;
-    Ok(JudgeMethod::Batch(Batch { checker }))
+    Ok(match problem.judge_type {
+        JudgeType::Batch => JudgeMethod::Batch(Batch { checker: program }),
+        JudgeType::Interactive => JudgeMethod::Interactive(Interactive {
+            interactor: program,
+        }),
+    })
 }
 
 /// コンパイルの結果。

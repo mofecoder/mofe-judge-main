@@ -10,21 +10,26 @@ use bytes::Bytes;
 use serde::Serialize;
 
 /// 保存するストリーム。名前は GCS のオブジェクト名と `testcase_results.outputs` のキーに使う。
-/// S12 で `InteractorStdout`、`InteractorStderr` を足す。
+/// インタラクティブ（S12）では `user_stdout` と checker のストリームは無く、`interactor_stdout` は
+/// interactor の tout（out.txt。interactor の本当の stdout は提出へのパイプなので取れない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Stream {
     UserStdout,
     UserStderr,
     CheckerStdout,
     CheckerStderr,
+    InteractorStdout,
+    InteractorStderr,
 }
 
 impl Stream {
-    pub const ALL: [Stream; 4] = [
+    pub const ALL: [Stream; 6] = [
         Self::UserStdout,
         Self::UserStderr,
         Self::CheckerStdout,
         Self::CheckerStderr,
+        Self::InteractorStdout,
+        Self::InteractorStderr,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -33,6 +38,8 @@ impl Stream {
             Self::UserStderr => "user_stderr",
             Self::CheckerStdout => "checker_stdout",
             Self::CheckerStderr => "checker_stderr",
+            Self::InteractorStdout => "interactor_stdout",
+            Self::InteractorStderr => "interactor_stderr",
         }
     }
 }
@@ -194,7 +201,9 @@ mod tests {
                 "user_stdout",
                 "user_stderr",
                 "checker_stdout",
-                "checker_stderr"
+                "checker_stderr",
+                "interactor_stdout",
+                "interactor_stderr"
             ]
         );
     }

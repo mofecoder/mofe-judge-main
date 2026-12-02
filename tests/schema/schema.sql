@@ -1,6 +1,7 @@
 -- 仮: backend の開発 DB（schema_migrations の最新 20261128120000）を mysql:8.4 で CONVERT TO してから tools/dump-schema.sh で作った。
 -- 本番の dump が取れたら tools/dump-schema.sh --from で差し替える。
 -- problems.tle_knockout と submissions.tle_knockout（TLE ノックアウト）は backend の migration の前に手で足した（decisions.md の「TLE ノックアウト」）。
+-- problems.judge_type と problems.interactor_path（インタラクティブ）も backend の migration の前に手で足した（decisions.md の「インタラクティブ（S12）」）。
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
 /*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
@@ -216,6 +217,8 @@ CREATE TABLE `problems` (
   `updated_at` datetime(6) NOT NULL,
   `deleted_at` datetime(6) DEFAULT NULL,
   `tle_knockout` tinyint(1) DEFAULT NULL,
+  `judge_type` varchar(255) NOT NULL DEFAULT 'batch',
+  `interactor_path` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `index_problems_on_slug` (`slug`),
   KEY `index_problems_on_contest_id` (`contest_id`),

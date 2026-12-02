@@ -22,7 +22,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPoolOptions};
 
 pub use acquire::{AcquireOutcome, CodeTestJob, Job, SubmissionJob};
 pub use lease::{CodeTestVerdict, Verdict};
-pub use problem::{DEFAULT_CHECKER_PATH, Problem, Testcase};
+pub use problem::{DEFAULT_CHECKER_PATH, JudgeType, Problem, Testcase};
 pub use results::NewTestcaseResult;
 pub use shadow::{ShadowSubmission, ShadowTestcaseResult};
 pub use worker::WorkerInfo;

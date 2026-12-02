@@ -8,6 +8,25 @@ use crate::judge::scoring::{AggregateType, TestcaseSet};
 /// `problems.checker_path` が NULL のときの checker（source バケット内のパス）。
 pub const DEFAULT_CHECKER_PATH: &str = "checker_sources/wcmp.cpp";
 
+/// `problems.judge_type`（S12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JudgeType {
+    /// 通常の問題（checker で判定する）
+    Batch,
+    /// 提出と interactor をパイプでつなぐ
+    Interactive,
+}
+
+impl JudgeType {
+    pub fn from_db(s: &str) -> Option<Self> {
+        match s {
+            "batch" => Some(Self::Batch),
+            "interactive" => Some(Self::Interactive),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub uuid: String,
@@ -16,6 +35,9 @@ pub struct Problem {
     pub checker_path: String,
     /// TLE ノックアウトを使えるか（NULL は既定。`judge::knockout::enabled`）
     pub tle_knockout: Option<bool>,
+    pub judge_type: JudgeType,
+    /// interactor のソース（source バケット内のパス。空文字は None）
+    pub interactor_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +50,8 @@ impl Db {
     pub async fn problem(&self, problem_id: i64) -> Result<Problem> {
         super::timed(async {
             let row = sqlx::query!(
-                "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`
+                "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`,
+                        judge_type, interactor_path
                  FROM problems WHERE id = ?",
                 problem_id
             )
@@ -44,6 +67,14 @@ impl Db {
                     .filter(|p| !p.is_empty())
                     .unwrap_or_else(|| DEFAULT_CHECKER_PATH.into()),
                 tle_knockout: row.tle_knockout,
+                // 知らない値は IE にする（backend が新しい方式を足したのに worker が古いとき）。
+                judge_type: JudgeType::from_db(&row.judge_type).ok_or_else(|| {
+                    DbError::Data(format!(
+                        "problem {problem_id} の judge_type が不明: {}",
+                        row.judge_type
+                    ))
+                })?,
+                interactor_path: row.interactor_path.filter(|p| !p.is_empty()),
             })
         })
         .await

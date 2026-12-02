@@ -61,6 +61,10 @@ pub struct Cmd {
     pub copy_out: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copy_out_cached: Vec<String>,
+    /// copyOut するファイル1つの上限（バイト）。超えると status が File Error になり、
+    /// `fileError` に `CopyOutSizeExceeded`（gojudge-facts.md の S12）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_out_max: Option<u64>,
 }
 
 /// `files` と `copyIn` の要素。go-judge は持っているキーで種類を見分ける。

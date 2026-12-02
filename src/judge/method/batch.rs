@@ -172,7 +172,7 @@ async fn capture_user(
     }
 }
 
-/// 判定用プログラム（checker、S12 の interactor）の stdout と stderr（copyOut で受け取ったもの）。
+/// checker の stdout と stderr（copyOut で受け取ったもの）。
 fn capture_program(
     cx: &CaseContext<'_>,
     r: &RunResult,

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{Language, Testlib};
-use crate::gojudge::{Cmd, CmdFile, Request};
+use crate::gojudge::{Cmd, CmdFile, PipeMap, Request};
 
 const MS: u64 = 1_000_000;
 const SEC: u64 = 1_000 * MS;
@@ -92,6 +92,7 @@ pub fn compile(
             copy_in: BTreeMap::from([(lang.source.clone(), CmdFile::content(source))]),
             copy_out: vec!["stdout".into(), "stderr".into()],
             copy_out_cached: lang.artifacts.clone(),
+            copy_out_max: None,
         }],
         ..Default::default()
     })
@@ -149,6 +150,7 @@ pub fn run(
             copy_in,
             copy_out: vec!["stderr".into()],
             copy_out_cached: vec!["stdout".into()],
+            copy_out_max: None,
         }],
         ..Default::default()
     }
@@ -184,9 +186,10 @@ pub fn code_test_run(
     req
 }
 
-/// 実行のリクエストの stderr の上限を変える（デバッグ提出で `user_stderr` を保存するとき）。
+/// 実行のリクエストの、提出（cmd 0）の stderr の上限を変える（デバッグ提出で `user_stderr` を
+/// 保存するとき）。インタラクティブの interactor（cmd 1）は変えない。
 pub fn with_stderr_max(mut req: Request, max: u64) -> Request {
-    for cmd in &mut req.cmd {
+    if let Some(cmd) = req.cmd.first_mut() {
         for f in cmd.files.iter_mut().flatten() {
             if let CmdFile::Collector { name, max: m, .. } = f
                 && name == "stderr"
@@ -235,8 +238,63 @@ pub fn program_run(
             copy_in,
             copy_out: vec!["stdout".into(), "stderr".into()],
             copy_out_cached: vec![],
+            copy_out_max: None,
         }],
         ..Default::default()
+    }
+}
+
+/// copyIn で置く interactor のファイル名（S12）。
+pub const INTERACTOR: &str = "interactor";
+/// interactor の tout（out.txt。testlib の 2 番目の引数）の上限。`MofeJudge::Score` と
+/// `MofeJudge::Status` を読むためのもの。超えると interactor の失敗（IE）にする。
+pub const TOUT_MAX: u64 = PROGRAM_OUTPUT_MAX;
+/// interactor の tout のファイル名。
+pub const TOUT: &str = "out.txt";
+
+/// インタラクティブのテストケース1件のリクエスト（S12）。cmd 0 が提出、cmd 1 が interactor
+/// （`./interactor in.txt out.txt ans.txt`）で、提出の stdout と interactor の stdin、interactor の
+/// stdout と提出の stdin をパイプでつなぐ。
+///
+/// - 提出: 制限は [`run`] と同じ。stdin と stdout はパイプなので `files` は null、stderr は
+///   `pipe: true` の collector（4 KiB）。
+/// - interactor: 制限は [`program_run`] と同じ。stderr は collector（64 KiB）、tout は
+///   `copyOut: ["out.txt?"]`（作らなくてもよい）で [`TOUT_MAX`] まで。
+/// - `interactor_copy_in` には interactor 本体（[`INTERACTOR`]）と in.txt、ans.txt を入れる。
+pub fn interactive_run(
+    lang: &Language,
+    copy_in: BTreeMap<String, CmdFile>,
+    limits: RunLimits,
+    user_cpu: Option<&str>,
+    interactor_copy_in: BTreeMap<String, CmdFile>,
+    interactor_cpu: Option<&str>,
+) -> Request {
+    let mut user = run(lang, CmdFile::content(""), copy_in, limits, user_cpu)
+        .cmd
+        .remove(0);
+    user.files = vec![
+        None,
+        None,
+        Some(CmdFile::pipe_collector("stderr", RUN_STDERR_MAX)),
+    ];
+    user.copy_out = vec!["stderr".into()];
+    user.copy_out_cached = vec![];
+    let mut interactor = program_run(INTERACTOR, interactor_copy_in, interactor_cpu)
+        .cmd
+        .remove(0);
+    interactor.files = vec![
+        None,
+        None,
+        Some(CmdFile::collector("stderr", PROGRAM_OUTPUT_MAX)),
+    ];
+    interactor.copy_out = vec!["stderr".into(), format!("{TOUT}?")];
+    interactor.copy_out_max = Some(TOUT_MAX);
+    Request {
+        cmd: vec![user, interactor],
+        pipe_mapping: vec![
+            PipeMap::stdout_to_stdin(0, 1),
+            PipeMap::stdout_to_stdin(1, 0),
+        ],
     }
 }
 
@@ -260,6 +318,7 @@ pub fn program_compile(testlib: &Testlib, source: &str, cpu_set: Option<&str>) -
             copy_in: BTreeMap::from([(testlib.source.clone(), CmdFile::content(source))]),
             copy_out: vec!["stdout".into(), "stderr".into()],
             copy_out_cached: vec![testlib.artifact.clone()],
+            copy_out_max: None,
         }],
         ..Default::default()
     }

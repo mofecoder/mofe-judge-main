@@ -8,7 +8,7 @@ use mofe_judge_worker::gojudge::Client;
 use mofe_judge_worker::judge::capture::{Capture, Captured};
 use mofe_judge_worker::judge::job::{Reporter, Stage};
 use mofe_judge_worker::judge::knockout::Knockout;
-use mofe_judge_worker::judge::method::{Batch, Case, CaseResult, JudgeMethod};
+use mofe_judge_worker::judge::method::{Batch, Case, CaseResult, Interactive, JudgeMethod};
 use mofe_judge_worker::judge::pipeline::{Plan, Slot, execute};
 use mofe_judge_worker::judge::runner::{Cancel, JudgeError, Runner};
 use mofe_judge_worker::judge::scoring::{AggregateType, TestcaseSet};
@@ -231,6 +231,83 @@ async fn batch_cases_are_reported_in_order() {
     );
     // ユーザーの出力はケースごとにすぐ消す。
     assert_eq!(deleted(&server).await, ["OUT1", "OUT2", "OUT3"]);
+    assert_eq!(runner.tracked(), 0);
+}
+
+/// インタラクティブ（S12）: 1回の `/run` に提出と interactor。01 は AC（tout の点数）、02 は
+/// interactor の終了コード 3 で IE、03 は提出の RE と interactor の WA で WA。デバッグ提出では
+/// 提出の stderr と interactor の tout、stderr を保存する（提出の stdout は無い）。
+#[tokio::test]
+async fn interactive_cases() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/run"))
+        .respond_with(|req: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["cmd"].as_array().unwrap().len(), 2);
+            assert_eq!(body["pipeMapping"].as_array().unwrap().len(), 2);
+            let itr = &body["cmd"][1];
+            assert_eq!(itr["args"][0], "./interactor");
+            assert_eq!(itr["copyIn"]["interactor"]["src"], "/cache/checker/itr");
+            // interactor は提出と同じコア。
+            assert_eq!(body["cmd"][0]["cpuSetLimit"], "3");
+            assert_eq!(itr["cpuSetLimit"], "3");
+            let input = itr["copyIn"]["in.txt"]["src"].as_str().unwrap();
+            let user = |status: &str, exit: i64| {
+                json!({"status":status,"exitStatus":exit,"time":3_000_000,"runTime":7_000_000,
+                       "memory":2_048_000,"files":{"stderr":"user err"}})
+            };
+            let resp = if input.contains("/01.") {
+                json!([user("Accepted", 0), {"status":"Accepted","exitStatus":0,
+                        "files":{"out.txt":"MofeJudge::Score(70)\n","stderr":"ok 8 queries"}}])
+            } else if input.contains("/02.") {
+                json!([user("Accepted", 0), {"status":"Nonzero Exit Status","exitStatus":3,
+                        "files":{"stderr":"FAIL bad test"}}])
+            } else {
+                json!([user("Nonzero Exit Status", 1), {"status":"Nonzero Exit Status","exitStatus":1,
+                        "files":{"out.txt":"","stderr":"wrong answer unexpected EOF"}}])
+            };
+            ResponseTemplate::new(200).set_body_json(resp)
+        })
+        .mount(&server)
+        .await;
+    let langs = languages();
+    let mut plan = batch_plan(&langs, Capture::all(1024));
+    plan.method = JudgeMethod::Interactive(Interactive {
+        interactor: "/cache/checker/itr".into(),
+    });
+    let pool = CorePool::new([]);
+    let slot = Slot {
+        core: 3,
+        pool: &pool,
+    };
+    let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
+    let mut rec = Recorder::default();
+    execute(&runner, &slot, &plan, None, &mut rec)
+        .await
+        .unwrap();
+    assert_eq!(
+        rec.0,
+        [
+            "stage Running",
+            "testcase 01 AC Some(70) 7ms 2000KB",
+            "  user_stderr Some(\"user err\") size=Some(8) truncated=false",
+            "  interactor_stdout Some(\"MofeJudge::Score(70)\\n\") size=Some(21) truncated=false",
+            "  interactor_stderr Some(\"ok 8 queries\") size=Some(12) truncated=false",
+            "testcase 02 IE None 7ms 2000KB",
+            "  user_stderr Some(\"user err\") size=Some(8) truncated=false",
+            "  interactor_stdout Some(\"\") size=Some(0) truncated=false",
+            "  interactor_stderr Some(\"FAIL bad test\") size=Some(13) truncated=false",
+            "provisional IE",
+            "testcase 03 WA None 7ms 2000KB",
+            "  user_stderr Some(\"user err\") size=Some(8) truncated=false",
+            "  interactor_stdout Some(\"\") size=Some(0) truncated=false",
+            "  interactor_stderr Some(\"wrong answer unexpected EOF\") size=Some(27) truncated=false",
+            "finish 3",
+        ]
+    );
+    // fileId は作らないので消すものも無い。
+    assert_eq!(deleted(&server).await, Vec::<String>::new());
     assert_eq!(runner.tracked(), 0);
 }
 

@@ -4,7 +4,7 @@ mod common;
 
 use common::TestDb;
 use mofe_judge_worker::db::{
-    AcquireOutcome, CodeTestJob, CodeTestVerdict, DEFAULT_CHECKER_PATH, DbError, Job,
+    AcquireOutcome, CodeTestJob, CodeTestVerdict, DEFAULT_CHECKER_PATH, DbError, Job, JudgeType,
     NewTestcaseResult, SubmissionJob, Verdict,
 };
 
@@ -393,13 +393,36 @@ async fn reads_problem_and_testcases() {
     assert_eq!(problem.execution_time_limit, 1500);
     assert_eq!(problem.checker_path, DEFAULT_CHECKER_PATH);
     assert_eq!(problem.tle_knockout, None);
+    // judge_type の既定は batch、interactor_path は NULL（S12）。
+    assert_eq!(problem.judge_type, JudgeType::Batch);
+    assert_eq!(problem.interactor_path, None);
     t.exec(&format!(
-        "UPDATE problems SET tle_knockout = FALSE WHERE id = {p2}"
+        "UPDATE problems SET tle_knockout = FALSE, judge_type = 'interactive',
+         interactor_path = 'interactor_sources/uuid-2' WHERE id = {p2}"
     ))
     .await;
     let problem = db.problem(p2).await.unwrap();
     assert_eq!(problem.checker_path, "checker_sources/custom.cpp");
     assert_eq!(problem.tle_knockout, Some(false));
+    assert_eq!(problem.judge_type, JudgeType::Interactive);
+    assert_eq!(
+        problem.interactor_path.as_deref(),
+        Some("interactor_sources/uuid-2")
+    );
+    // 空文字の interactor_path は None。知らない judge_type は Data（IE）。
+    t.exec(&format!(
+        "UPDATE problems SET interactor_path = '', judge_type = 'special' WHERE id = {p2}"
+    ))
+    .await;
+    match db.problem(p2).await {
+        Err(DbError::Data(m)) => assert!(m.contains("special"), "{m}"),
+        r => panic!("{r:?}"),
+    }
+    t.exec(&format!(
+        "UPDATE problems SET judge_type = 'interactive' WHERE id = {p2}"
+    ))
+    .await;
+    assert_eq!(db.problem(p2).await.unwrap().interactor_path, None);
     let names: Vec<_> = db
         .testcases(p1)
         .await

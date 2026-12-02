@@ -1,14 +1,16 @@
 //! 判定方式（詳細設計 ②-8）: テストケース1件をどう実行し、どう判定するか。
 //!
-//! S7 は [`Batch`] だけ。S12 で `interactive.rs` を足し、[`JudgeMethod`] に
-//! `Interactive` の枝を1つ足す。S10 のコードテストは1回だけ実行するので、ここではなく `judge::code_test`。
+//! 通常の問題は [`Batch`]、インタラクティブの問題（S12）は [`Interactive`]。
+//! S10 のコードテストは1回だけ実行するので、ここではなく `judge::code_test`。
 
 mod batch;
+mod interactive;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub use batch::Batch;
+pub use interactive::{Decision, Interactive, decide};
 
 use super::capture::{Capture, Captured};
 use super::runner::{JudgeError, Runner};
@@ -72,6 +74,7 @@ pub struct CaseContext<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JudgeMethod {
     Batch(Batch),
+    Interactive(Interactive),
 }
 
 impl JudgeMethod {
@@ -82,6 +85,7 @@ impl JudgeMethod {
     ) -> Result<CaseOutcome, JudgeError> {
         match self {
             Self::Batch(b) => b.execute(cx, case).await,
+            Self::Interactive(i) => i.execute(cx, case).await,
         }
     }
 }
