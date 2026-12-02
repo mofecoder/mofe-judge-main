@@ -104,7 +104,7 @@ $ cargo test                                                  # DB と GCS の�
 5. `cargo run -- languages export-json languages.json` → `tools/sync-languages.sh <backend のパス>` で backend の `config/languages.json` にコピーする。
 6. push して images.yml（sandbox のビルドと `smoke --all`）を通す。落ちたら Summary の seccomp audit を見る。
 7. images.yml の sha を、e2e.yml、`tools/e2e.sh`、`deploy/example/compose.env`、deploy.md、decisions.md の sandbox のタグに書く。e2e.yml を通す。
-8. 本番は sandbox と worker を同時に入れ替え、その後に backend、frontend の順に出す（backend を先に出すと、新しい言語の提出が IE になる）。
+8. 本番は deploy.md の 11（sandbox と worker を同時に入れ替える → backend → frontend。backend を先に出すと、新しい言語の提出が IE になる）。
 
 ### 言語を足す
 1. `images/sandbox/Dockerfile` に stage を足して `/opt/<言語>` に置き、最後の stage に `COPY --from` を足す。`images/sandbox/mount.yaml` に `/opt/<言語>` の bind を足す。

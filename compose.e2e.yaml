@@ -28,7 +28,7 @@ services:
       interval: 2s
       retries: 30
   fake-gcs:
-    image: fsouza/fake-gcs-server:1.52
+    image: fsouza/fake-gcs-server:1.52.3
     command: ["-scheme", "http", "-port", "4443", "-backend", "memory", "-public-host", "fake-gcs:4443"]
     ports: ["127.0.0.1:${E2E_GCS_PORT:-4453}:4443"]
   gojudge:

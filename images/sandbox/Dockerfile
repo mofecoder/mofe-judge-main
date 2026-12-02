@@ -6,7 +6,7 @@
 # 各 stage の最後で --version などを実行して、壊れたツールチェーンを入れないようにする。
 # 1つの stage だけ試す: docker buildx build --platform linux/amd64 --target <stage> images/sandbox
 ARG GOJUDGE_VERSION=v1.14.2
-ARG GCC_IMAGE=ghcr.io/mofecoder/mofe-toolchain-gcc:15.3.0
+ARG GCC_IMAGE=ghcr.io/mofecoder/mofe-toolchain-gcc:16.2.0
 ARG DEBIAN_VERSION=trixie
 
 FROM ${GCC_IMAGE} AS gcc
@@ -28,13 +28,13 @@ RUN apt-get update \
 # ---- Python（python-build-standalone）----
 FROM fetch AS python
 ARG PYTHON_VERSION=3.15.2
-ARG PBS_RELEASE=20261124
+ARG PBS_RELEASE=20261201
 ARG NUMPY_VERSION=2.5.5
 ARG SCIPY_VERSION=1.18.1
 ARG NETWORKX_VERSION=3.7
 ARG SYMPY_VERSION=1.14.0
 ARG SORTEDCONTAINERS_VERSION=2.4.0
-ARG BITARRAY_VERSION=3.12.4
+ARG BITARRAY_VERSION=3.12.5
 ARG AC_LIBRARY_PYTHON_REF=27fdbb7
 RUN curl -fsSL "https://github.com/astral-sh/python-build-standalone/releases/download/${PBS_RELEASE}/cpython-${PYTHON_VERSION}+${PBS_RELEASE}-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz" \
     | tar -xz -C /opt \
@@ -52,7 +52,7 @@ ARG PYPY_VERSION=3.12-v8.0.1
 ARG NETWORKX_VERSION=3.7
 ARG SYMPY_VERSION=1.14.0
 ARG SORTEDCONTAINERS_VERSION=2.4.0
-ARG BITARRAY_VERSION=3.12.4
+ARG BITARRAY_VERSION=3.12.5
 ARG AC_LIBRARY_PYTHON_REF=27fdbb7
 RUN curl -fsSL "https://downloads.python.org/pypy/pypy${PYPY_VERSION}-linux64.tar.gz" | tar -xz -C /opt \
  && mv "/opt/pypy${PYPY_VERSION}-linux64" /opt/pypy \
@@ -113,7 +113,7 @@ RUN /opt/dotnet/dotnet restore \
 
 # ---- Rust（公式の standalone installer、crate は rustc に --extern で渡す）----
 FROM build AS rust
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.100.1
 RUN curl -fsSL "https://static.rust-lang.org/dist/rust-${RUST_VERSION}-x86_64-unknown-linux-gnu.tar.xz" | tar -xJ -C /tmp \
  && "/tmp/rust-${RUST_VERSION}-x86_64-unknown-linux-gnu/install.sh" --prefix=/opt/rust --disable-ldconfig \
       --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu \
@@ -185,18 +185,105 @@ RUN curl -fsSL "https://github.com/crystal-lang/crystal/releases/download/${CRYS
  && mv "/opt/crystal-${CRYSTAL_VERSION}-1" /opt/crystal \
  && /opt/crystal/bin/crystal --version
 
+# ---- PHP（ソースからビルド。拡張は cli と、競技プログラミングで使うものだけ）----
+# opcache は PHP 8.5 から組み込み。JIT は php.ini で有効にする（decisions.md の「言語」）。
+FROM build AS php
+ARG PHP_VERSION=8.6.0
+RUN curl -fsSL "https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz" | tar -xJ -C /tmp \
+ && cd "/tmp/php-${PHP_VERSION}" \
+ && ./configure --prefix=/opt/php --with-config-file-path=/opt/php/lib --disable-all \
+      --enable-cli --disable-cgi --disable-phpdbg \
+      --enable-bcmath --with-gmp --enable-ctype --enable-mbstring --disable-mbregex --enable-pcntl \
+ && make -j"$(nproc)" && make install \
+ && cd / && rm -rf /tmp/php-* /opt/php/include /opt/php/php/man /opt/php/lib/php/build \
+ && printf '%s\n' 'memory_limit = -1' 'opcache.enable_cli = 1' 'opcache.jit = tracing' 'opcache.jit_buffer_size = 128M' \
+      > /opt/php/lib/php.ini \
+ && /opt/php/bin/php -v \
+ && /opt/php/bin/php -r 'echo bcadd("1", "2"), " ", gmp_strval(gmp_pow(2, 100)), " ", mb_strlen("あい"), " ", function_exists("pcntl_fork") ? "fork" : "-", "\n"; var_dump(opcache_get_status()["jit"]["on"]);' \
+ && ldd /opt/php/bin/php
+
+# ---- JavaScript と TypeScript（Node.js の公式 tarball、ライブラリは package-lock.json で固定）----
+# ライブラリは /opt/js/node_modules に置き、サンドボックスでは /node_modules に見せる（mount.yaml）。
+# Node は作業ディレクトリ（/w）から親をさかのぼって node_modules を探すため。
+FROM fetch AS node
+ARG NODE_VERSION=26.14.0
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* \
+ && mkdir /opt/node \
+ && curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    | tar -xJ -C /opt/node --strip-components=1 \
+ && /opt/node/bin/node --version
+WORKDIR /opt/js
+COPY js/package.json js/package-lock.json /opt/js/
+RUN PATH=/opt/node/bin:$PATH npm ci --no-audit --no-fund \
+ && rm -rf /root/.npm \
+ && cd /tmp && printf 'const _ = require("lodash");\nconsole.log(_.sum([1, 2]));\n' > a.js \
+ && cp -a /opt/js/node_modules /node_modules \
+ && /opt/node/bin/node a.js \
+ && printf 'import _ from "lodash";\nconst x: number = _.sum([1, 2]);\nconsole.log(x);\n' > Main.ts \
+ && /opt/node/bin/node /node_modules/typescript/bin/tsc Main.ts --target esnext --module nodenext --moduleResolution nodenext --noEmitOnError --types node \
+ && /opt/node/bin/node Main.js \
+ && rm -rf /node_modules /tmp/a.js /tmp/Main.*
+
+# ---- Swift（swift.org の debian13 の tarball）----
+# ジャッジに要らないもの（lldb、sourcekit-lsp、docc、SwiftPM、clangd、Embedded Swift、静的リンク用の標準ライブラリ）は消す（decisions.md の「言語」）。
+FROM build AS swift
+ARG SWIFT_VERSION=6.4.3
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libcurl4t64 libedit2 libsqlite3-0 libxml2 libncurses6 libz3-4 tzdata uuid-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir /opt/swift \
+ && curl -fsSL "https://download.swift.org/swift-${SWIFT_VERSION}-release/debian13/swift-${SWIFT_VERSION}-RELEASE/swift-${SWIFT_VERSION}-RELEASE-debian13.tar.gz" \
+    | tar -xz -C /opt/swift --strip-components=1 \
+ && cd /opt/swift/usr \
+ && rm -rf bin/lldb* bin/sourcekit-lsp bin/docc bin/swift-help bin/swift-format bin/repl_swift bin/clangd \
+      bin/swift-package bin/swift-build bin/swift-run bin/swift-test bin/swift-sdk bin/swift-package-* bin/swift-experimental-sdk \
+      bin/swift-build-sdk-interfaces bin/swift-build-tool bin/llvm-cov bin/llvm-profdata bin/llvm-objdump \
+      lib/liblldb* lib/python3* lib/sourcekitd.framework lib/libsourcekitdInProc.so lib/libclang.so* \
+      lib/swift/embedded lib/swift/pm lib/swift/FrameworkABIBaseline lib/swift_static \
+      share/doc share/docc share/man share/swift/features.json \
+ && du -sh /opt/swift \
+ && cd /tmp && printf 'import Foundation\nprint(String(format: "%%d", 1 + 2))\n' > Main.swift \
+ && /opt/swift/usr/bin/swiftc -O -DONLINE_JUDGE Main.swift -o Main \
+ && ./Main && ldd ./Main && ldd /opt/swift/usr/bin/swift-frontend \
+ && rm -f Main Main.swift
+
+# ---- Zig ----
+FROM fetch AS zig
+ARG ZIG_VERSION=0.17.1
+RUN mkdir /opt/zig \
+ && curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+    | tar -xJ -C /opt/zig --strip-components=1 \
+ && rm -rf /opt/zig/doc \
+ && /opt/zig/zig version
+
+# ---- clang（LLVM の公式のリリースの tarball から clang、lld、libc++ だけを取り出す）----
+# apt.llvm.org はリリースブランチの最新のビルドしか残さず、パッチバージョンで固定できないため（decisions.md の「言語」）。
+FROM fetch AS clang
+ARG LLVM_VERSION=23.1.7
+RUN apt-get update && apt-get install -y --no-install-recommends zstd && rm -rf /var/lib/apt/lists/* \
+ && mkdir /opt/clang \
+ && curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-Linux-X64.tar.zst" \
+    | zstd -dc --long=30 | tar -x -C /opt/clang --strip-components=1 --wildcards \
+      '*/bin/clang' '*/bin/clang++' '*/bin/clang-[0-9]*' '*/bin/lld' '*/bin/ld.lld' \
+      '*/lib/clang/*' '*/include/c++/*' '*/include/x86_64-unknown-linux-gnu/*' '*/lib/x86_64-unknown-linux-gnu/*' \
+ && cd /opt/clang/lib/x86_64-unknown-linux-gnu && rm -rf cmake libarcher* libomp* libompd* \
+ && ls libc++.so.1 libc++abi.so.1 \
+ && /opt/clang/bin/clang --version | grep -F "clang version ${LLVM_VERSION}"
+
 # ---- 本番のイメージ ----
 FROM criyle/go-judge:${GOJUDGE_VERSION}
-ARG AC_LIBRARY_TAG=v1.5.1
+ARG AC_LIBRARY_TAG=v1.6
 ARG TESTLIB_TAG=0.9.41
 
 # - binutils、libc6-dev: gcc が使う as / ld、libc のヘッダと crt（C、C++、Fortran、Rust、Nim、Crystal のリンク）
 # - dc: dc の提出
 # - Ruby の拡張が使う実行時ライブラリ（libyaml、libssl、zlib、libffi、libgmp）
 # - Crystal のリンクに使う開発用ライブラリ（-dev は上の実行時ライブラリも入れる）
+# - Swift のコンパイラと Foundation、Node.js（libatomic1）が使う実行時ライブラリ
 RUN apt-get update \
  && apt-get install -y --no-install-recommends binutils libc6-dev ca-certificates curl dc \
       libffi8 libpcre2-dev libevent-dev libgmp-dev libyaml-dev libssl-dev zlib1g-dev \
+      libcurl4t64 libedit2 libsqlite3-0 libxml2 libncurses6 libz3-4 tzdata libatomic1 \
  && mkdir -p /opt/ac-library /opt/testlib \
  && curl -fsSL "https://github.com/atcoder/ac-library/archive/refs/tags/${AC_LIBRARY_TAG}.tar.gz" \
     | tar -xz -C /opt/ac-library --strip-components=1 --wildcards '*/atcoder' \
@@ -219,11 +306,24 @@ COPY --from=raku /opt/raku /opt/raku
 COPY --from=nim /opt/nim /opt/nim
 COPY --from=nim /opt/nim-acl /opt/nim-acl
 COPY --from=crystal /opt/crystal /opt/crystal
+COPY --from=php /opt/php /opt/php
+COPY --from=node /opt/node/bin/node /opt/node/bin/node
+COPY --from=node /opt/js/node_modules /opt/js/node_modules
+COPY --from=swift /opt/swift /opt/swift
+COPY --from=zig /opt/zig /opt/zig
+COPY --from=clang /opt/clang /opt/clang
+COPY clang/bits /opt/clang/include/bits
 
-# libstdc++ / libgfortran などを、提出したプログラムが LD_LIBRARY_PATH なしで見つけられるようにする。
-# 最後に、この stage の実行時ライブラリで動くことを確かめる（Ruby の拡張、Perl、Raku、dc）。
-RUN echo /opt/gcc/lib64 > /etc/ld.so.conf.d/00-gcc.conf && ldconfig \
+# libstdc++ / libgfortran と libc++ を、提出したプログラムが LD_LIBRARY_PATH なしで見つけられるようにする。
+# 最後に、この stage の実行時ライブラリで動くことを確かめる（Ruby の拡張、Perl、Raku、dc、PHP、Swift、clang）。
+RUN echo /opt/gcc/lib64 > /etc/ld.so.conf.d/00-gcc.conf \
+ && echo /opt/clang/lib/x86_64-unknown-linux-gnu > /etc/ld.so.conf.d/01-clang.conf && ldconfig \
  && /opt/gcc/bin/g++ --version | head -1 \
+ && /opt/php/bin/php -v | head -1 \
+ && /opt/swift/usr/bin/swiftc --version \
+ && cd /tmp && printf '#include <bits/stdc++.h>\n#include <atcoder/dsu>\nint main() { atcoder::dsu d(2); d.merge(0, 1); std::println("{}", d.same(0, 1)); }\n' > a.cpp \
+ && /opt/clang/bin/clang++ -std=gnu++23 -O2 -stdlib=libc++ -fuse-ld=lld --gcc-toolchain=/opt/gcc -I/opt/clang/include -I/opt/ac-library a.cpp -o a \
+ && ./a && rm -f a a.cpp && cd / \
  && /opt/ruby/bin/ruby -e 'require "psych"; require "openssl"; require "zlib"; require "fiddle"; require "rbtree"; puts RUBY_DESCRIPTION' \
  && /opt/perl/bin/perl -e 'print "perl $^V\n"' \
  && /opt/raku/bin/raku -e 'say "raku ", $*RAKU.compiler.version' \

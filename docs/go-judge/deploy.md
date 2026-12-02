@@ -226,3 +226,22 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
    judge-1 の `image_tag` が `worker:sha-35ce0e2+sandbox:sha-d184f42`、`heartbeat_at` が進む、Healthchecks.io が up、worker のログに IE が無い。ふつうの提出（新しい言語）が AC になる。
 5. **frontend**: 別のセッションの実装（`docs/go-judge/Claude outputs/interactive-frontend-prompt.md`）が終わってから出す。出すまでは問題の判定方式を画面から変えられないだけ（API では変えられる）。
 6. **frontend を出した後に確かめる**: テスト用の問題を interactive にして interactor（例: `tests/e2e/interactors/guess.cpp`、テストケースは `tests/e2e/problems/guess/`）を上げ、AC（`tests/e2e/sources/guess_ac.cpp`）と TLE（`guess_noflush.cpp`）が期待どおりになる。旧ジャッジの言語で提出すると 422。
+
+## 11. 言語のアップデートと追加のデプロイ
+ユーザーの確認を取って行う。言語の定義（languages.toml）は worker のイメージに入っているので、**sandbox と worker は同じ変更のイメージにそろえて同時に入れ替える**（片方だけだと、worker の知らないパスや言語を sandbox が持たない）。backend は worker の後に出す（**backend を先に出すと、新しい言語の提出を古い worker が IE にする**）。手順は README の「言語をアップデートする」「言語を足す」でイメージを作ったあと。
+1. **イメージ**: images.yml（sandbox のビルドと `smoke --all`）と worker.yml（`image`）が同じコミットで成功していること。sandbox は `sha-<images.yml のコミット>`、worker は `sha-<worker.yml のコミット>`。
+2. **judge-1**（Healthchecks.io の judge-1 を一時停止してから）:
+   ```sh
+   cd /opt/mofe-judge
+   sudo sed -i -e 's/^WORKER_TAG=.*/WORKER_TAG=sha-<worker>/' -e 's/^SANDBOX_TAG=.*/SANDBOX_TAG=sha-<sandbox>/' .env && grep _TAG .env
+   sudo docker compose pull && sudo docker compose up -d     # sandbox を入れ替えると fileId が消えるが、worker はやり直す
+   sudo docker compose logs --since 3m worker | grep -E 'worker を起動した|bench_ms|ERROR'
+   ```
+   sandbox のイメージは大きい（圧縮で 2 GB 前後）ので、pull が終わってから `up -d` する（pull の間は古いイメージのまま動く）。
+3. **judge-2**: 動いていれば 2 と同じことをする。止めてあるなら、次に起動したときに入れ替える（それまでは accepting を 0 のままにする）。
+4. **確かめる**: `SELECT id, image_tag, bench_ms, heartbeat_at FROM judge_workers` の `image_tag` が新しいタグ、bench_ms が今までと近い（GCC を上げたときは cpp23 のベンチマークの値が変わることがある）。
+5. **backend**: judge の `languages.json` を `tools/sync-languages.sh` で同期したコミットを出す（`config/languages.json` を読むので、再起動が要る）。並行運用中（`MOFE_JUDGE_LANGUAGES=both`）でも新しい言語は【旧】の前に並ぶ。
+6. **frontend**: 新しい言語の mime に合う CodeMirror のモードを足したコミットを出す（出す前は、その言語のエディタが色分けされないだけ）。
+7. **確かめる**: 新しい言語でコードテスト（Hello World）と、適当な問題への提出（AC）。
+- key はバージョンを含まないので、アップデートしても過去の提出は同じ key のまま新しい名前で表示される（リジャッジすると新しいバージョンでジャッジする）。
+- 戻すときは `.env` の 2 つのタグを前の値に戻して `docker compose up -d`（足した言語の提出が残っていれば IE になる。backend も戻す）。

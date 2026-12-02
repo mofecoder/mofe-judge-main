@@ -6,7 +6,7 @@
 ARG DEBIAN_VERSION=trixie
 FROM debian:${DEBIAN_VERSION}-slim AS build
 
-ARG GCC_VERSION=15.3.0
+ARG GCC_VERSION=16.2.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl bzip2 xz-utils file flex m4 \

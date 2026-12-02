@@ -21,7 +21,7 @@
 | A4 | コンパイルがタイムアウトすると IE | CE |
 | A5 | 同じ提出のテストケース間で、/judge と /root に書いたファイルが残る | 実行ごとに空の作業ディレクトリになる |
 | A6 | コンパイルはサンドボックスの外で動き、ネットワークも使える | ネットワークは使えない。C# などは依存をイメージに事前に入れておく |
-| A7 | 言語は 2024 年のバージョン（alias の当時の名前） | 最新バージョン（S4）。GCC 12.2 → 15.3（C++、C、Fortran）、CPython 3.12 → 3.15、PyPy 3.10-7.3 → 3.12-8.0、Java 17 → 27、Kotlin 2.0 → 2.4、Go 1.22 → 1.27、.NET 8 → 11、Rust 1.79 → 1.100、Ruby 3.3 → 4.0、Nim 2.0 → 2.4、Crystal 1.12 → 1.22、Perl 5.36 → 5.44、Raku 2022.12 → 2026.11、Bash 5.2.15 → 5.2.37、cat 9.1 → 9.7。dc だけ同じ。CE になる、消えた標準ライブラリや crate のバージョンで動かない、未定義動作の結果が変わる、などで結果が変わる（S9a） |
+| A7 | 言語は 2024 年のバージョン（alias の当時の名前） | 最新バージョン（S4）。GCC 12.2 → 16.2（C++、C、Fortran）、CPython 3.12 → 3.15、PyPy 3.10-7.3 → 3.12-8.0、Java 17 → 27、Kotlin 2.0 → 2.4、Go 1.22 → 1.27、.NET 8 → 11、Rust 1.79 → 1.100.1、Ruby 3.3 → 4.0、Nim 2.0 → 2.4、Crystal 1.12 → 1.22、Perl 5.36 → 5.44、Raku 2022.12 → 2026.11、Bash 5.2.15 → 5.2.37、cat 9.1 → 9.7。dc だけ同じ。CE になる、消えた標準ライブラリや crate のバージョンで動かない、未定義動作の結果が変わる、などで結果が変わる（S9a） |
 
 ほかに結果が変わりうるもの: 集計が Min の問題（「ジャッジ」の score と Min）。
 
@@ -50,6 +50,11 @@
   - Perl（S4）: `-Dusethreads` なしでビルドする（全体が遅くなるため）。
   - .NET（S4）: ICU を入れず `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`。restore はイメージのビルド時に済ませ、`dotnet publish --no-restore`（A6）。
   - JVM（S4）: 実行は `java -Xss512m -XX:+UseSerialGC -jar Main.jar`（Java、Kotlin とも）。javac は `-J-XX:+UseSerialGC`、kotlinc は `JAVA_OPTS=-Xmx1g -XX:+UseSerialGC`。
+  - PHP（2026-12-02）: ソースから `/opt/php` にビルドする（`--disable-all` に cli、bcmath、gmp、ctype、mbstring（`--disable-mbregex`）、pcntl）。opcache は 8.5 から組み込みで、`/opt/php/lib/php.ini` に `memory_limit = -1`、`opcache.enable_cli = 1`、`opcache.jit = tracing`、`opcache.jit_buffer_size = 128M` を書く。コンパイルは `php -l Main.php`（構文エラーを CE にする）で、成果物はソースそのもの。threads の smoke は pcntl_fork の4プロセス。
+  - JavaScript と TypeScript（2026-12-02）: Node.js は公式の tarball（最後の stage には `bin/node` だけ）。ライブラリ（AtCoder と同じもの）は `images/sandbox/js/package.json` と `package-lock.json` で固定し、`npm ci` で `/opt/js/node_modules` に入れ、mount.yaml で `/node_modules` に読み取り専用で bind する（Node は作業ディレクトリ `/w` から親をさかのぼって node_modules を探すため。tsc の `--types node` も同じ場所の `@types` を見る）。TypeScript は tsc 7（Go の native 版。`typescript/bin/tsc` が `@typescript/typescript-linux-x64` を起動する）で `--noEmitOnError` を付けて型チェックし、成果物の Main.js を JavaScript と同じく `node --stack-size=262144` で動かす（10^6 段の再帰のため）。どちらも `proc_limit = 128`（Node の内部のスレッドと worker_threads）。
+  - clang（2026-12-02、ユーザーの決定）: LLVM の公式のリリースの tarball（`LLVM-<ver>-Linux-X64.tar.zst`。展開には `zstd --long=30` が要る）から clang、lld、libc++ / libc++abi / libunwind とヘッダだけを `/opt/clang` に取り出す（計画の apt.llvm.org は、リリースブランチの最新のスナップショットしか残さず、2026-12-01 に 23.1.7 が 23.1.8~ に置き換わってパッチバージョンで固定できなかったため）。最後のイメージにシステムの gcc は無いので、crt と libgcc は `--gcc-toolchain=/opt/gcc` で GCC のものを使う。C++ は `-stdlib=libc++ -fuse-ld=lld`。libc++ の実行時ライブラリは `/etc/ld.so.conf.d/01-clang.conf`（`/opt/clang/lib/x86_64-unknown-linux-gnu`）。libc++ には `bits/stdc++.h` が無いので、`images/sandbox/clang/bits/stdc++.h`（標準ヘッダを `__has_include` で全部読む）を `/opt/clang/include` に置く。
+  - Swift（2026-12-02）: swift.org の debian13 の tarball を `/opt/swift` に置き、lldb、sourcekit-lsp、docc、SwiftPM、clangd、Embedded Swift、`swift_static` などジャッジに要らないものを消す（2.6 GB → 約 1 GB）。実行時ライブラリ（libcurl4t64、libedit2、libsqlite3-0、libxml2、libncurses6、libz3-4、tzdata）は最後の stage の apt で入れる。モジュールのキャッシュは `-module-cache-path /tmp/swift-module-cache`（`/w` は 128 MiB で inode も少ないため）。`proc_limit = 128`（Dispatch のスレッド）。
+  - Zig（2026-12-02）: 公式の tarball を `/opt/zig` に置く。キャッシュは `ZIG_GLOBAL_CACHE_DIR`、`ZIG_LOCAL_CACHE_DIR` で `/tmp` 以下にする（コンパイルのたびに空なので、ReleaseFast の hello world でも数秒〜10 秒かかる）。0.16 から `main` は `std.process.Init` を受け取り、入出力は `std.Io.File.Reader` / `Writer` を使う。
 - **smoke の深さの例外**（S3、S4）: 無いものは同等の処理で置き換える。
   - Fortran: threads は同じ計算を逐次で行う（標準のスレッドが無く OpenMP も使わない）。
   - Bash: 再帰は 10^3 段（10^4 段でも数十秒かかる）。threads は4サブシェル。
@@ -61,7 +66,7 @@
 
 ## イメージ
 - **名前とタグ**（計画、S3）: `ghcr.io/mofecoder/mofe-toolchain-gcc:<ver>`、`ghcr.io/mofecoder/mofe-judge-sandbox:<YYMM>` と `:sha-<短い sha>`（smoke と e2e は sha のほう）、`ghcr.io/mofecoder/mofe-judge-worker:<sha>`。e2e.yml のデフォルトは `mofe-judge-sandbox:sha-d184f42`。
-- **GCC**（S3）: 15.3.0。`--disable-bootstrap`（bootstrap しない。CI の時間を約 1/3 にするため）。gmp / mpfr / mpc / isl はツリー内で静的リンクし、`/opt/gcc` だけで動く。toolchain イメージは `FROM scratch` で `/opt/gcc` だけ。バージョンを上げるときは `images/gcc/Dockerfile` の `ARG GCC_VERSION` だけ変える。
+- **GCC**（S3）: 16.2.0（2026-12-02 に 15.3.0 から上げた）。`--disable-bootstrap`（bootstrap しない。CI の時間を約 1/3 にするため）。gmp / mpfr / mpc / isl はツリー内で静的リンクし、`/opt/gcc` だけで動く。toolchain イメージは `FROM scratch` で `/opt/gcc` だけ。バージョンを上げるときは `images/gcc/Dockerfile` の `ARG GCC_VERSION` と `images/sandbox/Dockerfile` の `GCC_IMAGE` を変える（README の「言語をアップデートする」）。
 - **sandbox の base**（S3）: `criyle/go-judge:v1.14.2`（Debian 13）＋ apt の binutils と libc6-dev。
 - **mount.yaml**（S2、S3、S4）: `images/sandbox/mount.yaml` に自前で持つ（公式は `/opt` を見せない）。`/opt/<ツールチェーン>` を読み取り専用の bind で足す。tmpfs は `/w` 128m・nr_inodes=16k、`/tmp` 256m・nr_inodes=16k。
 - **seccomp**（S4）: go-judge のデフォルト（moby.yaml）に、Docker のデフォルトでは許可されている `copy_file_range`、`sendfile`、`memfd_create`、`rt_sigqueueinfo`、`rt_tgsigqueueinfo`、`tkill` を足した `images/sandbox/seccomp.yaml` を `ES_SECCOMP_CONF=/opt/seccomp.yaml` で読ませる（デフォルトでは Java、C#、Crystal が落ちた）。調べる用に default_action を log にした `/opt/seccomp-audit.yaml` も入れ、images.yml の smoke が落ちたら dmesg を Summary に出す。

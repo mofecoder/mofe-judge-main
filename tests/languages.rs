@@ -29,7 +29,7 @@ fn repo_languages_toml_is_valid() {
     assert!(f.find("cpp23").is_some());
     assert_eq!(f.find("cpp23_gcc:12.2.0").unwrap().key, "cpp23");
     assert_eq!(f.find("python:3.12.4").unwrap().key, "python");
-    assert_eq!(f.languages.iter().filter(|l| l.active).count(), 19);
+    assert_eq!(f.languages.iter().filter(|l| l.active).count(), 26);
     // languages.ts の重複（perl:5.36.0 が今と旧の両方にある）は今の Perl の alias にした
     assert_eq!(f.find("perl:5.36.0").unwrap().key, "perl");
     // alias は当時の表示名を持つ（画面で過去の提出の言語名を変えないため）
@@ -168,10 +168,10 @@ fn export_json() {
         v[0],
         json!({
             "key": "cpp23",
-            "name": "C++23 (g++ 15.3.0)",
+            "name": "C++23 (g++ 16.2.0)",
             "mime": "text/x-c++src",
             "active": true,
-            "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.5.1\" target=\"_blank\">AtCoder Library v1.5.1</a>",
+            "libraries": "<a href=\"https://github.com/atcoder/ac-library/releases/tag/v1.6\" target=\"_blank\">AtCoder Library v1.6</a>",
             "aliases": [{
                 "lang": "cpp23_gcc:12.2.0",
                 "name": "C++23 (g++ 12.2.0)",
@@ -217,14 +217,38 @@ fn export_json() {
         .map(|l| l["key"].as_str().unwrap())
         .collect();
     assert_eq!(
-        keys[..19],
+        keys[..26],
         [
-            "cpp23", "cpp20", "c17", "fortran", "python", "pypy3", "java", "kotlin", "go",
-            "csharp", "rust", "ruby", "nim", "crystal", "perl", "raku", "bash", "text", "dc"
+            "cpp23",
+            "cpp20",
+            "cpp23_clang",
+            "c17",
+            "c17_clang",
+            "fortran",
+            "python",
+            "pypy3",
+            "java",
+            "kotlin",
+            "go",
+            "csharp",
+            "rust",
+            "swift",
+            "zig",
+            "ruby",
+            "php",
+            "javascript",
+            "typescript",
+            "nim",
+            "crystal",
+            "perl",
+            "raku",
+            "bash",
+            "text",
+            "dc"
         ]
     );
     assert!(
-        v.as_array().unwrap()[19..]
+        v.as_array().unwrap()[26..]
             .iter()
             .all(|l| l["active"] == false)
     );

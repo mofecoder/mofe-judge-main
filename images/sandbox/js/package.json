@@ -1,0 +1,16 @@
+{
+  "name": "mofe-judge-js",
+  "private": true,
+  "description": "JavaScript と TypeScript の提出で使えるライブラリ（/opt/js/node_modules。サンドボックスでは /node_modules）",
+  "dependencies": {
+    "@types/lodash": "4.17.28",
+    "@types/node": "26.6.11",
+    "ac-library-js": "0.1.1",
+    "data-structure-typed": "2.6.4",
+    "immutable": "5.2.1",
+    "lodash": "4.18.1",
+    "mathjs": "15.3.0",
+    "tstl": "3.0.0",
+    "typescript": "7.0.2"
+  }
+}

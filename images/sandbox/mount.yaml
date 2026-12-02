@@ -101,6 +101,31 @@ mount:
     source: /opt/crystal
     target: /opt/crystal
     readonly: true
+  - type: bind
+    source: /opt/php
+    target: /opt/php
+    readonly: true
+  - type: bind
+    source: /opt/node
+    target: /opt/node
+    readonly: true
+  - type: bind
+    source: /opt/swift
+    target: /opt/swift
+    readonly: true
+  - type: bind
+    source: /opt/zig
+    target: /opt/zig
+    readonly: true
+  - type: bind
+    source: /opt/clang
+    target: /opt/clang
+    readonly: true
+  # JavaScript と TypeScript のライブラリ。Node は作業ディレクトリ（/w）から親をさかのぼって node_modules を探す。
+  - type: bind
+    source: /opt/js/node_modules
+    target: /node_modules
+    readonly: true
   # デバイス
   - type: bind
     source: /dev/null
