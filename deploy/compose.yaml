@@ -23,7 +23,8 @@ services:
     # ジャッジに使うコア（コア 0 以外。slot のコアを含める）。worker はコア 0 で動く。
     cpuset: ${SANDBOX_CPUSET:?SANDBOX_CPUSET を .env に書く}
     # go-judge の fileId（/dev/shm/go-judge）: slot 数 × 128 MiB ＋ 512 MiB が目安（deploy.md）。
-    shm_size: ${SANDBOX_SHM_SIZE:-2g}
+    # worker と shadow の MOFE_WORKER_SANDBOX_SHM_SIZE と同じ値（メモリ予算の安全上限の計算に使う）。既定値は無い。
+    shm_size: ${SANDBOX_SHM_SIZE:?SANDBOX_SHM_SIZE を .env に書く}
     volumes:
       - /var/lib/mofe-judge/cache:/cache:ro
     command: ["-src-prefix=/cache", "-parallelism=${GOJUDGE_PARALLELISM:?GOJUDGE_PARALLELISM を .env に書く}"]
@@ -50,6 +51,9 @@ services:
       MOFE_WORKER_IMAGE_TAG: worker:${WORKER_TAG}+sandbox:${SANDBOX_TAG}
       # 空なら thread_siblings_list から選ぶ（コア 0 の物理コアは除く）
       MOFE_SLOTS: ${MOFE_SLOTS:-}
+      # メモリ予算（GiB）と sandbox の shm。起動時に MemTotal から安全上限を確かめる（deploy.md の 12）
+      MOFE_WORKER_MEMORY_BUDGET_GIB: ${MOFE_WORKER_MEMORY_BUDGET_GIB:?MOFE_WORKER_MEMORY_BUDGET_GIB を .env に書く}
+      MOFE_WORKER_SANDBOX_SHM_SIZE: ${SANDBOX_SHM_SIZE:?SANDBOX_SHM_SIZE を .env に書く}
       RUST_LOG: ${RUST_LOG:-info}
     # SIGTERM でジャッジ中の提出をやり直しに回す（abandon）まで待つ。ジャッジ中の /run は待たないので、
     # ふつうは数秒で止まる（decisions.md の「止め方」）。GCE の shutdown script は -t 25 で止める。
@@ -77,6 +81,10 @@ services:
       MOFE_GOJUDGE_URL: http://sandbox:5050
       # 空なら worker と同じコアを使う（worker のジャッジと重なると時間が揺れる）
       MOFE_SLOTS: ${SHADOW_SLOTS:-}
+      # 予算は shadow のプロセスだけのもので、worker とは共有しない。worker と同時に流すなら
+      # 両方の予算の合計がホストに入るか確かめる（deploy.md の 12）
+      MOFE_WORKER_MEMORY_BUDGET_GIB: ${MOFE_WORKER_MEMORY_BUDGET_GIB:?MOFE_WORKER_MEMORY_BUDGET_GIB を .env に書く}
+      MOFE_WORKER_SANDBOX_SHM_SIZE: ${SANDBOX_SHM_SIZE:?SANDBOX_SHM_SIZE を .env に書く}
       RUST_LOG: ${RUST_LOG:-info}
     entrypoint: ["mofe-judge-worker"]
     logging: *logging
