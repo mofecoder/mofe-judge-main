@@ -289,7 +289,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 4. **ヒープの実測**（下の「ヒープの実測」）を judge-0 と judge-2 で行い、下の表に書く。
 5. **確かめる**: `SELECT id, image_tag, accepting, heartbeat_at FROM judge_workers` で受け付ける全台が新しいタグ。ふつうの提出が AC、worker のログに IE が無い。
 6. **Web で解禁**（backend の設定と frontend。memory-limit-web.md）。並行運用中は 1024 MB 以外の問題で旧言語の新規提出とリジャッジを backend が 422 にする（一括のリジャッジは 1 件でもあれば全件を拒否する）。
-7. **解禁の後に確かめる**: テスト用の問題を 512 MB にして、Java の提出で `Runtime.getRuntime().maxMemory()` が 512 MiB 前後になる（smoke の `tests/smoke/java/heap.java` に stdin で `536870912` を渡すと OK）。3072 MB のインタラクティブの問題でも IE にならず、ログの `memory_wait_ms` と `permits=32` が出る。
+7. **解禁の後に確かめる**: テスト用の問題を 512 MB にして、Java の提出で `Runtime.getRuntime().maxMemory()` が 512 MiB 前後になる（smoke の `tests/smoke/java/heap.java` に stdin で `536870912` を渡すと `OK <バイト数>`）。3072 MB のインタラクティブの問題でも IE にならず、ログの `memory_wait_ms` と `permits=32` が出る。
 
 ### 運用の注意
 - **worker と shadow の予算は共有されない**: 同じホストで `docker compose run --rm shadow …` を worker と同時に流すと、それぞれが自分の予算で予約する。同時に流すなら、両方の予算の合計が安全上限に入るよう shadow の予算を下げる（`-e MOFE_WORKER_MEMORY_BUDGET_GIB=…`。下限は 4）か、accepting を 0 にしてから流す。
@@ -298,7 +298,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 - **ロールバック**: 問題のメモリ上限の設定変更を止め、旧言語の受付の制御は残す。戻す台の `judge_workers.accepting` を 0 にし、heartbeat で読まれ、処理中のジョブ（`SELECT (SELECT COUNT(*) FROM submissions WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL) + (SELECT COUNT(*) FROM code_tests WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL)`）が 0 になってから止める。起動してよいのは上の表の版以降だけで、タグと `.env` を確かめてから accepting を 1 に戻す。対応する版が無ければ止めたままにする。問題の値の一律の書き換えや結果の削除はしない。
 
 ### ヒープの実測
-変更の前後で、同じ sandbox に 512・1024・3072 MB の `RunLimits` を与え、`request::run` が作るリクエストで動かした**提出プログラム自身の出力**を記録する（smoke の heap ケース。`tests/smoke/<key>/heap.<ext>` が stdin のメモリ上限のバイト数に対して実効ヒープを測り、範囲内なら `OK`、外なら `NG <値>` を出す）。Java・Kotlin は `Runtime.getRuntime().maxMemory()`（上限の 85〜100%）、JavaScript・TypeScript は `v8.getHeapStatistics().heap_size_limit`（上限〜上限 + 256 MiB）、C# は `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（90〜100%）。範囲は images.yml の値を見て詰める。images.yml の `smoke --all` は push のたびにこれを流す（x86_64、GitHub の runner）。
+変更の前後で、同じ sandbox に 512・1024・3072 MB の `RunLimits` を与え、`request::run` が作るリクエストで動かした**提出プログラム自身の出力**を記録する（smoke の heap ケース。`tests/smoke/<key>/heap.<ext>` が stdin のメモリ上限のバイト数に対して実効ヒープを測り、範囲内なら `OK <バイト数>`、外なら `NG <バイト数>` を出し、smoke は判定と実測値（バイト数、MiB、上限に対する割合）を備考に出す）。Java・Kotlin は `Runtime.getRuntime().maxMemory()`（上限の 85〜100%）、JavaScript・TypeScript は `v8.getHeapStatistics().heap_size_limit`（上限〜上限 + 256 MiB）、C# は `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（90〜100%）。範囲は images.yml の Summary の実測値を見て詰める。images.yml の `smoke --all` は push のたびにこれを流す（x86_64、GitHub の runner）。
 ```sh
 # 手元（judge のリポジトリ）から VM に smoke のケースと変更前の languages.toml を送る
 git show <変更前のコミット>:languages.toml > /tmp/languages.before.toml
@@ -312,7 +312,7 @@ for toml in /usr/local/share/mofe-judge/languages.toml /heap/languages.before.to
     --lang java,kotlin,javascript,typescript,csharp --cpu 1
 done
 ```
-変更後は heap の行がすべて OK になる。変更前の languages.toml では heap の行が `NG <実効ヒープのバイト数>` になり、その値がホストの RAM による既定値（同じ言語・同じ上限で judge-0 と judge-2 の差が出るはず）。
+変更後は heap の行がすべて OK になる。変更前の languages.toml では heap の行がふつう NG になり、備考の実測値がホストの RAM による既定値（同じ言語・同じ上限で judge-0 と judge-2 の差が出るはず）。下の表には、どちらも備考のバイト数を書く（変更後は judge-0 と judge-2 で同じになるはず）。
 
 | 言語 | 上限 | judge-0 変更前 | judge-0 変更後 | judge-2 変更前 | judge-2 変更後 |
 |---|---|---|---|---|---|

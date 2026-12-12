@@ -707,3 +707,21 @@ run_env = ["X={mem_max_bytes_hex}", "PATH=/run", "Z=${{X}"]
     // interactor は言語の定義を使わない
     assert_eq!(interactive["cmd"][1]["args"][0], "./interactor");
 }
+
+/// ヒープの上限を問題のメモリ上限に合わせる言語には、smoke の heap ケースがある（images.yml で実測する）。
+#[test]
+fn heap_smoke_cases_exist() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    for (key, ext) in [
+        ("java", "java"),
+        ("kotlin", "kt"),
+        ("javascript", "js"),
+        ("typescript", "ts"),
+        ("csharp", "cs"),
+    ] {
+        let lang = f.find(key).unwrap();
+        assert!(lang.source.ends_with(&format!(".{ext}")), "{key}");
+        let p = root(&format!("tests/smoke/{key}/heap.{ext}"));
+        assert!(p.is_file(), "{} が無い", p.display());
+    }
+}

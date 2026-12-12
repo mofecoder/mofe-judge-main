@@ -281,8 +281,12 @@ async fn smoke_language(
     // heap: 実行時のヒープの上限が問題のメモリ上限に追従するか（`heap.<ext>` がある言語だけ）。
     // stdin にメモリ上限のバイト数を渡し、プログラムが実効ヒープを測って範囲内なら `OK`、外なら `NG <値>` を出す。
     let src_path = dir.join(format!("{HEAP_CASE}.{}", ext(lang)));
-    let Ok(source) = std::fs::read_to_string(&src_path) else {
-        return Ok(());
+    let source = match std::fs::read_to_string(&src_path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(e).with_context(|| format!("{} を読めません", src_path.display()));
+        }
     };
     let copy_in = match compile(client, opts, lang, &source, created).await? {
         Compiled::Run(c) => c,
@@ -313,10 +317,39 @@ async fn smoke_language(
             created,
         )
         .await?;
-        let (result, note) = judge_output(&r, &stdout, "OK");
+        let (result, note) = judge_heap(&r, &stdout, limit);
         row(&case, Some(&r), result, note);
     }
     Ok(())
+}
+
+/// heap ケースの出力（`OK <バイト数>` か `NG <バイト数>`）を読み、実測値を備考に出す。
+fn judge_heap(r: &RunResult, stdout: &str, limit: u64) -> (SmokeResult, String) {
+    if r.status != Status::Accepted {
+        return judge_output(r, stdout, "");
+    }
+    let line = first_line(stdout);
+    let parsed = line
+        .split_once(' ')
+        .and_then(|(v, n)| Some((v, n.trim().parse::<u64>().ok()?)));
+    let Some((verdict, bytes)) = parsed.filter(|(v, _)| *v == "OK" || *v == "NG") else {
+        return (SmokeResult::Ng, format!("出力が違う: {line:?}"));
+    };
+    let result = if verdict == "OK" {
+        SmokeResult::Ok
+    } else {
+        SmokeResult::Ng
+    };
+    (result, heap_note(bytes, limit))
+}
+
+/// 実効ヒープの備考（バイト数、MiB、上限に対する割合）。
+fn heap_note(bytes: u64, limit: u64) -> String {
+    format!(
+        "{bytes} B（{:.1} MiB、上限の {:.1}%）",
+        bytes as f64 / (1024.0 * 1024.0),
+        bytes as f64 * 100.0 / limit as f64
+    )
 }
 
 fn first_line(s: &str) -> &str {
@@ -344,5 +377,38 @@ fn print_table(rows: &[Row]) {
             v,
             r.note
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accepted() -> RunResult {
+        serde_json::from_value(serde_json::json!({
+            "status": "Accepted", "exitStatus": 0, "time": 1, "memory": 1, "runTime": 1
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn heap_output_keeps_measured_value() {
+        let limit = 1024 * 1024 * 1024;
+        let (r, note) = judge_heap(&accepted(), "OK 1020054528\n", limit);
+        assert_eq!(r, SmokeResult::Ok);
+        assert_eq!(note, "1020054528 B（972.8 MiB、上限の 95.0%）");
+        let (r, note) = judge_heap(&accepted(), "NG 2147483648\n", limit);
+        assert_eq!(r, SmokeResult::Ng);
+        assert!(
+            note.starts_with("2147483648 B（2048.0 MiB、上限の 200.0%）"),
+            "{note}"
+        );
+        for bad in ["OK", "OK x", "MAYBE 1", ""] {
+            assert_eq!(
+                judge_heap(&accepted(), bad, limit).0,
+                SmokeResult::Ng,
+                "{bad:?}"
+            );
+        }
     }
 }
