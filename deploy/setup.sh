@@ -109,6 +109,22 @@ else:
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 }
+# size_bytes <Docker の大きさ>: バイトにする（worker の src/memory.rs と同じ読み方。単位なしはバイト、
+# k・kb は KiB、m・mb は MiB、g・gb は GiB。0、小数、知らない単位は失敗）
+size_bytes() {
+  local v=${1,,} n unit
+  [[ $v =~ ^([0-9]{1,15})(b|k|kb|m|mb|g|gb)?$ ]] || return 1
+  n=$((10#${BASH_REMATCH[1]}))
+  unit=${BASH_REMATCH[2]}
+  [ "$n" -gt 0 ] || return 1
+  case $unit in
+    "" | b) echo "$n" ;;
+    k | kb) echo $((n << 10)) ;;
+    m | mb) echo $((n << 20)) ;;
+    g | gb) echo $((n << 30)) ;;
+  esac
+}
+
 # 例（deploy/example、手順書）の値のまま、または空
 is_placeholder() { [[ -z $1 || $1 == *CHANGE_ME* || $1 == *...* || $1 == *"<"* || $1 == *00000000-0000* || $1 == *203.0.113.* ]]; }
 
@@ -269,12 +285,51 @@ if [ -z "$env_new" ] && [ "$current" != "$id" ] && command -v docker >/dev/null 
 fi
 want_env MOFE_DB_WORKER_ID "$id"
 [ "$(get_env "$env" MOFE_DB_WORKER_ID)" = "$id" ] || die "MOFE_DB_WORKER_ID が ${id} ではないため、中止しました。"
-# MOFE_SLOTS を手で決めてあるなら、コアの値も手で決めたものとして触らない
-if [ -z "$(get_env "$env" MOFE_SLOTS)" ]; then
+# MOFE_SLOTS を手で決めてあるなら、コアの値も手で決めたものとして触らない。
+# shm は書いてあればそのまま、無ければ手で決めた slot 数から出す
+manual_slots=$(get_env "$env" MOFE_SLOTS)
+if [ -z "$manual_slots" ]; then
   want_env SANDBOX_CPUSET "$cpuset"
   want_env GOJUDGE_PARALLELISM "$slots"
   want_env SANDBOX_SHM_SIZE "$shm"
+else
+  slots=$(tr ',' '\n' <<<"$manual_slots" | grep -c '[0-9]' || true)
+  [ "$slots" -ge 1 ] || die "$opt/.env の MOFE_SLOTS が正しくありません: $manual_slots"
+  if [ -z "$(get_env "$env" SANDBOX_SHM_SIZE)" ]; then
+    set_env "$env" SANDBOX_SHM_SIZE "$(((slots * 128 + 512 + 1023) / 1024))g"
+  fi
 fi
+# メモリ予算（deploy.md の 12）。安全上限は floor((MemTotal − SANDBOX_SHM_SIZE − 2 GiB) / GiB)。
+# 標準構成（slot 1 は 4 GiB、slot 7 は 24 GiB）はその値にし、ほかの構成は .env に書いた値を確かめる
+shm_size=$(get_env "$env" SANDBOX_SHM_SIZE)
+shm_bytes=$(size_bytes "$shm_size") || die "$opt/.env の SANDBOX_SHM_SIZE が読めません: ${shm_size:-（空）}（例: 1g、2g）"
+mem_total=$(($(sed -n 's/^MemTotal: *\([0-9]*\) kB$/\1/p' /proc/meminfo) << 10))
+safe_max=$(((mem_total - shm_bytes - (2 << 30)) >> 30))
+[ "$safe_max" -ge 0 ] || safe_max=0
+min_budget=4
+case $slots in
+  1) target=4 ;;
+  7) target=24 ;;
+  *) target= ;;
+esac
+memory="MemTotal $((mem_total >> 20)) MiB、SANDBOX_SHM_SIZE $shm_size、slot $slots"
+if [ -n "$target" ]; then
+  [ "$target" -le "$safe_max" ] || die "標準構成（slot $slots）のメモリ予算 ${target} GiB が安全上限 ${safe_max} GiB を超えます（$memory）。
+VM の RAM か SANDBOX_SHM_SIZE を見直してください。"
+  want_env MOFE_WORKER_MEMORY_BUDGET_GIB "$target"
+fi
+budget=$(get_env "$env" MOFE_WORKER_MEMORY_BUDGET_GIB)
+[ -n "$budget" ] || die "標準構成（slot 1 か 7）ではありません（$memory）。
+$opt/.env に MOFE_WORKER_MEMORY_BUDGET_GIB（${min_budget}〜${safe_max} GiB）を書いてから、もう一度実行してください。"
+[[ $budget =~ ^[0-9]{1,6}$ ]] || die "$opt/.env の MOFE_WORKER_MEMORY_BUDGET_GIB が整数ではありません: $budget"
+[ "$budget" -ge "$min_budget" ] || die "メモリ予算 ${budget} GiB が下限 ${min_budget} GiB より小さいです（3072 MB のインタラクティブの問題が予約できません）。"
+[ "$budget" -le "$safe_max" ] || die "メモリ予算 ${budget} GiB が安全上限 ${safe_max} GiB を超えます（$memory）。"
+info "メモリ予算 ${budget} GiB（安全上限 ${safe_max} GiB、$memory）"
+# worker.toml の値は compose の環境変数（.env）に上書きされて使われない
+for k in memory_budget_gib sandbox_shm_size; do
+  [ -z "$(get_toml "$etc/worker.toml" worker "$k")" ] ||
+    warn "$etc/worker.toml の [worker] $k は使われません（.env の値が優先されます）。紛らわしいので消してください。"
+done
 legacy=$(get_env "$env" MOFE_WORKER_LEGACY_JUDGE)
 [[ $legacy =~ ^(true|false)$ ]] || die "$opt/.env の MOFE_WORKER_LEGACY_JUDGE を、ほかの台と同じ値（true か false）にしてください。"
 if ! cmp -s "$env" "$opt/.env"; then

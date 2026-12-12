@@ -157,7 +157,9 @@ $running"
   fi
   on "$seed" "sudo -n tar -cf - -C /etc/mofe-judge worker.toml gcs.json db-ca.pem -C /opt/mofe-judge .env" </dev/null |
     on "$new" "cd $work && mkdir -m 700 seed && tar -xf - -C seed" || die "${seed_vm} の設定をコピーできません。"
-  on "$new" "cd $work/seed && { grep -vE '^(WORKER_TAG|SANDBOX_TAG|MOFE_WORKER_LEGACY_JUDGE)=' .env; cat; } >compose.env" <<<"$running"
+  # タグと MOFE_WORKER_LEGACY_JUDGE は動いているほうの値にする。コア、shm、メモリ予算は台ごとの値なので写さない
+  # （setup.sh が新しい台の CPU と MemTotal から決め、標準構成でなければ .env に書くよう求める）
+  on "$new" "cd $work/seed && { grep -vE '^(WORKER_TAG|SANDBOX_TAG|MOFE_WORKER_LEGACY_JUDGE|SANDBOX_CPUSET|GOJUDGE_PARALLELISM|SANDBOX_SHM_SIZE|MOFE_SLOTS|SHADOW_SLOTS|MOFE_WORKER_MEMORY_BUDGET_GIB)=' .env; cat; } >compose.env" <<<"$running"
   from="--from $work/seed"
 fi
 
