@@ -178,7 +178,15 @@ pub async fn run(config: Config) -> Result<()> {
 
     let (shutdown_tx, shutdown) = watch::channel(false);
     tokio::spawn(wait_for_signal(shutdown_tx));
-    let accepting = Arc::new(AtomicBool::new(true));
+    // 最初の heartbeat（30 秒後）を待たずに、今の accepting で始める
+    // （accepting = 0 にしてから起動した台が、起動直後に提出を取らないように）。
+    let accepting = judge
+        .db
+        .heartbeat()
+        .await
+        .context("judge_workers の accepting を読めない")?;
+    tracing::info!(accepting, "受け付けの状態");
+    let accepting = Arc::new(AtomicBool::new(accepting));
     let heartbeat_task = tokio::spawn(heartbeat(
         judge.clone(),
         info,

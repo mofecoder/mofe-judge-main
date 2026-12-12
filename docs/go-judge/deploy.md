@@ -16,8 +16,8 @@ deploy/add-judge.sh judge-0          # worker の ID。VM の名前は judge0 �
 - VM には `gcloud compute ssh` で入る（パスワードなしで sudo できる）。backend には `ssh cafecoder-back`。
 - `worker.toml`、`gcs.json`、`db-ca.pem`、`.env` は稼働中のほかの台から写す（複数あれば聞く。`SEED_VM` で決められる）。イメージのタグと `MOFE_WORKER_LEGACY_JUDGE` は、写す元の `.env` ではなく**実際に動いているコンテナ**にそろえ（食い違っていれば注意を出す）、ID、ping の URL、コアの値（`SANDBOX_CPUSET`、`GOJUDGE_PARALLELISM`、`SANDBOX_SHM_SIZE`）、30 GB のディスクのキャッシュの上限、go-judge のトークンはこの台のものにする。
 - DB のユーザーは、写す元の台のユーザーのパスワードのハッシュを使って作る（パスワードは同じになる）。
-- 今の状態を見て、足りないところだけを行う。途中で止まったときも、VM の作成などを手で済ませてあるときも、同じコマンドを流せばよい。すでにあるファイルの値を変えるときは聞く。止めていた台（judge-2）を起動した後に流すと、タグがほかの台とそろう（起動するとすぐジャッジを始めるので、先に `accepting = 0` にしておく）。
-- **外す**: `deploy/remove-judge.sh judge-1`。受け付けを止めてジャッジ中のものが無くなるのを待ち、Cloud Scheduler のジョブ、VM（ディスクも）、judge_workers の行、DB のユーザー、ufw のルール、静的 IP を消す。ほかに受け付けている台が無ければやめ、VM の名前を打つまで何も消さない。
+- 今の状態を見て、足りないところだけを行う。途中で止まったときも、VM の作成などを手で済ませてあるときも、同じコマンドを流せばよい。すでにあるファイルの値を変えるときは聞く。止めていた台（judge-2）を起動した後に流すと、タグがほかの台とそろう（起動するとすぐジャッジを始めるので、先に `accepting = 0` にしておく。worker は起動時に accepting を読んでから受け付けるが、この修正より前のイメージは最初の heartbeat までの 30 秒は accepting = 0 でも提出を取る）。
+- **外す**: `deploy/remove-judge.sh judge-1`。先に VM がその worker の台か（VM のメタデータ `mofe-worker-id`。add-judge.sh が付ける。動いていれば `.env` とコンテナの `MOFE_DB_WORKER_ID` も）を確かめ、違うか確かめられなければ何もしない。受け付けを止めてジャッジ中のものが無くなるのを待ち、Cloud Scheduler のジョブ、VM（ディスクも）、judge_workers の行、DB のユーザー、ufw のルール、静的 IP を消す。ほかに受け付けている台が無ければやめ、VM の名前を打つまで何も消さない。
 - **入れ替える**（大きさを変えるなど）: 新しい台を足す → 提出で確かめて `accepting = 1` → 古い台を外す。
 - 下は、スクリプトが行うことの詳しい説明（手で行うときの手順）。
 
@@ -47,7 +47,7 @@ sudo cat /etc/docker/daemon.json                                                
 
 ### judge-2 の運用（コンテストのとき）
 - **始まる 30 分前**: `gcloud compute instances start judge-2 --zone=<ZONE>` → `UPDATE judge_workers SET accepting = 1 WHERE id = 'judge-2';`（止める前に 0 にしてある）→ `judge_workers` で `heartbeat_at` が進み、`bench_ms` が judge-1 に近いことを確かめる。Healthchecks.io のチェックは次の ping で自動的に再開する。
-- **終わった後**: `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-2';`（heartbeat で読まれ、ジャッジ中の提出は最後まで行う）→ `SELECT COUNT(*) FROM submissions WHERE judge_worker = 'judge-2' AND judge_token IS NOT NULL;` が 0 → Healthchecks.io の judge-2 のチェックを一時停止 → `gcloud compute instances stop judge-2 --zone=<ZONE>`。
+- **終わった後**: `UPDATE judge_workers SET accepting = 0 WHERE id = 'judge-2';`（heartbeat で読まれ、ジャッジ中の提出は最後まで行う）→ `SELECT (SELECT COUNT(*) FROM submissions WHERE judge_worker = 'judge-2' AND judge_token IS NOT NULL) + (SELECT COUNT(*) FROM code_tests WHERE judge_worker = 'judge-2' AND judge_token IS NOT NULL);` が 0 → Healthchecks.io の judge-2 のチェックを一時停止 → `gcloud compute instances stop judge-2 --zone=<ZONE>`。
 - 止めたまま `.env` を変えたいときは、起動してから変えて `docker compose up -d worker`（段階 4 の `MOFE_WORKER_LEGACY_JUDGE=false` など）。
 
 ### その他
@@ -264,7 +264,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 ## 12. 問題ごとのメモリ上限のデプロイ
 ユーザーの確認を取って行う。仕様は `docs/go-judge/memory-limit-judge.md`（Web 側は `memory-limit-web.md`）、決めたことは decisions.md の「問題ごとのメモリ上限とメモリ予算」。並行運用中（`MOFE_JUDGE_LANGUAGES=both`、Rust worker の `legacy_judge=true`）のまま、段階 4 を待たずに解禁する。旧ジャッジ（legacy/coexist）は 1024 MB 固定のまま動かす。
 
-**対応する最初のイメージ**（初めて出したときに書く。**1024 以外の値の問題が残っている間は、これより前の worker のイメージを起動しない**。古い worker は列を読まずに 1024 MB でジャッジし、起動直後は heartbeat で accepting を読むまでの最大 30 秒ジャッジを取る。増設のスクリプトと judge-2 の起動のときも同じ）:
+**対応する最初のイメージ**（初めて出したときに書く。**1024 以外の値の問題が残っている間は、これより前の worker のイメージを起動しない**。古い worker は列を読まずに 1024 MB でジャッジする。また、起動時に accepting を読む修正より前のイメージは、accepting = 0 でも最初の heartbeat までの 30 秒は提出を取るので、accepting = 0 だけでは止められない。増設のスクリプトと judge-2 の起動のときも同じ。出すのは accepting の修正も入った版にする）:
 
 | | タグ | コミット |
 |---|---|---|
@@ -285,7 +285,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
    sudo docker compose logs --since 3m worker | grep -E 'メモリ予算|worker を起動した|bench_ms|WARN|ERROR'
    ```
    ログの「メモリ予算」に MemTotal、shm、予算、安全上限、`default_parallelism`（既定の問題を同時にジャッジできる数。slot 数と同じになること）が出る。予算が安全上限を超える、下限 4 より小さい、shm が読めないときは理由を出して起動しない。
-3. **judge-2**: 動いているなら 2 と同じこと（予算 24）。止めてあるなら accepting を 0 にしたまま起動し、2 と同じことをしてから accepting を 1 にする。解禁は judge-2 を入れ替えるか、入れ替えるまで accepting を 0 に保ってから。
+3. **judge-2**: **解禁（6）より前に**入れ替える。動いているなら 2 と同じこと（予算 24）。止めてあるなら accepting を 0 にしてから起動し、2 と同じことをしてから accepting を 1 にする（今の judge-2 のイメージは起動時に accepting を読まないので、起動直後の 30 秒は提出を取りうる。解禁前はすべての問題が 1024 MB なので、取っても誤判定にはならない）。解禁前に入れ替えられなければ、入れ替えるまで judge-2 を起動しない（accepting = 0 だけに頼らない）。
 4. **ヒープの実測**（下の「ヒープの実測」）を judge-0 と judge-2 で行い、下の表に書く。
 5. **確かめる**: `SELECT id, image_tag, accepting, heartbeat_at FROM judge_workers` で受け付ける全台が新しいタグ。ふつうの提出が AC、worker のログに IE が無い。
 6. **Web で解禁**（backend の設定と frontend。memory-limit-web.md）。並行運用中は 1024 MB 以外の問題で旧言語の新規提出とリジャッジを backend が 422 にする（一括のリジャッジは 1 件でもあれば全件を拒否する）。
@@ -295,7 +295,7 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 - **worker と shadow の予算は共有されない**: 同じホストで `docker compose run --rm shadow …` を worker と同時に流すと、それぞれが自分の予算で予約する。同時に流すなら、両方の予算の合計が安全上限に入るよう shadow の予算を下げる（`-e MOFE_WORKER_MEMORY_BUDGET_GIB=…`。下限は 4）か、accepting を 0 にしてから流す。
 - **予約待ち**: 予約は問題を読んだ後、コンパイルの前に一括で行う。待っている間は WJ / WR のまま、lease は延ばし続ける。待っている間も slot のコアと evict の読み取りロックを持つので、キャッシュの強制 evict（600 秒ごと）の書き込み待ちが、ほかの slot の次の受付を遅らせることがある。確保のときに judge_attempts が増えるので、待っている間に worker を止めても試行を 1 回使う（上限を超えると IE で知らせる）。
 - **予算が足りないときの見え方**: 既定の問題（16 permit）なら予算 4 GiB で 2 件、24 GiB で 12 件まで同時に動く。3072 MB のインタラクティブ（32 permit）は予算 4 GiB の台では 1 件ずつになり、ほかの slot は待つ。ログの `memory_wait_ms` が長く続くなら予算か台の大きさを見直す。
-- **ロールバック**: 問題のメモリ上限の設定変更を止め、旧言語の受付の制御は残す。戻す台の `judge_workers.accepting` を 0 にし、heartbeat で読まれ、処理中のジョブ（`SELECT COUNT(*) FROM submissions WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL`）が 0 になってから止める。起動してよいのは上の表の版以降だけで、タグと `.env` を確かめてから accepting を 1 に戻す。対応する版が無ければ止めたままにする。問題の値の一律の書き換えや結果の削除はしない。
+- **ロールバック**: 問題のメモリ上限の設定変更を止め、旧言語の受付の制御は残す。戻す台の `judge_workers.accepting` を 0 にし、heartbeat で読まれ、処理中のジョブ（`SELECT (SELECT COUNT(*) FROM submissions WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL) + (SELECT COUNT(*) FROM code_tests WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL)`）が 0 になってから止める。起動してよいのは上の表の版以降だけで、タグと `.env` を確かめてから accepting を 1 に戻す。対応する版が無ければ止めたままにする。問題の値の一律の書き換えや結果の削除はしない。
 
 ### ヒープの実測
 変更の前後で、同じ sandbox に 512・1024・3072 MB の `RunLimits` を与え、`request::run` が作るリクエストで動かした**提出プログラム自身の出力**を記録する（smoke の heap ケース。`tests/smoke/<key>/heap.<ext>` が stdin のメモリ上限のバイト数に対して実効ヒープを測り、範囲内なら `OK`、外なら `NG <値>` を出す）。Java・Kotlin は `Runtime.getRuntime().maxMemory()`（上限の 85〜100%）、JavaScript・TypeScript は `v8.getHeapStatistics().heap_size_limit`（上限〜上限 + 256 MiB）、C# は `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（90〜100%）。範囲は images.yml の値を見て詰める。images.yml の `smoke --all` は push のたびにこれを流す（x86_64、GitHub の runner）。

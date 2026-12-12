@@ -178,6 +178,7 @@ if [ -n "$seed" ] && ask "実行しますか？（${backend} の sudo）"; then
   prepare "$backend"
   # パスワードは見ずに、写す元のユーザーのハッシュで作る（@h が NULL なら PREPARE で失敗する）
   on "$backend" "cat >$work/user.sql" <<SQL
+  # worker は起動時に accepting を読んでから受け付ける（それより前のイメージは、最初の heartbeat までの 30 秒は取る）
 SET @h = (SELECT HEX(authentication_string) FROM mysql.user
   WHERE User = 'mofe_worker' AND Host = '$seed_ip' AND plugin = 'caching_sha2_password');
 SET @s = CONCAT('CREATE USER IF NOT EXISTS ''mofe_worker''@''$new_ip'' IDENTIFIED WITH caching_sha2_password AS 0x', @h, ' REQUIRE SSL');
