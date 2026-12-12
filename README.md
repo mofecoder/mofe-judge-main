@@ -25,7 +25,8 @@ MofeJudge のジャッジ worker。DB から提出とコードテストを取り
 | `slot` | CPU コアの貸し出し（slot 1 つにコア 1 つ。コンパイルでは空いているコアを借りる） |
 | `db` | 確保（lease）、延長、解放、問題とテストケースの読み取り、testcase_results の書き込み、judge_workers |
 | `judge` | パイプライン（準備 → コンパイル → 実行 → 記録 → クリーンアップ）、ジャッジ方式（`method::batch`、`method::interactive`）、コードテスト、採点、status の決め方、checker と interactor（testlib） |
-| `lang` | languages.toml の読み込みと検証、go-judge の `/run` のリクエストの組み立て |
+| `lang` | languages.toml の読み込みと検証、実行コマンドのプレースホルダー（`{mem_max_mib}` など）、go-judge の `/run` のリクエストの組み立て |
+| `memory` | ホストのメモリ予算（起動時の検証）と、ジョブごとのメモリの予約 |
 | `gojudge` | go-judge の REST API のクライアントと型 |
 | `storage` | GCS のクライアント、テストケースと checker のキャッシュ、デバッグ提出の出力の保存 |
 | `notify` | Discord への通知（IE、ジャッジ待ちの詰まり）と Healthchecks.io への ping |
@@ -47,6 +48,12 @@ $ cargo run -- languages check languages.toml
 $ docker compose -f compose.dev.yaml up -d --build          # dev-sandbox（5050 番）
 $ cargo run -- smoke --gojudge http://localhost:5050 --lang cpp23,python
 ```
+- smoke は `tests/smoke/<key>/` の hello、stdin、recursion、threads に加え、`heap.<ext>` がある言語（Java、Kotlin、JavaScript、TypeScript、C#）では実行時のヒープの上限が問題のメモリ上限に追従するかを `--memory-mib`（デフォルト `512,1024,3072`）の各値で確かめる（deploy.md の 12 の「ヒープの実測」）。
+- `run` と `shadow` はメモリ予算と sandbox の shm の大きさが無いと起動しない（下の「メモリ予算」）。/proc/meminfo を読むので Linux（かコンテナ）で動かす。compose.dev.yaml の dev-sandbox（`shm_size: 1gb`）と組むなら、例えば
+  ```console
+  $ MOFE_WORKER_MEMORY_BUDGET_GIB=4 MOFE_WORKER_SANDBOX_SHM_SIZE=1gb MOFE_SLOTS=1 cargo run -- run
+  ```
+  （安全上限 floor((MemTotal − 1 GiB − 2 GiB) / GiB) が 4 以上、つまり MemTotal 7 GiB 以上が要る）。
 - dev-sandbox は C++ と Python しか入っていない。ほかの言語は images.yml でビルドした sandbox を `docker run --privileged -p 5050:5050 ghcr.io/mofecoder/mofe-judge-sandbox:sha-<7桁>` で動かす（Mac の linux/amd64 エミュレーションでは seccomp を入れられないので `-no-seccomp` を付ける。時間の値は使わない）。
 - 手元で backend と組むときは、backend の `MOFE_GCS_ENDPOINT`（fake-gcs）を必ず付ける（無いと本番のバケットにつながる）。
 
@@ -66,7 +73,7 @@ $ cargo test                                                  # DB と GCS の�
   ```console
   $ SANDBOX=dev SHADOW=1 STOP=1 RESILIENCE=1 tools/e2e.sh
   ```
-  ケースは `tests/e2e/cases.toml`。`SANDBOX=prod` は本番の sandbox（x86_64。e2e.yml）、`SHADOW=1` は shadow 比較、`STOP=1` はジャッジ中の worker を止める、`RESILIENCE=1` は DB の再起動と切断。
+  ケースは `tests/e2e/cases.toml`。worker と shadow はメモリ予算 4 GiB と gojudge の shm（`E2E_SHM_SIZE`、デフォルト `2gb`）で動くので、Docker の MemTotal が 8 GiB 以上要る（Docker Desktop の VM が小さければメモリを増やすか `E2E_SHM_SIZE=1g`）。`SANDBOX=prod` は本番の sandbox（x86_64。e2e.yml）、`SHADOW=1` は shadow 比較、`STOP=1` はジャッジ中の worker を止める、`RESILIENCE=1` は DB の再起動と切断。
 - **lint**: shellcheck と ruff は Docker で流す（CI は worker.yml の `lint`。イメージのバージョンも同じ）。
   ```console
   $ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/*.sh deploy/gce/*.sh
@@ -84,6 +91,16 @@ $ cargo test                                                  # DB と GCS の�
 
 ## デプロイ
 本番（GCE の judge-1 と judge-2）の準備、更新、止め方は `docs/go-judge/deploy.md`。台を足すときは `deploy/add-judge.sh <worker の ID>`（deploy.md の 1）。本番の操作はすべて確認を取ってから行う。
+
+### メモリ予算
+問題ごとのメモリ上限（`problems.execution_memory_limit`、512〜3072 MB）に合わせ、worker はホストのメモリ予算の中でジョブを同時に動かす（decisions.md の「問題ごとのメモリ上限とメモリ予算」、deploy.md の 12）。`run` と `shadow` で必須の設定:
+
+| 環境変数 | worker.toml | 内容 |
+|---|---|---|
+| `MOFE_WORKER_MEMORY_BUDGET_GIB` | `[worker] memory_budget_gib` | 予算（GiB）。下限 4、安全上限 floor((MemTotal − shm − 2 GiB) / GiB)。常駐（slot 1、8 GB）は 4、コンテスト（slot 7、32 GB）は 24 |
+| `MOFE_WORKER_SANDBOX_SHM_SIZE` | `[worker] sandbox_shm_size` | sandbox の `shm_size`（fileId 用の /dev/shm。`1g`、`896m`、`2gb` など。単位なしはバイト） |
+
+本番では deploy/compose.yaml が `.env` の `MOFE_WORKER_MEMORY_BUDGET_GIB` と `SANDBOX_SHM_SIZE`（sandbox の `shm_size` と同じ値）を渡し、`deploy/setup.sh` が MemTotal から確かめて書く。
 
 ### 出力のバケット
 デバッグ提出の出力は GCS の `mofe-judge-output` に保存する（`[gcs] output_bucket`。空なら保存しない）。lifecycle で 3 日後に消える。作り方と IAM は deploy.md の 4。

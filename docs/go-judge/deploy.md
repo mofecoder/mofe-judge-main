@@ -260,3 +260,64 @@ S9c（段階 1〜4 のどこかまで）の後に、ユーザーの確認を取�
 7. **確かめる**: 新しい言語でコードテスト（Hello World）と、適当な問題への提出（AC）。
 - key はバージョンを含まないので、アップデートしても過去の提出は同じ key のまま新しい名前で表示される（リジャッジすると新しいバージョンでジャッジする）。
 - 戻すときは `.env` の 2 つのタグを前の値に戻して `docker compose up -d`（足した言語の提出が残っていれば IE になる。backend も戻す）。
+
+## 12. 問題ごとのメモリ上限のデプロイ
+ユーザーの確認を取って行う。仕様は `docs/go-judge/memory-limit-judge.md`（Web 側は `memory-limit-web.md`）、決めたことは decisions.md の「問題ごとのメモリ上限とメモリ予算」。並行運用中（`MOFE_JUDGE_LANGUAGES=both`、Rust worker の `legacy_judge=true`）のまま、段階 4 を待たずに解禁する。旧ジャッジ（legacy/coexist）は 1024 MB 固定のまま動かす。
+
+**対応する最初のイメージ**（初めて出したときに書く。**1024 以外の値の問題が残っている間は、これより前の worker のイメージを起動しない**。古い worker は列を読まずに 1024 MB でジャッジし、起動直後は heartbeat で accepting を読むまでの最大 30 秒ジャッジを取る。増設のスクリプトと judge-2 の起動のときも同じ）:
+
+| | タグ | コミット |
+|---|---|---|
+| worker | `sha-<未記入>` | `<未記入>` |
+| sandbox | 変更なし（今のタグのまま） | |
+
+### 順番
+1. **backend**: migration（`20261212000000_add_execution_memory_limit_to_problems.rb`。既存の問題は 1024）と受付の制御（解禁までは 1024 以外の保存をサーバで拒否し、画面でも変えられない）を全インスタンスに出す。**新しい worker は列が無いと問題の SELECT で失敗する**ので、worker より先に当てる（列があるだけなら古い worker はそのまま動く）。
+2. **judge-0**（Healthchecks.io を一時停止してから）: 新しい compose.yaml（`SANDBOX_SHM_SIZE` と `MOFE_WORKER_MEMORY_BUDGET_GIB` が必須）、`.env` の予算、worker のタグを同時に変える（新しい worker は予算が無いと起動しない）。`deploy/setup.sh` を流し直してもよい（標準構成は予算を自動で書き、それ以外は書くよう求める）。手でするなら:
+   ```sh
+   cd /opt/mofe-judge
+   grep MemTotal /proc/meminfo; grep -E '^(SANDBOX_SHM_SIZE|MOFE_SLOTS|GOJUDGE_PARALLELISM)=' .env
+   # 安全上限 floor((MemTotal − SANDBOX_SHM_SIZE − 2 GiB) / GiB) 以下にする。judge-0（slot 1、shm 1g）は 4、judge-2（slot 7、shm 2g）は 24
+   echo MOFE_WORKER_MEMORY_BUDGET_GIB=4 | sudo tee -a .env
+   sudo install -m 644 <judge の deploy/compose.yaml を写したもの> compose.yaml
+   sudo sed -i 's/^WORKER_TAG=.*/WORKER_TAG=sha-<worker>/' .env && grep -E '_TAG|BUDGET|SHM' .env
+   sudo docker compose config -q && sudo docker compose pull worker && sudo docker compose up -d
+   sudo docker compose logs --since 3m worker | grep -E 'メモリ予算|worker を起動した|bench_ms|WARN|ERROR'
+   ```
+   ログの「メモリ予算」に MemTotal、shm、予算、安全上限、`default_parallelism`（既定の問題を同時にジャッジできる数。slot 数と同じになること）が出る。予算が安全上限を超える、下限 4 より小さい、shm が読めないときは理由を出して起動しない。
+3. **judge-2**: 動いているなら 2 と同じこと（予算 24）。止めてあるなら accepting を 0 にしたまま起動し、2 と同じことをしてから accepting を 1 にする。解禁は judge-2 を入れ替えるか、入れ替えるまで accepting を 0 に保ってから。
+4. **ヒープの実測**（下の「ヒープの実測」）を judge-0 と judge-2 で行い、下の表に書く。
+5. **確かめる**: `SELECT id, image_tag, accepting, heartbeat_at FROM judge_workers` で受け付ける全台が新しいタグ。ふつうの提出が AC、worker のログに IE が無い。
+6. **Web で解禁**（backend の設定と frontend。memory-limit-web.md）。並行運用中は 1024 MB 以外の問題で旧言語の新規提出とリジャッジを backend が 422 にする（一括のリジャッジは 1 件でもあれば全件を拒否する）。
+7. **解禁の後に確かめる**: テスト用の問題を 512 MB にして、Java の提出で `Runtime.getRuntime().maxMemory()` が 512 MiB 前後になる（smoke の `tests/smoke/java/heap.java` に stdin で `536870912` を渡すと OK）。3072 MB のインタラクティブの問題でも IE にならず、ログの `memory_wait_ms` と `permits=32` が出る。
+
+### 運用の注意
+- **worker と shadow の予算は共有されない**: 同じホストで `docker compose run --rm shadow …` を worker と同時に流すと、それぞれが自分の予算で予約する。同時に流すなら、両方の予算の合計が安全上限に入るよう shadow の予算を下げる（`-e MOFE_WORKER_MEMORY_BUDGET_GIB=…`。下限は 4）か、accepting を 0 にしてから流す。
+- **予約待ち**: 予約は問題を読んだ後、コンパイルの前に一括で行う。待っている間は WJ / WR のまま、lease は延ばし続ける。待っている間も slot のコアと evict の読み取りロックを持つので、キャッシュの強制 evict（600 秒ごと）の書き込み待ちが、ほかの slot の次の受付を遅らせることがある。確保のときに judge_attempts が増えるので、待っている間に worker を止めても試行を 1 回使う（上限を超えると IE で知らせる）。
+- **予算が足りないときの見え方**: 既定の問題（16 permit）なら予算 4 GiB で 2 件、24 GiB で 12 件まで同時に動く。3072 MB のインタラクティブ（32 permit）は予算 4 GiB の台では 1 件ずつになり、ほかの slot は待つ。ログの `memory_wait_ms` が長く続くなら予算か台の大きさを見直す。
+- **ロールバック**: 問題のメモリ上限の設定変更を止め、旧言語の受付の制御は残す。戻す台の `judge_workers.accepting` を 0 にし、heartbeat で読まれ、処理中のジョブ（`SELECT COUNT(*) FROM submissions WHERE judge_worker = '<ID>' AND judge_token IS NOT NULL`）が 0 になってから止める。起動してよいのは上の表の版以降だけで、タグと `.env` を確かめてから accepting を 1 に戻す。対応する版が無ければ止めたままにする。問題の値の一律の書き換えや結果の削除はしない。
+
+### ヒープの実測
+変更の前後で、同じ sandbox に 512・1024・3072 MB の `RunLimits` を与え、`request::run` が作るリクエストで動かした**提出プログラム自身の出力**を記録する（smoke の heap ケース。`tests/smoke/<key>/heap.<ext>` が stdin のメモリ上限のバイト数に対して実効ヒープを測り、範囲内なら `OK`、外なら `NG <値>` を出す）。Java・Kotlin は `Runtime.getRuntime().maxMemory()`（上限の 85〜100%）、JavaScript・TypeScript は `v8.getHeapStatistics().heap_size_limit`（上限〜上限 + 256 MiB）、C# は `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（90〜100%）。範囲は images.yml の値を見て詰める。images.yml の `smoke --all` は push のたびにこれを流す（x86_64、GitHub の runner）。
+```sh
+# 手元（judge のリポジトリ）から VM に smoke のケースと変更前の languages.toml を送る
+git show <変更前のコミット>:languages.toml > /tmp/languages.before.toml
+COPYFILE_DISABLE=1 tar -cf - tests/smoke -C /tmp languages.before.toml |
+  gcloud compute ssh <VM> --zone=<ZONE> --command='rm -rf ~/heap && mkdir ~/heap && tar -xf - -C ~/heap'
+# VM で（新しい worker のイメージ。ジャッジと重なると時間が揺れるので accepting を 0 にしてから）
+cd /opt/mofe-judge
+for toml in /usr/local/share/mofe-judge/languages.toml /heap/languages.before.toml; do
+  sudo docker compose run --rm --no-deps -v "$HOME/heap:/heap:ro" --entrypoint mofe-judge-worker worker \
+    smoke --gojudge http://sandbox:5050 --languages "$toml" --cases /heap/tests/smoke \
+    --lang java,kotlin,javascript,typescript,csharp --cpu 1
+done
+```
+変更後は heap の行がすべて OK になる。変更前の languages.toml では heap の行が `NG <実効ヒープのバイト数>` になり、その値がホストの RAM による既定値（同じ言語・同じ上限で judge-0 と judge-2 の差が出るはず）。
+
+| 言語 | 上限 | judge-0 変更前 | judge-0 変更後 | judge-2 変更前 | judge-2 変更後 |
+|---|---|---|---|---|---|
+| java | 512 / 1024 / 3072 | | | | |
+| kotlin | 512 / 1024 / 3072 | | | | |
+| javascript | 512 / 1024 / 3072 | | | | |
+| typescript | 512 / 1024 / 3072 | | | | |
+| csharp | 512 / 1024 / 3072 | | | | |
