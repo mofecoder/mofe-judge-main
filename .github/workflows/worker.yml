@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/gce/*.sh
+      - run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/*.sh deploy/gce/*.sh
       - run: docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 check tools/e2e.py images/sandbox/rust/gen-args.py
       - run: docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 format --check tools/e2e.py images/sandbox/rust/gen-args.py
   integration:

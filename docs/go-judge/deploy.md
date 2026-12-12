@@ -7,6 +7,21 @@
 - イメージ: worker は `ghcr.io/mofecoder/mofe-judge-worker:sha-<7桁>`（`.github/workflows/worker.yml` の `image` job。feature/go-judge と main への push のたび）、sandbox は `ghcr.io/mofecoder/mofe-judge-sandbox:sha-<7桁>`（`images.yml`。今は `sha-7aa3f05`。GCC 16.2.0 と 26 言語）
 
 ## 1. サーバ（GCE）
+### 台を足す、外す（スクリプト）
+新しい台は、手元の judge リポジトリで次を流すと、VM の作成から起動まで聞きながら進む（`deploy/add-judge.sh`。VM の中の作業は、それが呼ぶ `deploy/setup.sh`）。
+```sh
+deploy/add-judge.sh judge-0          # worker の ID。VM の名前は judge0 か judge-0（違う名前なら 2 つ目の引数）
+```
+- 先に Healthchecks.io にこの台のチェックを作り、ping の URL を用意する（5）。ほかに聞かれるのは、ghcr の PAT（3。`read:packages` だけ）と、backend の sudo のパスワード。
+- VM には `gcloud compute ssh` で入る（パスワードなしで sudo できる）。backend には `ssh cafecoder-back`。
+- `worker.toml`、`gcs.json`、`db-ca.pem`、`.env` は稼働中のほかの台から写す（複数あれば聞く。`SEED_VM` で決められる）。イメージのタグと `MOFE_WORKER_LEGACY_JUDGE` は、写す元の `.env` ではなく**実際に動いているコンテナ**にそろえ（食い違っていれば注意を出す）、ID、ping の URL、コアの値（`SANDBOX_CPUSET`、`GOJUDGE_PARALLELISM`、`SANDBOX_SHM_SIZE`）、30 GB のディスクのキャッシュの上限、go-judge のトークンはこの台のものにする。
+- DB のユーザーは、写す元の台のユーザーのパスワードのハッシュを使って作る（パスワードは同じになる）。
+- 今の状態を見て、足りないところだけを行う。途中で止まったときも、VM の作成などを手で済ませてあるときも、同じコマンドを流せばよい。すでにあるファイルの値を変えるときは聞く。止めていた台（judge-2）を起動した後に流すと、タグがほかの台とそろう（起動するとすぐジャッジを始めるので、先に `accepting = 0` にしておく）。
+- **外す**: `deploy/remove-judge.sh judge-1`。受け付けを止めてジャッジ中のものが無くなるのを待ち、Cloud Scheduler のジョブ、VM（ディスクも）、judge_workers の行、DB のユーザー、ufw のルール、静的 IP を消す。ほかに受け付けている台が無ければやめ、VM の名前を打つまで何も消さない。
+- **入れ替える**（大きさを変えるなど）: 新しい台を足す → 提出で確かめて `accepting = 1` → 古い台を外す。
+- 下は、スクリプトが行うことの詳しい説明（手で行うときの手順）。
+
+### VM
 - GCE の東京（asia-northeast1）の **t2d-standard-4**（4 vCPU = 物理コア 4、SMT なし）を 2 台（decisions.md の「インフラ」）。
   - `judge-1`: **Spot**（`--provisioning-model=SPOT --instance-termination-action=STOP`）。常時動かす。
   - `judge-2`: オンデマンド。ふだんは止めておき、コンテストのときだけ動かす（下の「judge-2 の運用」）。
@@ -24,7 +39,7 @@ sudo install -D -m 644 deploy/gce/google-shutdown-scripts.conf \
 sudo install -m 644 deploy/gce/daemon.json /etc/docker/daemon.json
 sudo systemctl daemon-reload && sudo systemctl restart docker
 systemctl show google-shutdown-scripts.service -p After | tr ' ' '\n' | grep docker   # docker.service が出る
-docker info --format '{{.ShutdownTimeout}}'                                            # 25
+sudo cat /etc/docker/daemon.json                                                       # "shutdown-timeout": 25
 ```
 - worker は `restart: always`（deploy/compose.yaml）。shutdown script の `docker compose stop` は「手で止めた」扱いになり、`unless-stopped` だと VM が起動し直しても立ち上がらない。sandbox は dockerd が止めるので `unless-stopped` のままで戻る。
 - 回収された judge-1 は、Cloud Scheduler の `judge-1-keepalive`（5 分ごとに `instances.start`）が起動し直す。ディスクは残るので、イメージとキャッシュもそのまま使える。意図して止めるときは、先に `gcloud scheduler jobs pause judge-1-keepalive --location=asia-northeast1`。

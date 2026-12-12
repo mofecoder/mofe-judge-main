@@ -69,7 +69,7 @@ $ cargo test                                                  # DB と GCS の�
   ケースは `tests/e2e/cases.toml`。`SANDBOX=prod` は本番の sandbox（x86_64。e2e.yml）、`SHADOW=1` は shadow 比較、`STOP=1` はジャッジ中の worker を止める、`RESILIENCE=1` は DB の再起動と切断。
 - **lint**: shellcheck と ruff は Docker で流す（CI は worker.yml の `lint`。イメージのバージョンも同じ）。
   ```console
-  $ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/gce/*.sh
+  $ docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 tools/*.sh deploy/*.sh deploy/gce/*.sh
   $ docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 check tools/e2e.py images/sandbox/rust/gen-args.py
   $ docker run --rm -v "$PWD:/io" -w /io ghcr.io/astral-sh/ruff:0.17.6 format tools/e2e.py images/sandbox/rust/gen-args.py
   ```
@@ -83,7 +83,7 @@ $ cargo test                                                  # DB と GCS の�
 | `gojudge-facts.yml` | go-judge の挙動の確認（`docs/go-judge/gojudge-facts.md`、`experiments/gojudge/`） |
 
 ## デプロイ
-本番（GCE の judge-1 と judge-2）の準備、更新、止め方は `docs/go-judge/deploy.md`。本番の操作はすべて確認を取ってから行う。
+本番（GCE の judge-1 と judge-2）の準備、更新、止め方は `docs/go-judge/deploy.md`。台を足すときは `deploy/add-judge.sh <worker の ID>`（deploy.md の 1）。本番の操作はすべて確認を取ってから行う。
 
 ### 出力のバケット
 デバッグ提出の出力は GCS の `mofe-judge-output` に保存する（`[gcs] output_bucket`。空なら保存しない）。lifecycle で 3 日後に消える。作り方と IAM は deploy.md の 4。
