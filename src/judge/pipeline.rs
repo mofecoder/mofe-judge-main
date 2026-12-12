@@ -19,7 +19,7 @@ use super::runner::{Cancel, CancelReason, JudgeError, Runner};
 use super::status::{CompileOutcome, JudgeStatus, compile_outcome};
 use crate::db::{CodeTestJob, Db, DbError, JudgeType, Lease, Problem, SubmissionJob, Verdict};
 use crate::gojudge::{Client, CmdFile};
-use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
+use crate::lang::request::{self, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
 use crate::notify::Notifier;
 use crate::slot::{CoreLease, CorePool, cpu_set};
@@ -393,7 +393,8 @@ pub async fn prepare_plan<'a>(
         source,
         limits: RunLimits {
             time_limit_ms: u64::try_from(problem.execution_time_limit).unwrap_or(0),
-            memory_limit: DEFAULT_MEMORY_LIMIT,
+            // 提出の実行（通常、インタラクティブの提出側）と MLE の判定（status.rs）が同じ値を使う
+            memory_limit: problem.memory_limit,
         },
         cases,
         method,

@@ -1,6 +1,6 @@
 {
   "db_name": "MySQL",
-  "query": "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`,\n                        judge_type, interactor_path\n                 FROM problems WHERE id = ?",
+  "query": "SELECT uuid, execution_time_limit, execution_memory_limit, checker_path,\n                        tle_knockout AS `tle_knockout: bool`, judge_type, interactor_path\n                 FROM problems WHERE id = ?",
   "describe": {
     "columns": [
       {
@@ -37,6 +37,22 @@
       },
       {
         "ordinal": 2,
+        "name": "execution_memory_limit",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL",
+          "collation": 63,
+          "max_size": 11
+        },
+        "origin": {
+          "Table": {
+            "table": "mofe_test.problems",
+            "name": "execution_memory_limit"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "checker_path",
         "type_info": {
           "type": "VarString",
@@ -52,7 +68,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "tle_knockout: bool",
         "type_info": {
           "type": "Tiny",
@@ -68,7 +84,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "judge_type",
         "type_info": {
           "type": "VarString",
@@ -84,7 +100,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "interactor_path",
         "type_info": {
           "type": "VarString",
@@ -106,11 +122,12 @@
     "nullable": [
       true,
       false,
+      false,
       true,
       true,
       false,
       true
     ]
   },
-  "hash": "4097d3dd5219029c8df8c45cf053df06c32cb6c0d7b034ea31850c3fde839af7"
+  "hash": "41d348213b7e1e81cdaa83f42ee589682f5d52dee409dab775f8a23e06f022d6"
 }

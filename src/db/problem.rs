@@ -4,6 +4,9 @@ use std::collections::HashMap;
 
 use super::{Db, DbError, Result};
 use crate::judge::scoring::{AggregateType, TestcaseSet};
+use crate::lang::request::{
+    MEMORY_LIMIT_MB_MAX, MEMORY_LIMIT_MB_MIN, MEMORY_LIMIT_MB_STEP, memory_limit_from_mb,
+};
 
 /// `problems.checker_path` が NULL のときの checker（source バケット内のパス）。
 pub const DEFAULT_CHECKER_PATH: &str = "checker_sources/wcmp.cpp";
@@ -33,6 +36,9 @@ pub struct Problem {
     pub uuid: String,
     /// ミリ秒。
     pub execution_time_limit: i32,
+    /// 提出の実行のメモリ上限（バイト）。`problems.execution_memory_limit`（MB）を
+    /// [`memory_limit_from_mb`] で換算したもの。
+    pub memory_limit: u64,
     pub checker_path: String,
     /// TLE ノックアウトを使えるか（NULL はデフォルト。`judge::knockout::enabled`）
     pub tle_knockout: Option<bool>,
@@ -52,8 +58,8 @@ impl Db {
     pub async fn problem(&self, problem_id: i64) -> Result<Problem> {
         super::timed(async {
             let row = sqlx::query!(
-                "SELECT uuid, execution_time_limit, checker_path, tle_knockout AS `tle_knockout: bool`,
-                        judge_type, interactor_path
+                "SELECT uuid, execution_time_limit, execution_memory_limit, checker_path,
+                        tle_knockout AS `tle_knockout: bool`, judge_type, interactor_path
                  FROM problems WHERE id = ?",
                 problem_id
             )
@@ -64,6 +70,13 @@ impl Db {
                     DbError::Data(format!("problem {problem_id} の uuid が NULL"))
                 })?,
                 execution_time_limit: row.execution_time_limit,
+                // 許されない値は IE にする（上限なしで動かしたり、予約できない量を待ち続けたりしないため）。
+                memory_limit: memory_limit_from_mb(row.execution_memory_limit).ok_or_else(|| {
+                    DbError::Data(format!(
+                        "problem {problem_id} の execution_memory_limit が不正: {}（{MEMORY_LIMIT_MB_MIN}〜{MEMORY_LIMIT_MB_MAX} MB、{MEMORY_LIMIT_MB_STEP} MB 刻み）",
+                        row.execution_memory_limit
+                    ))
+                })?,
                 checker_path: row
                     .checker_path
                     .filter(|p| !p.is_empty())

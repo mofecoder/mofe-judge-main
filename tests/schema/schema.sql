@@ -1,4 +1,4 @@
--- 仮: backend の開発 DB（schema_migrations の最新 20261202120000）を mysql:8.4 で CONVERT TO してから tools/dump-schema.sh で作った。
+-- 仮: backend の開発 DB（schema_migrations の最新 20261212000000）を mysql:8.4 で CONVERT TO してから tools/dump-schema.sh で作った。
 -- 本番の dump が取れたら tools/dump-schema.sh --from で差し替える。
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
@@ -78,12 +78,13 @@ CREATE TABLE `clarifications` (
   `contest_id` bigint NOT NULL,
   `problem_id` bigint DEFAULT NULL,
   `user_id` bigint NOT NULL,
-  `question` varchar(255) NOT NULL,
+  `question` text CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `answer` varchar(255) DEFAULT NULL,
   `publish` tinyint(1) NOT NULL DEFAULT '0',
   `created_at` datetime(6) NOT NULL,
   `updated_at` datetime(6) NOT NULL,
   `deleted_at` datetime(6) DEFAULT NULL,
+  `kind` varchar(255) NOT NULL DEFAULT 'question',
   PRIMARY KEY (`id`),
   KEY `index_clarifications_on_contest_id` (`contest_id`),
   KEY `index_clarifications_on_problem_id` (`problem_id`),
@@ -141,6 +142,55 @@ CREATE TABLE `contest_admins` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `contest_application_admins` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `contest_application_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `deleted_at` datetime(6) DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `index_contest_application_admins_on_application_and_user` (`contest_application_id`,`user_id`),
+  KEY `index_contest_application_admins_on_contest_application_id` (`contest_application_id`),
+  KEY `index_contest_application_admins_on_user_id` (`user_id`),
+  CONSTRAINT `fk_rails_3d1ab3ed2f` FOREIGN KEY (`contest_application_id`) REFERENCES `contest_applications` (`id`),
+  CONSTRAINT `fk_rails_85442245a4` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `contest_applications` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `name` varchar(255) NOT NULL,
+  `slug` varchar(255) NOT NULL,
+  `description` varchar(4096) DEFAULT NULL,
+  `kind` varchar(255) NOT NULL DEFAULT 'normal',
+  `standings_mode` int NOT NULL DEFAULT '1',
+  `penalty_time` int NOT NULL DEFAULT '0',
+  `start_at` datetime(6) NOT NULL,
+  `end_at` datetime(6) NOT NULL,
+  `message` text,
+  `status` varchar(255) NOT NULL DEFAULT 'pending',
+  `reviewer_id` bigint DEFAULT NULL,
+  `reviewed_at` datetime(6) DEFAULT NULL,
+  `review_comment` text,
+  `contest_id` bigint DEFAULT NULL,
+  `deleted_at` datetime(6) DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `updated_at` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `index_contest_applications_on_user_id` (`user_id`),
+  KEY `index_contest_applications_on_reviewer_id` (`reviewer_id`),
+  KEY `index_contest_applications_on_contest_id` (`contest_id`),
+  KEY `index_contest_applications_on_status` (`status`),
+  CONSTRAINT `fk_rails_62e25ecedb` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`),
+  CONSTRAINT `fk_rails_baf165e666` FOREIGN KEY (`reviewer_id`) REFERENCES `users` (`id`),
+  CONSTRAINT `fk_rails_da0d357aef` FOREIGN KEY (`contest_id`) REFERENCES `contests` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `contests` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `slug` varchar(255) NOT NULL,
@@ -160,6 +210,8 @@ CREATE TABLE `contests` (
   `created_at` datetime(6) NOT NULL,
   `updated_at` datetime(6) NOT NULL,
   `deleted_at` datetime(6) DEFAULT NULL,
+  `freeze_minutes` int DEFAULT NULL,
+  `unfreeze_at` datetime(6) DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `index_contests_on_slug` (`slug`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -218,6 +270,8 @@ CREATE TABLE `problems` (
   `tle_knockout` tinyint(1) DEFAULT NULL,
   `judge_type` varchar(255) NOT NULL DEFAULT 'batch',
   `interactor_path` varchar(255) DEFAULT NULL,
+  `editorial` mediumtext,
+  `execution_memory_limit` int NOT NULL DEFAULT '1024',
   PRIMARY KEY (`id`),
   UNIQUE KEY `index_problems_on_slug` (`slug`),
   KEY `index_problems_on_contest_id` (`contest_id`),
@@ -250,6 +304,21 @@ CREATE TABLE `schema_migrations` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `solid_cache_entries` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `key` varbinary(1024) NOT NULL,
+  `value` longblob NOT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `key_hash` bigint NOT NULL,
+  `byte_size` int NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `index_solid_cache_entries_on_key_hash` (`key_hash`),
+  KEY `index_solid_cache_entries_on_byte_size` (`byte_size`),
+  KEY `index_solid_cache_entries_on_key_hash_and_byte_size` (`key_hash`,`byte_size`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `submissions` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` int NOT NULL,
@@ -278,6 +347,7 @@ CREATE TABLE `submissions` (
   KEY `index_submissions_on_status_and_updated_at` (`status`,`updated_at`),
   KEY `index_submissions_on_lease_until` (`lease_until`),
   KEY `index_submissions_on_created_at` (`created_at`),
+  KEY `index_submissions_on_problem_id_and_created_at` (`problem_id`,`created_at`),
   CONSTRAINT `fk_rails_0734ef156b` FOREIGN KEY (`problem_id`) REFERENCES `problems` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

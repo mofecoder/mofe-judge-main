@@ -8,6 +8,7 @@ use mofe_judge_worker::db::{
     AcquireOutcome, CodeTestVerdict, DEFAULT_CHECKER_PATH, DbError, Job, JudgeType,
     NewTestcaseResult, Verdict,
 };
+use mofe_judge_worker::lang::request;
 
 fn row(
     testcase_id: i64,
@@ -408,6 +409,29 @@ async fn reads_problem_and_testcases() {
     ))
     .await;
     assert_eq!(db.problem(p2).await.unwrap().interactor_path, None);
+    // execution_memory_limit: 既定の 1024 は従来の 1,024,000 KiB、ほかは MB × 1 MiB。
+    // 許されない値（範囲外、刻み違反）は Data（IE）。
+    assert_eq!(
+        db.problem(p1).await.unwrap().memory_limit,
+        request::DEFAULT_MEMORY_LIMIT
+    );
+    for (mb, bytes) in [(512, 512u64 << 20), (3072, 3072 << 20)] {
+        t.exec(&format!(
+            "UPDATE problems SET execution_memory_limit = {mb} WHERE id = {p2}"
+        ))
+        .await;
+        assert_eq!(db.problem(p2).await.unwrap().memory_limit, bytes);
+    }
+    for mb in [1000, 256, 4096] {
+        t.exec(&format!(
+            "UPDATE problems SET execution_memory_limit = {mb} WHERE id = {p2}"
+        ))
+        .await;
+        match db.problem(p2).await {
+            Err(DbError::Data(m)) => assert!(m.contains("execution_memory_limit"), "{m}"),
+            r => panic!("{mb}: {r:?}"),
+        }
+    }
     let names: Vec<_> = db
         .testcases(p1)
         .await
