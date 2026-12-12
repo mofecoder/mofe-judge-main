@@ -73,10 +73,17 @@ if [ -z "$info" ]; then
     --image-family=ubuntu-2604-lts-amd64 --image-project=ubuntu-os-cloud \
     --boot-disk-size="${disk}GB" --boot-disk-type=pd-balanced \
     --address="$vm-ip" --no-service-account --no-scopes \
-    --metadata-from-file=shutdown-script=deploy/gce/shutdown.sh
+    --metadata=mofe-worker-id="$id" --metadata-from-file=shutdown-script=deploy/gce/shutdown.sh
   info=$(vm_info "$vm")
 fi
 read -r vm status zone model new_ip <<<"$info"
+# VM と worker の ID の対応をメタデータに残す（remove-judge.sh が、VM が止まっていても確かめられるように）
+vm_id=$(vm_metadata "$vm" "$zone" mofe-worker-id)
+if [ -z "$vm_id" ]; then
+  gc compute instances add-metadata "$vm" --zone="$zone" --metadata=mofe-worker-id="$id" >/dev/null
+elif [ "$vm_id" != "$id" ]; then
+  die "${vm} は worker ${vm_id} の VM です（メタデータ mofe-worker-id）。worker の ID と VM の名前を確認してください。"
+fi
 if [ "$status" = TERMINATED ]; then
   ask "${vm} は停止中です。起動しますか？" || exit 1
   gc compute instances start "$vm" --zone="$zone"
@@ -171,6 +178,7 @@ if [ -n "$seed" ]; then
 fi
 if [ -n "$seed" ] && ask "実行しますか？（${backend} の sudo）"; then
   hold=
+  # worker は起動時に accepting を読んでから受け付ける（それより前のイメージは、最初の heartbeat までの 30 秒は取る）
   if ask "最初はジャッジを受け付けない状態（accepting = 0）にしますか？"; then
     hold="INSERT INTO mofe_production.judge_workers (id, hostname, image_tag, slots, accepting, started_at, heartbeat_at)
       VALUES ('$id', '', '', 0, 0, NOW(6), NOW(6)) ON DUPLICATE KEY UPDATE accepting = 0;"
@@ -178,7 +186,6 @@ if [ -n "$seed" ] && ask "実行しますか？（${backend} の sudo）"; then
   prepare "$backend"
   # パスワードは見ずに、写す元のユーザーのハッシュで作る（@h が NULL なら PREPARE で失敗する）
   on "$backend" "cat >$work/user.sql" <<SQL
-  # worker は起動時に accepting を読んでから受け付ける（それより前のイメージは、最初の heartbeat までの 30 秒は取る）
 SET @h = (SELECT HEX(authentication_string) FROM mysql.user
   WHERE User = 'mofe_worker' AND Host = '$seed_ip' AND plugin = 'caching_sha2_password');
 SET @s = CONCAT('CREATE USER IF NOT EXISTS ''mofe_worker''@''$new_ip'' IDENTIFIED WITH caching_sha2_password AS 0x', @h, ' REQUIRE SSL');

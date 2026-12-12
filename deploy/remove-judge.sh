@@ -3,6 +3,8 @@
 #
 #   deploy/remove-judge.sh <worker の ID> [VM の名前]        # 例: deploy/remove-judge.sh judge-1
 #
+#   0. VM が本当にこの worker の台かを、VM のメタデータ mofe-worker-id（add-judge.sh が付ける）と、動いていれば
+#      /opt/mofe-judge/.env と worker のコンテナの MOFE_DB_WORKER_ID で確かめる。違うか確かめられなければやめる
 #   1. backend で受け付けを止め（accepting = 0）、ジャッジ中のものが無くなるのを待つ。ほかに動いている台が無ければやめる
 #   2. Cloud Scheduler のジョブと VM（ディスクも）を消す。VM の名前を打たないと消さない
 #   3. backend で、judge_workers の行、DB のユーザー、ufw のルールを消す
@@ -27,9 +29,28 @@ info=$(vm_info "${names[@]}") || die "gcloud で VM の一覧を取得できま�
 [ "$(grep -c . <<<"$info")" -le 1 ] || die "候補の VM が複数あります。VM の名前を 2 つ目の引数で指定してください:
 $info"
 vm=${names[0]}
+status=
 zone=
 ip=
-[ -z "$info" ] || read -r vm _ zone _ ip <<<"$info"
+[ -z "$info" ] || read -r vm status zone _ ip <<<"$info"
+if [ -n "$info" ]; then
+  # 受け付けの停止は ${id}、VM と DB のユーザーの削除は ${vm} に対して行うので、両者が同じ台かを先に確かめる
+  ids=$(vm_metadata "$vm" "$zone" mofe-worker-id)
+  if [ "$status" = RUNNING ]; then
+    # shellcheck disable=SC2016 # VM で展開する
+    ids+=$'\n'$(on "vm:$vm:$zone" 'sudo -n sed -n "s/^MOFE_DB_WORKER_ID=//p" /opt/mofe-judge/.env
+      c=$(sudo -n docker ps -q --filter label=com.docker.compose.project=mofe-judge --filter label=com.docker.compose.service=worker)
+      [ -z "$c" ] || sudo -n docker inspect "$c" --format "{{range .Config.Env}}{{println .}}{{end}}" | sed -n "s/^MOFE_DB_WORKER_ID=//p"' </dev/null) ||
+      die "${vm} の worker の ID を読めません（gcloud compute ssh と、パスワードなしの sudo を確認してください）。"
+  fi
+  ids=$(grep . <<<"$ids" | sort -u || true)
+  if [ -z "$ids" ]; then
+    die "${vm} が ${id} の VM か確かめられません（${status}、メタデータ mofe-worker-id なし）。起動してから流し直すか、
+${vm} が ${id} の VM なら、次でメタデータを付けてから流し直してください:
+  ${gcloud_bin} compute instances add-metadata ${vm} --zone=${zone} --project=${project} --metadata=mofe-worker-id=${id}"
+  fi
+  [ "$ids" = "$id" ] || die "${vm} は worker $(one_line "$ids")の VM で、${id} ではありません（メタデータ mofe-worker-id、.env、コンテナ）。何も変更していません。"
+fi
 # この VM の静的 IP（VM を消した後の流し直しでは、名前で探す）
 address=$(gc compute addresses list --filter="name=$vm-ip" --format='value[separator=" "](name,region.basename(),address)')
 [ -z "$ip" ] || address=$(gc compute addresses list --filter="address=$ip" --format='value[separator=" "](name,region.basename(),address)')
