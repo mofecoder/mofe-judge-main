@@ -1,0 +1,8 @@
+[[language]]
+key = "a"
+name = "N"
+mime = "text/plain"
+source = "Main.x"
+compile = ["cc", "-m{mem_max_mib}"]
+artifacts = ["x"]
+run = ["x"]

@@ -137,7 +137,7 @@ mime = "text/x-java"
 source = "Main.java"
 compile = ["/bin/sh", "-c", "javac -J-XX:+UseSerialGC Main.java && jar cfe Main.jar Main *.class"]
 artifacts = ["Main.jar"]
-run = ["/opt/java/bin/java", "-Xss512m", "-XX:+UseSerialGC", "-jar", "Main.jar"]
+run = ["/opt/java/bin/java", "-Xms64m", "-Xmx{mem_max_mib}m", "-Xss512m", "-XX:+UseSerialGC", "-jar", "Main.jar"]
 env = ["PATH=/opt/java/bin:/usr/bin:/bin", "JAVA_HOME=/opt/java"]
 proc_limit = 128
 
@@ -154,7 +154,7 @@ mime = "text/plain"
 source = "Main.kt"
 compile = ["/opt/kotlin/bin/kotlinc", "Main.kt", "-include-runtime", "-d", "Main.jar"]
 artifacts = ["Main.jar"]
-run = ["/opt/java/bin/java", "-Xss512m", "-XX:+UseSerialGC", "-jar", "Main.jar"]
+run = ["/opt/java/bin/java", "-Xms64m", "-Xmx{mem_max_mib}m", "-Xss512m", "-XX:+UseSerialGC", "-jar", "Main.jar"]
 env = ["PATH=/opt/java/bin:/opt/kotlin/bin:/usr/bin:/bin", "JAVA_HOME=/opt/java", "JAVA_OPTS=-Xmx1g -XX:+UseSerialGC"]
 proc_limit = 128
 compile_cores = 2
@@ -191,6 +191,8 @@ template = "/opt/csharp/template"
 compile = ["/opt/dotnet/dotnet", "publish", "-c", "Release", "-o", ".", "--no-restore", "-v", "q", "--nologo", "-p:UseSharedCompilation=false", "-nodeReuse:false"]
 artifacts = ["Main"]
 run = ["./Main"]
+# GC のヒープの上限（16 進のバイト数）。実行だけに渡す（dotnet publish には渡さない）
+run_env = ["DOTNET_GCHeapHardLimit={mem_max_bytes_hex}"]
 env = [
   "PATH=/opt/dotnet:/usr/bin:/bin",
   "DOTNET_ROOT=/opt/dotnet",
@@ -285,7 +287,7 @@ key = "javascript"
 name = "JavaScript (Node.js 26.14.0)"
 mime = "text/javascript"
 source = "Main.js"
-run = ["/opt/node/bin/node", "--stack-size=262144", "Main.js"]
+run = ["/opt/node/bin/node", "--max-old-space-size={mem_max_mib}", "--stack-size=262144", "Main.js"]
 proc_limit = 128
 libraries = "ac-library-js 0.1.1, data-structure-typed 2.6.4, immutable 5.2.1, lodash 4.18.1, mathjs 15.3.0, tstl 3.0.0"
 
@@ -296,7 +298,7 @@ mime = "text/typescript"
 source = "Main.ts"
 compile = ["/opt/node/bin/node", "/node_modules/typescript/bin/tsc", "Main.ts", "--target", "esnext", "--module", "nodenext", "--moduleResolution", "nodenext", "--noEmitOnError", "--types", "node"]
 artifacts = ["Main.js"]
-run = ["/opt/node/bin/node", "--stack-size=262144", "Main.js"]
+run = ["/opt/node/bin/node", "--max-old-space-size={mem_max_mib}", "--stack-size=262144", "Main.js"]
 proc_limit = 128
 libraries = "ac-library-js 0.1.1, data-structure-typed 2.6.4, immutable 5.2.1, lodash 4.18.1, mathjs 15.3.0, tstl 3.0.0, @types/node 26.6.11, @types/lodash 4.17.28"
 

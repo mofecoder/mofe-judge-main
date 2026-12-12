@@ -1,0 +1,5 @@
+[testlib]
+source = "checker.cpp"
+compile = ["g++", "checker.cpp", "-o", "checker", "-DM={mem_max_mib}"]
+artifact = "checker"
+version = ["g++", "--version"]

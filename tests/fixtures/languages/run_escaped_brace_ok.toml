@@ -1,0 +1,7 @@
+[[language]]
+key = "a"
+name = "N"
+mime = "text/plain"
+source = "Main.x"
+run = ["/bin/sh", "-c", "echo ${{HOME} }"]
+run_env = ["X=${{Y}"]

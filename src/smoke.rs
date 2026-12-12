@@ -9,6 +9,8 @@ use crate::gojudge::{Client, CmdFile, RunResult, Status};
 use crate::lang::{Language, LanguagesFile, request};
 
 pub const CASES: [&str; 4] = ["hello", "stdin", "recursion", "threads"];
+/// 実行時のヒープの上限を測るケース（`tests/smoke/<key>/heap.<ext>` がある言語だけ）。
+pub const HEAP_CASE: &str = "heap";
 const TIME_LIMIT_MS: u64 = 2000;
 
 /// `smoke` サブコマンドの引数。
@@ -42,6 +44,9 @@ pub struct Options {
     /// cpuSetLimit（例: 0、2-3）
     #[arg(long, default_value = "0")]
     pub cpu: Option<String>,
+    /// heap ケースを流す問題のメモリ上限（MB、カンマ区切り。problems.execution_memory_limit の値）
+    #[arg(long, value_delimiter = ',', default_value = "512,1024,3072")]
+    pub memory_mib: Vec<i32>,
 }
 
 /// smoke の表の1行。
@@ -108,6 +113,103 @@ fn ms(ns: Option<u64>) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
+/// コンパイルの結果。
+enum Compiled {
+    /// 実行の copyIn
+    Run(BTreeMap<String, CmdFile>),
+    /// コンパイラが無い（`--available-only` のとき）
+    Missing(RunResult),
+    /// コンパイルに失敗した（備考）
+    Failed(RunResult, String),
+}
+
+async fn compile(
+    client: &Client,
+    opts: &Options,
+    lang: &Language,
+    source: &str,
+    created: &mut Vec<String>,
+) -> Result<Compiled> {
+    let Some(req) = request::compile(lang, source, opts.cpu.as_deref(), lang.compile_cores())
+    else {
+        return Ok(Compiled::Run(request::run_copy_in(
+            lang,
+            source,
+            &BTreeMap::new(),
+        )));
+    };
+    let r = client.run(&req).await?.remove(0);
+    created.extend(r.file_ids.values().cloned());
+    if opts.available_only && is_missing_command(&r) {
+        return Ok(Compiled::Missing(r));
+    }
+    if r.status != Status::Accepted || r.file_ids.len() != lang.artifacts.len() {
+        let msg = format!(
+            "{}{}",
+            r.files.get("stderr").map(String::as_str).unwrap_or(""),
+            r.error.as_deref().unwrap_or("")
+        );
+        let note = format!("compile: {}", first_line(&msg));
+        return Ok(Compiled::Failed(r, note));
+    }
+    Ok(Compiled::Run(request::run_copy_in(
+        lang,
+        source,
+        &r.file_ids,
+    )))
+}
+
+/// 1回の実行の結果と stdout。
+async fn run_once(
+    client: &Client,
+    opts: &Options,
+    lang: &Language,
+    stdin: &str,
+    copy_in: &BTreeMap<String, CmdFile>,
+    memory_limit: u64,
+    created: &mut Vec<String>,
+) -> Result<(RunResult, String)> {
+    let req = request::run(
+        lang,
+        CmdFile::content(stdin),
+        copy_in.clone(),
+        request::RunLimits {
+            time_limit_ms: TIME_LIMIT_MS,
+            memory_limit,
+        },
+        opts.cpu.as_deref(),
+    );
+    let r = client.run(&req).await?.remove(0);
+    created.extend(r.file_ids.values().cloned());
+    let stdout = match r.file_ids.get("stdout") {
+        Some(id) => String::from_utf8_lossy(&client.get_file(id).await?).into_owned(),
+        None => String::new(),
+    };
+    Ok((r, stdout))
+}
+
+/// 実行の結果を期待出力と比べる。
+fn judge_output(r: &RunResult, stdout: &str, expected: &str) -> (SmokeResult, String) {
+    if r.status != Status::Accepted {
+        let detail = r
+            .error
+            .clone()
+            .or_else(|| r.files.get("stderr").cloned())
+            .unwrap_or_default();
+        (
+            SmokeResult::Ng,
+            format!("exit {}: {}", r.exit_status, first_line(&detail)),
+        )
+    } else if stdout.trim_end() != expected.trim_end() {
+        (
+            SmokeResult::Ng,
+            format!("出力が違う: {:?}", first_line(stdout)),
+        )
+    } else {
+        (SmokeResult::Ok, String::new())
+    }
+}
+
 async fn smoke_language(
     client: &Client,
     opts: &Options,
@@ -116,7 +218,6 @@ async fn smoke_language(
     created: &mut Vec<String>,
 ) -> Result<()> {
     let dir = opts.cases_dir.join(&lang.key);
-    let cpu = opts.cpu.as_deref();
     let mut row = |case: &str, r: Option<&RunResult>, result, note: String| {
         rows.push(Row {
             lang: lang.key.clone(),
@@ -138,11 +239,9 @@ async fn smoke_language(
         let expected = std::fs::read_to_string(dir.join(format!("{case}.out")))
             .with_context(|| format!("{}/{case}.out がありません", dir.display()))?;
 
-        let mut artifact_ids = BTreeMap::new();
-        if let Some(req) = request::compile(lang, &source, cpu, lang.compile_cores()) {
-            let r = client.run(&req).await?.remove(0);
-            created.extend(r.file_ids.values().cloned());
-            if opts.available_only && is_missing_command(&r) {
+        let copy_in = match compile(client, opts, lang, &source, created).await? {
+            Compiled::Run(c) => c,
+            Compiled::Missing(r) => {
                 row(
                     "(all)",
                     Some(&r),
@@ -151,35 +250,21 @@ async fn smoke_language(
                 );
                 return Ok(());
             }
-            if r.status != Status::Accepted || r.file_ids.len() != lang.artifacts.len() {
-                let msg = format!(
-                    "{}{}",
-                    r.files.get("stderr").map(String::as_str).unwrap_or(""),
-                    r.error.as_deref().unwrap_or("")
-                );
-                row(
-                    case,
-                    Some(&r),
-                    SmokeResult::Ng,
-                    format!("compile: {}", first_line(&msg)),
-                );
+            Compiled::Failed(r, note) => {
+                row(case, Some(&r), SmokeResult::Ng, note);
                 continue;
             }
-            artifact_ids = r.file_ids;
-        }
-
-        let req = request::run(
+        };
+        let (r, stdout) = run_once(
+            client,
+            opts,
             lang,
-            CmdFile::content(stdin),
-            request::run_copy_in(lang, &source, &artifact_ids),
-            request::RunLimits {
-                time_limit_ms: TIME_LIMIT_MS,
-                memory_limit: request::DEFAULT_MEMORY_LIMIT,
-            },
-            cpu,
-        );
-        let r = client.run(&req).await?.remove(0);
-        created.extend(r.file_ids.values().cloned());
+            &stdin,
+            &copy_in,
+            request::DEFAULT_MEMORY_LIMIT,
+            created,
+        )
+        .await?;
         if opts.available_only && lang.compile.is_none() && is_missing_command(&r) {
             row(
                 "(all)",
@@ -189,29 +274,47 @@ async fn smoke_language(
             );
             return Ok(());
         }
-        let stdout = match r.file_ids.get("stdout") {
-            Some(id) => String::from_utf8_lossy(&client.get_file(id).await?).into_owned(),
-            None => String::new(),
-        };
-        let (result, note) = if r.status != Status::Accepted {
-            let detail = r
-                .error
-                .clone()
-                .or_else(|| r.files.get("stderr").cloned())
-                .unwrap_or_default();
-            (
-                SmokeResult::Ng,
-                format!("exit {}: {}", r.exit_status, first_line(&detail)),
-            )
-        } else if stdout.trim_end() != expected.trim_end() {
-            (
-                SmokeResult::Ng,
-                format!("出力が違う: {:?}", first_line(&stdout)),
-            )
-        } else {
-            (SmokeResult::Ok, String::new())
-        };
+        let (result, note) = judge_output(&r, &stdout, &expected);
         row(case, Some(&r), result, note);
+    }
+
+    // heap: 実行時のヒープの上限が問題のメモリ上限に追従するか（`heap.<ext>` がある言語だけ）。
+    // stdin にメモリ上限のバイト数を渡し、プログラムが実効ヒープを測って範囲内なら `OK`、外なら `NG <値>` を出す。
+    let src_path = dir.join(format!("{HEAP_CASE}.{}", ext(lang)));
+    let Ok(source) = std::fs::read_to_string(&src_path) else {
+        return Ok(());
+    };
+    let copy_in = match compile(client, opts, lang, &source, created).await? {
+        Compiled::Run(c) => c,
+        Compiled::Missing(_) => return Ok(()),
+        Compiled::Failed(r, note) => {
+            row(HEAP_CASE, Some(&r), SmokeResult::Ng, note);
+            return Ok(());
+        }
+    };
+    for &mb in &opts.memory_mib {
+        let case = format!("{HEAP_CASE}@{mb}");
+        let Some(limit) = request::memory_limit_from_mb(mb) else {
+            row(
+                &case,
+                None,
+                SmokeResult::Ng,
+                format!("--memory-mib {mb} は問題のメモリ上限として使えない"),
+            );
+            continue;
+        };
+        let (r, stdout) = run_once(
+            client,
+            opts,
+            lang,
+            &format!("{limit}\n"),
+            &copy_in,
+            limit,
+            created,
+        )
+        .await?;
+        let (result, note) = judge_output(&r, &stdout, "OK");
+        row(&case, Some(&r), result, note);
     }
     Ok(())
 }

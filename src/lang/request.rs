@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Language, Testlib};
+use super::{Language, Testlib, template};
 use crate::gojudge::{Cmd, CmdFile, PipeMap, Request};
 
 const MS: u64 = 1_000_000;
@@ -25,11 +25,57 @@ pub const RUN_STDERR_MAX: u64 = 4 * KIB;
 /// 提出とコードテストのメモリの上限（1,024,000 KB）
 pub const DEFAULT_MEMORY_LIMIT: u64 = 1_024_000 * KIB;
 
+/// 問題のメモリ上限（`problems.execution_memory_limit`、MB）の範囲と刻みと既定値。
+/// backend（Rails の検証、Nuxt の入力）と同じ値にする。
+pub const MEMORY_LIMIT_MB_MIN: i32 = 512;
+pub const MEMORY_LIMIT_MB_MAX: i32 = 3072;
+pub const MEMORY_LIMIT_MB_STEP: i32 = 128;
+pub const MEMORY_LIMIT_MB_DEFAULT: i32 = 1024;
+
+/// `problems.execution_memory_limit`（MB）を実行のメモリ上限（バイト）にする。既定の 1024 は
+/// 互換性のため従来の [`DEFAULT_MEMORY_LIMIT`]（1,024,000 KiB）、ほかは MB × 1 MiB。
+/// 範囲外と刻み違反は None（問題の設定の異常。呼び出し側が IE にする）。
+pub fn memory_limit_from_mb(mb: i32) -> Option<u64> {
+    if mb == MEMORY_LIMIT_MB_DEFAULT {
+        return Some(DEFAULT_MEMORY_LIMIT);
+    }
+    if !(MEMORY_LIMIT_MB_MIN..=MEMORY_LIMIT_MB_MAX).contains(&mb) || mb % MEMORY_LIMIT_MB_STEP != 0
+    {
+        return None;
+    }
+    Some(u64::try_from(mb).ok()? * MIB)
+}
+
 const BASE_ENV: [&str; 2] = ["PATH=/usr/bin:/bin", "HOME=/w"];
 
-/// デフォルトの env に言語の env を重ねる（同じ KEY は言語側が勝つ）。
+/// デフォルトの env に言語の env を重ねる（同じ KEY は言語側が勝つ）。コンパイルに使う。
 pub fn env(lang: &Language) -> Vec<String> {
     merge_env(&lang.env)
+}
+
+/// 実行の env: デフォルト → 言語の env → run_env（プレースホルダーを展開する）の順に重ねる
+/// （同じ KEY は後のものが勝つ）。`memory_limit` はバイト。
+pub fn run_env(lang: &Language, memory_limit: u64) -> Vec<String> {
+    let extra: Vec<String> = lang
+        .env
+        .iter()
+        .cloned()
+        .chain(
+            lang.run_env
+                .iter()
+                .map(|e| template::expand(e, memory_limit)),
+        )
+        .collect();
+    merge_env(&extra)
+}
+
+/// 実行の args（プレースホルダーを展開する）。`memory_limit` はバイト。
+pub fn run_args(lang: &Language, memory_limit: u64) -> Vec<String> {
+    lang.run
+        .iter()
+        .flatten()
+        .map(|a| template::expand(a, memory_limit))
+        .collect()
 }
 
 /// デフォルトの env に `extra` を重ねる（同じ KEY は `extra` が勝つ）。
@@ -124,6 +170,8 @@ pub fn run_copy_in(
 }
 
 /// テストケース1件の実行のリクエスト。stdout は copyOutCached で受け取る。
+/// args と run_env のプレースホルダーは `limits.memory_limit` で展開する（コードテスト、インタラクティブ、
+/// smoke、起動ベンチもこれを通る）。
 pub fn run(
     lang: &Language,
     stdin: CmdFile,
@@ -134,8 +182,8 @@ pub fn run(
     let tl = limits.time_limit_ms * MS;
     Request {
         cmd: vec![Cmd {
-            args: lang.run.clone().unwrap_or_default(),
-            env: env(lang),
+            args: run_args(lang, limits.memory_limit),
+            env: run_env(lang, limits.memory_limit),
             files: vec![
                 Some(stdin),
                 Some(CmdFile::collector("stdout", RUN_STDOUT_MAX)),
@@ -334,4 +382,21 @@ pub fn program_version(testlib: &Testlib, cpu_set: Option<&str>) -> Request {
     cmd.cpu_limit = 10 * SEC;
     cmd.clock_limit = 10 * SEC;
     req
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_limit_from_mb_accepts_only_allowed_values() {
+        assert_eq!(memory_limit_from_mb(512), Some(512 * MIB));
+        assert_eq!(memory_limit_from_mb(1024), Some(DEFAULT_MEMORY_LIMIT));
+        assert_eq!(memory_limit_from_mb(1024), Some(1_048_576_000));
+        assert_eq!(memory_limit_from_mb(640), Some(640 * MIB));
+        assert_eq!(memory_limit_from_mb(3072), Some(3072 * MIB));
+        for bad in [511, 3200, 1000, 0, -1024, 384, 3073, i32::MAX, i32::MIN] {
+            assert_eq!(memory_limit_from_mb(bad), None, "{bad}");
+        }
+    }
 }

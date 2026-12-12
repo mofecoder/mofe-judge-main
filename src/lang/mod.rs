@@ -1,6 +1,7 @@
 //! 言語定義（languages.toml）。フィールドは docs/go-judge/decisions.md のとおり。
 
 pub mod request;
+pub mod template;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -54,11 +55,15 @@ pub struct Language {
     /// コンパイルの成果物（copyOutCached して実行時に copyIn する）
     #[serde(default)]
     pub artifacts: Vec<String>,
-    /// 実行の args
+    /// 実行の args。各引数で `{mem_max_mib}` などのプレースホルダーを使える（[`template`]）
     pub run: Option<Vec<String>>,
-    /// デフォルトの env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`
+    /// デフォルトの env（`PATH=/usr/bin:/bin`、`HOME=/w`）に足す・上書きする `KEY=VALUE`。
+    /// コンパイルと実行の両方に使う
     #[serde(default)]
     pub env: Vec<String>,
+    /// 実行だけに env の後から重ねる `KEY=VALUE`。値でプレースホルダーを使える（[`template`]）
+    #[serde(default)]
+    pub run_env: Vec<String>,
     /// コンパイルの前に作業ディレクトリへコピーするテンプレートのディレクトリ（サンドボックスの中のパス）
     pub template: Option<String>,
     /// 実行時のプロセス・スレッド数の上限（デフォルト 32）
@@ -110,7 +115,17 @@ impl Language {
     }
 }
 
+/// 環境変数の名前として使えるか（英数字と `_`、先頭は数字以外）。
+fn is_env_key(k: &str) -> bool {
+    let mut chars = k.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// 画面に出すコマンド（/languages のページ）。args を空白でつなぐ。
+/// プレースホルダーは展開しない（`-Xmx{mem_max_mib}m` のまま出す）。
 /// `["/bin/sh", "-c", script, ...]` の形ならスクリプトの部分だけを出す。
 pub fn display_command(args: &[String]) -> Option<String> {
     match args {
@@ -233,6 +248,37 @@ impl LanguagesFile {
                     errors.push(format!("{}: env `{e}` は KEY=VALUE の形", l.key));
                 }
             }
+            for a in l.run.iter().flatten() {
+                if let Err(e) = template::validate(a) {
+                    errors.push(format!("{}: run: {e}", l.key));
+                }
+            }
+            for e in &l.run_env {
+                match e.split_once('=') {
+                    Some((k, v)) if is_env_key(k) => {
+                        if let Err(e) = template::validate(v) {
+                            errors.push(format!("{}: run_env: {e}", l.key));
+                        }
+                    }
+                    _ => errors.push(format!(
+                        "{}: run_env `{e}` は KEY=VALUE の形（KEY は英数字と `_`、先頭は数字以外）",
+                        l.key
+                    )),
+                }
+            }
+            let fixed = [
+                ("compile", l.compile.iter().flatten().collect::<Vec<_>>()),
+                ("env", l.env.iter().collect()),
+                ("template", l.template.iter().collect()),
+            ];
+            for (field, values) in fixed {
+                if values.iter().any(|v| template::contains_memory_token(v)) {
+                    errors.push(format!(
+                        "{}: {field} ではメモリ用のトークン（`{{mem_…}}`）を使えない（run と run_env だけ）",
+                        l.key
+                    ));
+                }
+            }
         }
         if let Some(t) = &self.testlib {
             if t.compile.is_empty() {
@@ -249,6 +295,17 @@ impl LanguagesFile {
             for e in &t.env {
                 if !e.contains('=') {
                     errors.push(format!("testlib: env `{e}` は KEY=VALUE の形"));
+                }
+            }
+            for (field, values) in [
+                ("compile", &t.compile),
+                ("env", &t.env),
+                ("version", &t.version),
+            ] {
+                if values.iter().any(|v| template::contains_memory_token(v)) {
+                    errors.push(format!(
+                        "testlib: {field} ではメモリ用のトークン（`{{mem_…}}`）を使えない"
+                    ));
                 }
             }
         }

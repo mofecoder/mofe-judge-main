@@ -54,6 +54,33 @@ fn validation_rules() {
     assert_one_error("alias_without_name", "alias の lang と name");
     assert_one_error("alias_with_comma", "alias `old,1` に `,` は使えません");
     assert!(errors("inactive_without_run_ok").is_empty());
+    // プレースホルダー（run と run_env だけ）
+    assert_one_error(
+        "run_unknown_token",
+        "a: run: `-m{mem_max_mb}`: 知らないトークン",
+    );
+    assert_one_error(
+        "run_unclosed_token",
+        "a: run: `-m{mem_max_mib`: `{` が閉じていない",
+    );
+    assert_one_error("run_empty_token", "a: run: `a{}b`: 空のトークン");
+    assert_one_error("run_shell_brace_unescaped", "知らないトークン `{HOME}`");
+    assert_one_error(
+        "run_env_unknown_token",
+        "a: run_env: `{nope}`: 知らないトークン",
+    );
+    assert_one_error(
+        "run_env_without_equals",
+        "a: run_env `NOEQUALS` は KEY=VALUE",
+    );
+    assert_one_error("run_env_bad_key", "a: run_env `1X=1` は KEY=VALUE");
+    assert_one_error("compile_memory_token", "a: compile ではメモリ用のトークン");
+    assert_one_error("env_memory_token", "a: env ではメモリ用のトークン");
+    assert_one_error(
+        "testlib_memory_token",
+        "testlib: compile ではメモリ用のトークン",
+    );
+    assert!(errors("run_escaped_brace_ok").is_empty());
 }
 
 /// 旧ジャッジ（judge の main の src/lang_cmd.rs）の `LANG_CMD`（lang、compile、run）。
@@ -200,6 +227,23 @@ fn export_json() {
         by_key("java")["compile_command"],
         "javac -J-XX:+UseSerialGC Main.java && jar cfe Main.jar Main *.class"
     );
+    // プレースホルダーは展開せずに出す。run_env は出さない
+    for k in ["java", "kotlin"] {
+        assert_eq!(
+            by_key(k)["run_command"],
+            "/opt/java/bin/java -Xms64m -Xmx{mem_max_mib}m -Xss512m -XX:+UseSerialGC -jar Main.jar"
+        );
+    }
+    for k in ["javascript", "typescript"] {
+        assert_eq!(
+            by_key(k)["run_command"],
+            "/opt/node/bin/node --max-old-space-size={mem_max_mib} --stack-size=262144 Main.js"
+        );
+    }
+    let csharp = by_key("csharp");
+    assert_eq!(csharp["run_command"], "./Main");
+    assert!(csharp.get("run_env").is_none());
+    assert!(!f.export_json().contains("GCHeapHardLimit"));
     // 旧言語はコマンドを持たない
     let old = by_key("java:17.0.7");
     assert_eq!(old["compile_command"], serde_json::Value::Null);
@@ -481,4 +525,185 @@ fn cmd_file_roundtrip() {
         let s = serde_json::to_string(&f).unwrap();
         assert_eq!(serde_json::from_str::<CmdFile>(&s).unwrap(), f);
     }
+}
+
+const MIB: u64 = 1024 * 1024;
+/// 問題のメモリ上限 512、1024、3072 MB の実行のメモリ上限（バイト）。
+const MEMORY_LIMITS: [(i32, u64); 3] = [
+    (512, 512 * MIB),
+    (1024, request::DEFAULT_MEMORY_LIMIT),
+    (3072, 3072 * MIB),
+];
+
+fn run_cmd(lang: &mofe_judge_worker::lang::Language, memory_limit: u64) -> serde_json::Value {
+    let req = request::run(
+        lang,
+        CmdFile::content(""),
+        BTreeMap::new(),
+        request::RunLimits {
+            time_limit_ms: 2000,
+            memory_limit,
+        },
+        None,
+    );
+    serde_json::to_value(&req).unwrap()["cmd"][0].clone()
+}
+
+fn strings(v: &serde_json::Value) -> Vec<String> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_string())
+        .collect()
+}
+
+fn position(args: &[String], needle: &str) -> usize {
+    args.iter()
+        .position(|a| a == needle)
+        .unwrap_or_else(|| panic!("{needle} が無い: {args:?}"))
+}
+
+/// 全 active 言語で、実行のリクエストにプレースホルダーが残らない。
+#[test]
+fn run_requests_have_no_placeholders() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    for lang in f.languages.iter().filter(|l| l.active) {
+        for (mb, limit) in MEMORY_LIMITS {
+            assert_eq!(request::memory_limit_from_mb(mb), Some(limit));
+            let cmd = run_cmd(lang, limit);
+            for s in strings(&cmd["args"]).iter().chain(&strings(&cmd["env"])) {
+                assert!(!s.contains("{mem_"), "{} {mb}: {s}", lang.key);
+            }
+            assert_eq!(cmd["memoryLimit"], limit, "{}", lang.key);
+        }
+    }
+}
+
+/// Java と Kotlin: 初期ヒープは 64 MiB、最大ヒープは問題のメモリ上限。どちらも `-jar` より前。
+#[test]
+fn jvm_heap_follows_memory_limit() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    for key in ["java", "kotlin"] {
+        let lang = f.find(key).unwrap();
+        for ((_, limit), xmx) in MEMORY_LIMITS.into_iter().zip(["512", "1000", "3072"]) {
+            let args = strings(&run_cmd(lang, limit)["args"]);
+            let jar = position(&args, "-jar");
+            assert!(position(&args, "-Xms64m") < jar, "{key}: {args:?}");
+            assert!(
+                position(&args, &format!("-Xmx{xmx}m")) < jar,
+                "{key}: {args:?}"
+            );
+            assert_eq!(args[jar + 1], "Main.jar");
+        }
+    }
+    // Kotlin の JAVA_OPTS は変えない（java -jar は読まない）
+    let kotlin = f.find("kotlin").unwrap();
+    assert!(
+        kotlin
+            .env
+            .contains(&"JAVA_OPTS=-Xmx1g -XX:+UseSerialGC".to_string())
+    );
+}
+
+/// JavaScript と TypeScript: `--max-old-space-size` を Main.js より前に置く。
+#[test]
+fn node_heap_follows_memory_limit() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    for key in ["javascript", "typescript"] {
+        let lang = f.find(key).unwrap();
+        for ((_, limit), mib) in MEMORY_LIMITS.into_iter().zip(["512", "1000", "3072"]) {
+            let args = strings(&run_cmd(lang, limit)["args"]);
+            let opt = position(&args, &format!("--max-old-space-size={mib}"));
+            assert!(opt < position(&args, "Main.js"), "{key}: {args:?}");
+        }
+    }
+}
+
+/// C#: GC のヒープの上限を実行の env だけに渡す（コンパイルの env には入れない）。
+#[test]
+fn csharp_heap_hard_limit_is_run_only() {
+    let f = LanguagesFile::load_checked(&root("languages.toml")).unwrap();
+    let lang = f.find("csharp").unwrap();
+    for ((_, limit), hex) in MEMORY_LIMITS
+        .into_iter()
+        .zip(["20000000", "3e800000", "c0000000"])
+    {
+        let cmd = run_cmd(lang, limit);
+        assert_eq!(strings(&cmd["args"]), ["./Main"]);
+        let env = strings(&cmd["env"]);
+        assert!(
+            env.contains(&format!("DOTNET_GCHeapHardLimit={hex}")),
+            "{env:?}"
+        );
+        // 言語の env も残る
+        assert!(
+            env.contains(&"DOTNET_ROOT=/opt/dotnet".to_string()),
+            "{env:?}"
+        );
+    }
+    let compile = serde_json::to_value(request::compile(lang, "", None, 1).unwrap()).unwrap();
+    let env = strings(&compile["cmd"][0]["env"]);
+    assert!(
+        !env.iter().any(|e| e.contains("GCHeapHardLimit")),
+        "{env:?}"
+    );
+}
+
+/// 実行の env はデフォルト → env → run_env の順に重ねる。args と run_env のエスケープは1回だけ戻す。
+/// コードテストとインタラクティブも同じ展開を通る。
+#[test]
+fn run_env_overrides_env_and_escapes_once() {
+    let f = LanguagesFile::parse(
+        r#"
+[[language]]
+key = "a"
+name = "A"
+mime = "text/plain"
+source = "Main.x"
+compile = ["cc", "${{X}"]
+artifacts = ["Main"]
+run = ["/bin/sh", "-c", "echo ${{HOME} {{mem_max_mib} {mem_max_mib}", "-m{mem_max_mib}"]
+env = ["HOME=/env", "X=env", "Y=env"]
+run_env = ["X={mem_max_bytes_hex}", "PATH=/run", "Z=${{X}"]
+"#,
+    )
+    .unwrap();
+    assert!(f.validate().is_empty(), "{:?}", f.validate());
+    let lang = f.find("a").unwrap();
+    let cmd = run_cmd(lang, 512 * MIB);
+    assert_eq!(
+        strings(&cmd["args"]),
+        ["/bin/sh", "-c", "echo ${HOME} {mem_max_mib} 512", "-m512"]
+    );
+    assert_eq!(
+        strings(&cmd["env"]),
+        ["PATH=/run", "HOME=/env", "X=20000000", "Y=env", "Z=${X}"]
+    );
+    // コンパイルは env まで（run_env を使わず、展開もしない）
+    let compile = serde_json::to_value(request::compile(lang, "", None, 1).unwrap()).unwrap();
+    assert_eq!(
+        strings(&compile["cmd"][0]["env"]),
+        ["PATH=/usr/bin:/bin", "HOME=/env", "X=env", "Y=env"]
+    );
+    assert_eq!(strings(&compile["cmd"][0]["args"]), ["cc", "${{X}"]);
+    // コードテスト（1024 MB）とインタラクティブ（提出側）
+    let code_test =
+        serde_json::to_value(request::code_test_run(lang, "", BTreeMap::new(), None)).unwrap();
+    assert_eq!(code_test["cmd"][0]["args"][3], "-m1000");
+    let interactive = serde_json::to_value(request::interactive_run(
+        lang,
+        BTreeMap::new(),
+        request::RunLimits {
+            time_limit_ms: 1000,
+            memory_limit: 3072 * MIB,
+        },
+        None,
+        BTreeMap::new(),
+        None,
+    ))
+    .unwrap();
+    assert_eq!(interactive["cmd"][0]["args"][3], "-m3072");
+    assert_eq!(interactive["cmd"][0]["env"][2], "X=c0000000");
+    // interactor は言語の定義を使わない
+    assert_eq!(interactive["cmd"][1]["args"][0], "./interactor");
 }
