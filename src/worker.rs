@@ -23,6 +23,7 @@ use crate::judge::program;
 use crate::judge::runner::{Cancel, Runner};
 use crate::lang::LanguagesFile;
 use crate::lang::request::{self, DEFAULT_MEMORY_LIMIT, RunLimits};
+use crate::memory::{MemoryBudget, MemoryGate};
 use crate::notify::{Healthcheck, Notifier, StallMonitor};
 use crate::slot::{CorePool, cpu_set, detect_slots};
 use crate::storage::{Cache, Gcs, OutputStore};
@@ -71,6 +72,7 @@ pub async fn build_judge(
     slots: &[u32],
     notifier: Notifier,
     outputs: Option<OutputStore>,
+    budget: &MemoryBudget,
 ) -> Result<Judge> {
     let testlib = languages
         .testlib
@@ -100,12 +102,14 @@ pub async fn build_judge(
         outputs,
         output_max_bytes: config.output.max_bytes,
         notifier,
+        memory: MemoryGate::new(budget.permits),
     })
 }
 
 pub async fn run(config: Config) -> Result<()> {
     let languages = LanguagesFile::load_checked(&config.worker.languages)?;
     let slots = resolve_slots(&config)?;
+    let budget = MemoryBudget::from_config(&config.worker, slots.len())?;
     let db_url = config
         .db
         .url
@@ -137,7 +141,16 @@ pub async fn run(config: Config) -> Result<()> {
         queue_stall_minutes = config.notify.queue_stall_minutes,
         "通知"
     );
-    let judge = build_judge(&config, db, languages, &slots, notifier.clone(), outputs).await?;
+    let judge = build_judge(
+        &config,
+        db,
+        languages,
+        &slots,
+        notifier.clone(),
+        outputs,
+        &budget,
+    )
+    .await?;
     sweep_gojudge_files(&judge.client).await;
     let info = WorkerInfo {
         hostname: hostname(),

@@ -92,6 +92,11 @@ pub struct WorkerConfig {
     /// 旧ジャッジと並べて動かすか。true なら、旧ジャッジがジャッジする言語
     /// （languages.toml の active な言語の alias）の提出を取らない。
     pub legacy_judge: bool,
+    /// メモリ予算（GiB）。`run` と `shadow` では必須（[`crate::memory::MemoryBudget`]）。
+    pub memory_budget_gib: Option<u32>,
+    /// sandbox の fileId 用の /dev/shm の大きさ（compose の sandbox の `shm_size` と同じ表記、例 `1g`）。
+    /// `run` と `shadow` では必須。予算の安全上限の計算に使う。
+    pub sandbox_shm_size: Option<String>,
 }
 
 impl Default for WorkerConfig {
@@ -100,6 +105,8 @@ impl Default for WorkerConfig {
             image_tag: "dev".into(),
             languages: DEFAULT_LANGUAGES.into(),
             legacy_judge: false,
+            memory_budget_gib: None,
+            sandbox_shm_size: None,
         }
     }
 }
@@ -304,6 +311,15 @@ impl Config {
                         .parse()
                         .context("MOFE_WORKER_LEGACY_JUDGE は true か false")?
                 }
+                "MOFE_WORKER_MEMORY_BUDGET_GIB" => {
+                    self.worker.memory_budget_gib = Some(
+                        value
+                            .trim()
+                            .parse()
+                            .context("MOFE_WORKER_MEMORY_BUDGET_GIB は整数（GiB）")?,
+                    )
+                }
+                "MOFE_WORKER_SANDBOX_SHM_SIZE" => self.worker.sandbox_shm_size = Some(value),
                 "MOFE_SLOTS" if value.trim().is_empty() => self.slots = vec![],
                 "MOFE_SLOTS" => {
                     self.slots = value
@@ -385,6 +401,8 @@ max_bytes = 100
 image_tag = "2611"
 languages = "/l.toml"
 legacy_judge = true
+memory_budget_gib = 24
+sandbox_shm_size = "2g"
 [output]
 max_bytes = 2048
 [notify]
@@ -414,6 +432,8 @@ queue_stall_minutes = 10
         assert_eq!(c.worker.image_tag, "2611");
         assert_eq!(c.worker.languages, PathBuf::from("/l.toml"));
         assert!(c.worker.legacy_judge);
+        assert_eq!(c.worker.memory_budget_gib, Some(24));
+        assert_eq!(c.worker.sandbox_shm_size.as_deref(), Some("2g"));
     }
 
     #[test]
@@ -442,6 +462,8 @@ queue_stall_minutes = 10
             ("MOFE_WORKER_IMAGE_TAG", "sha-1"),
             ("MOFE_WORKER_LANGUAGES", "/x.toml"),
             ("MOFE_WORKER_LEGACY_JUDGE", "true"),
+            ("MOFE_WORKER_MEMORY_BUDGET_GIB", "4"),
+            ("MOFE_WORKER_SANDBOX_SHM_SIZE", "1g"),
             ("MOFE_GCS_OUTPUT_BUCKET", "out"),
             ("MOFE_OUTPUT_MAX_BYTES", "4096"),
             ("MOFE_NOTIFY_DISCORD_WEBHOOK", "https://d/h"),
@@ -462,6 +484,8 @@ queue_stall_minutes = 10
         assert_eq!(c.worker.image_tag, "sha-1");
         assert_eq!(c.worker.languages, PathBuf::from("/x.toml"));
         assert!(c.worker.legacy_judge);
+        assert_eq!(c.worker.memory_budget_gib, Some(4));
+        assert_eq!(c.worker.sandbox_shm_size.as_deref(), Some("1g"));
         assert_eq!(c.gcs.output_bucket, "out");
         assert_eq!(c.output.max_bytes, 4096);
         assert_eq!(c.notify.discord_webhook, "https://d/h");
@@ -517,5 +541,10 @@ queue_stall_minutes = 10
         c.apply_env(env(&[("MOFE_WORKER_LEGACY_JUDGE", "false")]))
             .unwrap();
         assert!(!c.worker.legacy_judge);
+        assert!(
+            c.apply_env(env(&[("MOFE_WORKER_MEMORY_BUDGET_GIB", "4g")]))
+                .is_err()
+        );
+        assert_eq!(WorkerConfig::default().memory_budget_gib, None);
     }
 }

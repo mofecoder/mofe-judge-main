@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, watch};
 
 use super::capture::Capture;
 use super::code_test;
@@ -21,6 +21,7 @@ use crate::db::{CodeTestJob, Db, DbError, JudgeType, Lease, Problem, SubmissionJ
 use crate::gojudge::{Client, CmdFile};
 use crate::lang::request::{self, RunLimits};
 use crate::lang::{Language, LanguagesFile, Testlib};
+use crate::memory::{MemoryGate, code_test_permits, permits_for};
 use crate::notify::Notifier;
 use crate::slot::{CoreLease, CorePool, cpu_set};
 use crate::storage::{Cache, Gcs, OutputStore, sync_testcases};
@@ -50,6 +51,8 @@ pub struct Judge {
     pub output_max_bytes: u64,
     /// IE とジャッジ待ちの詰まりの通知
     pub notifier: Notifier,
+    /// ホストのメモリ予算（全 slot で共有する）
+    pub memory: MemoryGate,
 }
 
 /// 提出が IE になったことを知らせる。問題がコンテストに属していれば提出の画面へのリンクを付ける。
@@ -91,6 +94,29 @@ pub struct Plan<'a> {
     pub capture: Capture,
     /// 問題の TLE ノックアウトの設定（`problems.tle_knockout`。NULL はデフォルト）
     pub problem_tle_knockout: Option<bool>,
+    /// メモリの予約。持っているだけで、Plan を捨てると返る（全ケースの実行が終わるまで持つ）。
+    pub memory: OwnedSemaphorePermit,
+}
+
+/// メモリを予約した問題。[`prepare_plan`] に渡す。
+pub struct ReservedProblem {
+    pub problem: Problem,
+    pub memory: OwnedSemaphorePermit,
+}
+
+/// 問題のメモリ上限と判定方式から予約量を決め、空くまで待って一括で予約する。
+/// コンパイルや判定用プログラムの準備、追加のコアの取得より前に呼ぶ（待っている間も lease は延ばす）。
+/// `id` はログに出す提出の ID。
+pub async fn reserve_memory(
+    judge: &Judge,
+    runner: &Runner,
+    problem: Problem,
+    id: i64,
+) -> Result<ReservedProblem, JudgeError> {
+    let interactive = problem.judge_type == JudgeType::Interactive;
+    let n = permits_for(problem.memory_limit, interactive);
+    let memory = judge.memory.reserve(n, id, runner.cancel()).await?;
+    Ok(ReservedProblem { problem, memory })
 }
 
 /// 1件のジャッジがどう終わったか（ログとテスト用）。
@@ -301,6 +327,11 @@ async fn run_code_test(
         .find(&job.lang)
         .filter(|l| l.active)
         .ok_or_else(|| JudgeError::Fatal(format!("言語 `{}` が無いか、使えない", job.lang)))?;
+    // コンパイルより前に予約し、終わるまで持つ。
+    let _memory = judge
+        .memory
+        .reserve(code_test_permits(), job.lease.id, runner.cancel())
+        .await?;
     let source = judge.gcs.get(&judge.source_bucket, &job.path, None).await?;
     let source = String::from_utf8_lossy(&source);
     let mut reporter = CodeTestDbReporter::new(&judge.db, &job.lease);
@@ -317,22 +348,16 @@ async fn run_submission(
     let sets = judge.db.testcase_sets(job.problem_id).await?;
     let knockout_sets = job.tle_knockout.then(|| sets.clone());
     let mut reporter = SubmissionReporter::new(&judge.db, &job.lease, sets, judge.outputs.as_ref());
+    // 予約を待つ間は WJ / WR のまま（stage を書かない）。
+    let problem = judge.db.problem(job.problem_id).await?;
+    let reserved = reserve_memory(judge, runner, problem, job.lease.id).await?;
     reporter.stage(Stage::Compiling).await?;
     // 保存先が無ければ、列の値によらず保存しない。
     let capture = match judge.outputs {
         Some(_) => Capture::from_column(job.output_capture.as_deref(), judge.output_max_bytes),
         None => Capture::none(),
     };
-    let plan = prepare_plan(
-        judge,
-        runner,
-        slot,
-        job.problem_id,
-        &job.lang,
-        &job.path,
-        capture,
-    )
-    .await?;
+    let plan = prepare_plan(judge, runner, slot, reserved, &job.lang, &job.path, capture).await?;
     let knockout = knockout_sets
         .filter(|sets| knockout::enabled(job.tle_knockout, plan.problem_tle_knockout, sets))
         .map(|sets| Knockout::new(&sets));
@@ -340,24 +365,26 @@ async fn run_submission(
     Ok(reporter.internal_error().map(str::to_string))
 }
 
-/// 提出のジャッジの準備: 言語を引き、問題とテストケースを読み、ソースとテストケースを取ってきて、
-/// 判定方式（checker のコンパイル）を作る。worker と shadow 比較で同じものを使う。
+/// 提出のジャッジの準備: 言語を引き、テストケースを読み、ソースとテストケースを取ってきて、
+/// 判定方式（checker のコンパイル）を作る。問題は [`reserve_memory`] で予約したもの。
+/// worker と shadow 比較で同じものを使う。
 pub async fn prepare_plan<'a>(
     judge: &'a Judge,
     runner: &Runner,
     slot: &Slot<'_>,
-    problem_id: i64,
+    reserved: ReservedProblem,
     lang: &str,
     path: &str,
     capture: Capture,
 ) -> Result<Plan<'a>, JudgeError> {
     let db = &judge.db;
+    let ReservedProblem { problem, memory } = reserved;
+    let problem_id = problem.id;
     let lang = judge
         .languages
         .find(lang)
         .filter(|l| l.active)
         .ok_or_else(|| JudgeError::Fatal(format!("言語 `{lang}` が無いか、使えない")))?;
-    let problem = db.problem(problem_id).await?;
     let testcases = db.testcases(problem_id).await?;
     if testcases.is_empty() {
         return Err(JudgeError::Fatal(format!(
@@ -400,6 +427,7 @@ pub async fn prepare_plan<'a>(
         method,
         capture,
         problem_tle_knockout: problem.tle_knockout,
+        memory,
     })
 }
 

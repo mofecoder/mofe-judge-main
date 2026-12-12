@@ -33,6 +33,7 @@ impl JudgeType {
 /// ジャッジに使う問題の列。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
+    pub id: i64,
     pub uuid: String,
     /// ミリ秒。
     pub execution_time_limit: i32,
@@ -66,6 +67,7 @@ impl Db {
             .fetch_one(&self.pool)
             .await?;
             Ok(Problem {
+                id: problem_id,
                 uuid: row.uuid.ok_or_else(|| {
                     DbError::Data(format!("problem {problem_id} の uuid が NULL"))
                 })?,

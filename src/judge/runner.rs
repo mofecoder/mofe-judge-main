@@ -3,6 +3,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::watch;
+
 use crate::db::DbError;
 use crate::gojudge::{self, Client, FileHead, Request, RunResult, Status};
 use crate::storage::{GcsError, StorageError};
@@ -65,19 +67,37 @@ pub enum CancelReason {
 /// ジャッジの中断。`/run` を呼ぶ前に確かめる。lease を失ったときは実行中の `/run` を待つ
 /// （途中で捨てると、go-judge に作られた fileId を知らないまま残してしまうため）。
 /// worker を止めるとき（Shutdown）は、`pipeline::judge_submission` がジャッジの future ごと捨てる。
-#[derive(Debug, Clone, Default)]
-pub struct Cancel(Arc<Mutex<Option<CancelReason>>>);
+/// 最初の理由だけを持つ。メモリの予約待ちは [`Cancel::cancelled`] で取り消しを待つ。
+#[derive(Debug, Clone)]
+pub struct Cancel(Arc<watch::Sender<Option<CancelReason>>>);
+
+impl Default for Cancel {
+    fn default() -> Self {
+        Self(Arc::new(watch::Sender::new(None)))
+    }
+}
 
 impl Cancel {
     pub fn cancel(&self, reason: CancelReason) {
-        let mut g = self.0.lock().expect("cancel");
-        if g.is_none() {
-            *g = Some(reason);
-        }
+        self.0.send_if_modified(|r| {
+            if r.is_none() {
+                *r = Some(reason);
+                true
+            } else {
+                false
+            }
+        });
     }
 
     pub fn reason(&self) -> Option<CancelReason> {
-        *self.0.lock().expect("cancel")
+        *self.0.borrow()
+    }
+
+    /// 取り消されるまで待つ（取り消し済みならすぐ返る）。
+    pub async fn cancelled(&self) {
+        let mut rx = self.0.subscribe();
+        // 送り手（self）が生きているので閉じない。
+        let _ = rx.wait_for(Option::is_some).await;
     }
 
     pub fn check(&self) -> Result<(), JudgeError> {
@@ -119,6 +139,10 @@ impl Runner {
 
     pub fn client(&self) -> &Client {
         &self.client
+    }
+
+    pub fn cancel(&self) -> &Cancel {
+        &self.cancel
     }
 
     /// `/run`。接続エラー、5xx、Internal Error は 1 秒おいて最大2回やり直す。

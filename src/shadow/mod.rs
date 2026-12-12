@@ -20,11 +20,12 @@ use crate::db::{Db, ShadowSubmission, ShadowTestcaseResult};
 use crate::judge::capture::{Capture, Captured};
 use crate::judge::job::{Reporter, Stage, summarize};
 use crate::judge::method::{Case, CaseResult};
-use crate::judge::pipeline::{Judge, Slot, execute, prepare_plan};
+use crate::judge::pipeline::{Judge, Slot, execute, prepare_plan, reserve_memory};
 use crate::judge::runner::{Cancel, CancelReason, JudgeError, Runner};
 use crate::judge::scoring::{AggregateType, TestcaseSet};
 use crate::judge::status::JudgeStatus;
 use crate::lang::LanguagesFile;
+use crate::memory::MemoryBudget;
 use crate::notify::Notifier;
 use crate::slot::CorePool;
 use crate::text::to_utf8mb3;
@@ -268,6 +269,8 @@ pub async fn run(config: Config, opts: Options) -> Result<()> {
     anyhow::ensure!(opts.from <= opts.to, "--from は --to 以下にする");
     let languages = LanguagesFile::load_checked(&config.worker.languages)?;
     let slots = resolve_slots(&config)?;
+    // 予算は shadow のプロセスだけのもの（同じホストの worker とは共有しない）。
+    let budget = MemoryBudget::from_config(&config.worker, slots.len())?;
     let db_url = config
         .db
         .url
@@ -275,8 +278,18 @@ pub async fn run(config: Config, opts: Options) -> Result<()> {
         .context("DB の URL（MOFE_DB_URL）が無い")?;
     // worker_id は書き込みに使うだけなので、shadow では使わない。
     let db = Db::connect(&db_url, "shadow".into(), slots.len() as u32 * 2 + 2).await?;
-    let judge =
-        Arc::new(build_judge(&config, db, languages, &slots, Notifier::disabled(), None).await?);
+    let judge = Arc::new(
+        build_judge(
+            &config,
+            db,
+            languages,
+            &slots,
+            Notifier::disabled(),
+            None,
+            &budget,
+        )
+        .await?,
+    );
     let out: Out = Arc::new(Mutex::new(match &opts.out {
         Some(p) => Box::new(std::io::BufWriter::new(
             std::fs::OpenOptions::new()
@@ -463,11 +476,13 @@ async fn shadow_one(
         }
         let sets = judge.db.testcase_sets(s.problem_id).await?;
         line.aggregate_min = sets.iter().any(|t| t.aggregate == AggregateType::Min);
+        let problem = judge.db.problem(s.problem_id).await?;
+        let reserved = reserve_memory(judge, &runner, problem, s.id).await?;
         let plan = prepare_plan(
             judge,
             &runner,
             &slot,
-            s.problem_id,
+            reserved,
             &s.lang,
             &s.path,
             Capture::none(),

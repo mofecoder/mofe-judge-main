@@ -17,6 +17,7 @@ use mofe_judge_worker::lang::LanguagesFile;
 use mofe_judge_worker::lang::request::RunLimits;
 use mofe_judge_worker::slot::CorePool;
 use serde_json::{Value, json};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -144,6 +145,13 @@ async fn server(compile: Value) -> MockServer {
     server
 }
 
+/// Plan に持たせるメモリの予約（テストでは使わない）。
+fn memory() -> OwnedSemaphorePermit {
+    Arc::new(Semaphore::new(16))
+        .try_acquire_many_owned(16)
+        .unwrap()
+}
+
 fn batch_plan<'a>(langs: &'a LanguagesFile, capture: Capture) -> Plan<'a> {
     Plan {
         lang: langs.find("python").unwrap(),
@@ -158,6 +166,7 @@ fn batch_plan<'a>(langs: &'a LanguagesFile, capture: Capture) -> Plan<'a> {
         }),
         capture,
         problem_tle_knockout: None,
+        memory: memory(),
     }
 }
 
@@ -202,6 +211,7 @@ async fn batch_cases_are_reported_in_order() {
         }),
         capture: Capture::none(),
         problem_tle_knockout: None,
+        memory: memory(),
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());
@@ -402,6 +412,7 @@ async fn compile_error_stops_before_running() {
         }),
         capture: Capture::none(),
         problem_tle_knockout: None,
+        memory: memory(),
     };
     let pool = CorePool::new([]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default())
@@ -448,6 +459,7 @@ async fn compile_artifacts_are_kept_until_cleanup() {
         }),
         capture: Capture::none(),
         problem_tle_knockout: None,
+        memory: memory(),
     };
     let pool = CorePool::new([5]);
     let runner = Runner::new(Client::new(server.uri(), None), Cancel::default());

@@ -5,6 +5,7 @@ pub mod db;
 pub mod gojudge;
 pub mod judge;
 pub mod lang;
+pub mod memory;
 pub mod notify;
 pub mod shadow;
 pub mod slot;

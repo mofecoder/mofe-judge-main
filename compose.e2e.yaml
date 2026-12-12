@@ -34,7 +34,8 @@ services:
   gojudge:
     image: ${SANDBOX_IMAGE:-mofe-judge-dev-sandbox:local}
     privileged: true
-    shm_size: 2gb
+    # worker の MOFE_WORKER_SANDBOX_SHM_SIZE と同じ値にする（E2E_SHM_SIZE で変えられる）。
+    shm_size: ${E2E_SHM_SIZE:-2gb}
     volumes:
       - cache:/cache:ro
     command: ["-src-prefix=/cache"]
@@ -77,6 +78,11 @@ services:
       MOFE_CACHE_DIR: /var/lib/mofe-judge/cache
       MOFE_SLOTS: "1,2"
       MOFE_WORKER_IMAGE_TAG: e2e
+      # メモリ予算（下限の 4 GiB）と gojudge の shm_size。shadow（e2e.py が worker の env で動かす）も同じ。
+      # 安全上限 floor((MemTotal − shm − 2 GiB) / GiB) が 4 以上、つまり shm 2gb なら MemTotal 8 GiB 以上が要る
+      # （GitHub の ubuntu-latest は 16 GB。手元の Docker の VM が小さければ E2E_SHM_SIZE=1g などにする）。
+      MOFE_WORKER_MEMORY_BUDGET_GIB: "4"
+      MOFE_WORKER_SANDBOX_SHM_SIZE: ${E2E_SHM_SIZE:-2gb}
       MOFE_NOTIFY_DISCORD_WEBHOOK: http://webhook:8080/hook
       MOFE_NOTIFY_HEALTHCHECK_URL: http://webhook:8080/ping/e2e
       MOFE_NOTIFY_SITE_URL: https://mofe.example
