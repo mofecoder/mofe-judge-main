@@ -329,6 +329,7 @@
 ## インフラ
 - **サーバ**: GCE の東京（asia-northeast1）の **t2d-standard-4**（4 vCPU = 物理コア 4、SMT なし）。worker はコア 0、slot はコア 1〜3 の **3 つ**（`SANDBOX_CPUSET=1-3`、`GOJUDGE_PARALLELISM=3`、`SANDBOX_SHM_SIZE=1g`。deploy/example/compose.env）。
 - **2 台**: `judge-1` は **Spot**（回収されたら停止。`--instance-termination-action=STOP`）で常時動かす。`judge-2` は**オンデマンド**で止めておき、コンテストのときだけ起動する（accepting を 1 に戻して起動、終わったら accepting を 0 にしてジャッジ中が 0 件になってから止める。Healthchecks.io のチェックは止めている間は一時停止）。コンテスト中に judge-1 が回収されても judge-2 の 3 slot でジャッジは止まらない。
+- **費用のための縮小**（ユーザーの決定、2026-12-08）: 常時動かす台を t2d-standard-4・60 GB（`judge-1`）から、**t2d-standard-2・30 GB の Spot（`judge-0`）** に入れ替える（1 日約 290 円 → 約 170 円の見込み）。slot は 1 つ（コア 1。`SANDBOX_CPUSET=1`、`GOJUDGE_PARALLELISM=1`）、キャッシュの上限は 8 GiB。混むときは judge-2（オンデマンド）を起動する。T2D に 3 コアは無い。
 - **静的な外部 IP** を 2 つ（DB の ufw で 3306 をこの IP と旧ジャッジのプライベート IP だけに絞る）。GCE の受信は SSH だけ（できれば IAP から）。VM にはサービスアカウントを付けない（GCS のキーは `/etc/mofe-judge/gcs.json`）。
 - **回収の後の起動**: Cloud Scheduler の HTTP ジョブ（`judge-1-keepalive`）が 5 分ごとに `instances.start` を呼ぶ（OAuth。`judge-starter` に judge-1 の `compute.instances.start` だけ）。意図して止めるときは先にジョブを pause する。
 - **止まる順番**: shutdown script（`deploy/gce/shutdown.sh`。`docker compose stop -t 25 worker`）を dockerd より先に流すため、`google-shutdown-scripts.service` に `After=docker.service` の drop-in（`deploy/gce/google-shutdown-scripts.conf`）を置く。dockerd が先に止まる場合に備え、`/etc/docker/daemon.json` の `"shutdown-timeout": 25`（デフォルト 15 秒。`deploy/gce/daemon.json`）。worker は `restart: always`。本番での確認（回収の再現）は段階 2。
