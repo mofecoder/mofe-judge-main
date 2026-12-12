@@ -77,13 +77,26 @@ if [ -z "$info" ]; then
   info=$(vm_info "$vm")
 fi
 read -r vm status zone model new_ip <<<"$info"
-# VM と worker の ID の対応をメタデータに残す（remove-judge.sh が、VM が止まっていても確かめられるように）
-vm_id=$(vm_metadata "$vm" "$zone" mofe-worker-id)
-if [ -z "$vm_id" ]; then
-  gc compute instances add-metadata "$vm" --zone="$zone" --metadata=mofe-worker-id="$id" >/dev/null
-elif [ "$vm_id" != "$id" ]; then
+# VM と worker の ID の対応はメタデータ mofe-worker-id に残す（remove-judge.sh が、VM が止まっていても確かめられるように）。
+# 新しい VM は作るときに付ける。付いていない既存の VM は、VM の中の ID を確かめてから付ける（下の check_vm_id）
+vm_id=$(vm_metadata "$vm" "$zone" mofe-worker-id) || die "${vm} のメタデータを読めません。"
+if [ -n "$vm_id" ] && [ "$vm_id" != "$id" ]; then
   die "${vm} は worker ${vm_id} の VM です（メタデータ mofe-worker-id）。worker の ID と VM の名前を確認してください。"
 fi
+# check_vm_id: VM の .env と worker のコンテナの ID が ${id} と違えばやめる。どちらかがあって ${id} なら、
+# メタデータが無ければ付ける。どちらも無ければ（setup.sh の前）付けずにおく
+check_vm_id() {
+  local remote
+  remote=$(vm_worker_ids "$vm" "$zone") || die "${vm} の worker の ID を読めません（.env と docker を確認してください）。"
+  remote=$(grep . <<<"$remote" | sort -u || true)
+  [ -n "$remote" ] || return 0
+  [ "$remote" = "$id" ] || die "${vm} は worker $(one_line "$remote")の台です（/opt/mofe-judge/.env か worker のコンテナ）。worker の ID と VM の名前を確認してください。"
+  if [ -z "$vm_id" ]; then
+    gc compute instances add-metadata "$vm" --zone="$zone" --metadata=mofe-worker-id="$id" >/dev/null
+    vm_id=$id
+    echo "${vm} にメタデータ mofe-worker-id=${id} を付けました。"
+  fi
+}
 if [ "$status" = TERMINATED ]; then
   ask "${vm} は停止中です。起動しますか？" || exit 1
   gc compute instances start "$vm" --zone="$zone"
@@ -138,6 +151,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
 done
 [ -n "$connected" ] || die "${vm} に接続できないか、パスワードなしで sudo できません。次を確認してください:
   ${gcloud_bin} compute ssh ${vm} --zone=${zone} --project=${project} --command='sudo -n true'"
+check_vm_id
 
 prepare "$new"
 COPYFILE_DISABLE=1 tar --no-xattrs -cf - deploy | on "$new" "tar -xf - -C $work"
@@ -201,6 +215,9 @@ fi
 
 step "4. ${vm} のセットアップ"
 on -t "$new" "sudo $work/deploy/setup.sh --id $id $from"
+# setup.sh の後なら .env に ID がある（メタデータが無ければ、ここで付く）
+check_vm_id
+[ -n "$vm_id" ] || echo "注意: ${vm} の ID を確かめられなかったため、メタデータ mofe-worker-id を付けていません（remove-judge.sh は止まっている ${vm} を消せません）。"
 
 step "5. judge_workers の確認（${backend} の sudo）"
 echo "${id} の行で、image_tag がほかの台と同じ、bench_ms が近い、heartbeat_at が now_utc に近いことを確認してください。"

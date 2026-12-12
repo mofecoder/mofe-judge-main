@@ -17,7 +17,7 @@ deploy/add-judge.sh judge-0          # worker の ID。VM の名前は judge0 �
 - `worker.toml`、`gcs.json`、`db-ca.pem`、`.env` は稼働中のほかの台から写す（複数あれば聞く。`SEED_VM` で決められる）。イメージのタグと `MOFE_WORKER_LEGACY_JUDGE` は、写す元の `.env` ではなく**実際に動いているコンテナ**にそろえ（食い違っていれば注意を出す）、ID、ping の URL、コアの値（`SANDBOX_CPUSET`、`GOJUDGE_PARALLELISM`、`SANDBOX_SHM_SIZE`）、30 GB のディスクのキャッシュの上限、go-judge のトークンはこの台のものにする。
 - DB のユーザーは、写す元の台のユーザーのパスワードのハッシュを使って作る（パスワードは同じになる）。
 - 今の状態を見て、足りないところだけを行う。途中で止まったときも、VM の作成などを手で済ませてあるときも、同じコマンドを流せばよい。すでにあるファイルの値を変えるときは聞く。止めていた台（judge-2）を起動した後に流すと、タグがほかの台とそろう（起動するとすぐジャッジを始めるので、先に `accepting = 0` にしておく。worker は起動時に accepting を読んでから受け付けるが、この修正より前のイメージは最初の heartbeat までの 30 秒は accepting = 0 でも提出を取る）。
-- **外す**: `deploy/remove-judge.sh judge-1`。先に VM がその worker の台か（VM のメタデータ `mofe-worker-id`。add-judge.sh が付ける。動いていれば `.env` とコンテナの `MOFE_DB_WORKER_ID` も）を確かめ、違うか確かめられなければ何もしない。受け付けを止めてジャッジ中のものが無くなるのを待ち、Cloud Scheduler のジョブ、VM（ディスクも）、judge_workers の行、DB のユーザー、ufw のルール、静的 IP を消す。ほかに受け付けている台が無ければやめ、VM の名前を打つまで何も消さない。
+- **外す**: `deploy/remove-judge.sh judge-1`。先に VM がその worker の台か（VM のメタデータ `mofe-worker-id`、動いていれば `.env` とコンテナの `MOFE_DB_WORKER_ID` も）を確かめ、違うか、読めないか、確かめられなければ何もしない。メタデータは add-judge.sh が付ける（新しい VM は作るとき、既存の VM は中の `.env` かコンテナの ID が一致したときだけ。どちらも無ければ setup.sh の後）。受け付けを止めてジャッジ中のものが無くなるのを待ち、Cloud Scheduler のジョブ、VM（ディスクも）、judge_workers の行、DB のユーザー、ufw のルール、静的 IP を消す。ほかに受け付けている台が無ければやめ、VM の名前を打つまで何も消さない。
 - **入れ替える**（大きさを変えるなど）: 新しい台を足す → 提出で確かめて `accepting = 1` → 古い台を外す。
 - 下は、スクリプトが行うことの詳しい説明（手で行うときの手順）。
 

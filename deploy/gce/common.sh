@@ -80,6 +80,26 @@ vm_info() {
 vm_metadata() {
   gc compute instances describe "$1" --zone="$2" --format="value(metadata.items.extract(\"$3\"))"
 }
+# vm_worker_ids <VM の名前> <ゾーン>: 動いている VM の /opt/mofe-judge/.env と worker のコンテナの MOFE_DB_WORKER_ID
+# （1 行に 1 つ。重複はそのまま）。.env もコンテナも無ければ何も出さない。ssh、sudo、ファイル、docker のどれかを
+# 読めなければ失敗する（「無い」と「読めない」を区別する）
+vm_worker_ids() {
+  on "vm:$1:$2" 'bash -euo pipefail -s' <<'SH'
+sudo -n true
+f=/opt/mofe-judge/.env
+if sudo -n test -e "$f"; then
+  sudo -n cat "$f" | sed -n 's/^MOFE_DB_WORKER_ID=//p'
+fi
+if command -v docker >/dev/null; then
+  c=$(sudo -n docker ps -q --filter label=com.docker.compose.project=mofe-judge --filter label=com.docker.compose.service=worker)
+  if [ -n "$c" ]; then
+    # shellcheck disable=SC2086 # コンテナが複数あればすべて
+    e=$(sudo -n docker inspect $c --format '{{range .Config.Env}}{{println .}}{{end}}')
+    sed -n 's/^MOFE_DB_WORKER_ID=//p' <<<"$e"
+  fi
+fi
+SH
+}
 # keepalive_jobs <VM の名前>: この VM を起動する Cloud Scheduler のジョブ
 keepalive_jobs() {
   gc scheduler jobs list --location="$scheduler_region" --filter="httpTarget.uri~/instances/$1/start\$" --format='value(name.basename())'

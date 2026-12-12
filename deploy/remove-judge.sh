@@ -35,13 +35,11 @@ ip=
 [ -z "$info" ] || read -r vm status zone _ ip <<<"$info"
 if [ -n "$info" ]; then
   # 受け付けの停止は ${id}、VM と DB のユーザーの削除は ${vm} に対して行うので、両者が同じ台かを先に確かめる
-  ids=$(vm_metadata "$vm" "$zone" mofe-worker-id)
+  ids=$(vm_metadata "$vm" "$zone" mofe-worker-id) || die "${vm} のメタデータを読めません。何も変更していません。"
   if [ "$status" = RUNNING ]; then
-    # shellcheck disable=SC2016 # VM で展開する
-    ids+=$'\n'$(on "vm:$vm:$zone" 'sudo -n sed -n "s/^MOFE_DB_WORKER_ID=//p" /opt/mofe-judge/.env
-      c=$(sudo -n docker ps -q --filter label=com.docker.compose.project=mofe-judge --filter label=com.docker.compose.service=worker)
-      [ -z "$c" ] || sudo -n docker inspect "$c" --format "{{range .Config.Env}}{{println .}}{{end}}" | sed -n "s/^MOFE_DB_WORKER_ID=//p"' </dev/null) ||
-      die "${vm} の worker の ID を読めません（gcloud compute ssh と、パスワードなしの sudo を確認してください）。"
+    remote=$(vm_worker_ids "$vm" "$zone") ||
+      die "${vm} の worker の ID を読めません（gcloud compute ssh、パスワードなしの sudo、docker を確認してください）。何も変更していません。"
+    ids+=$'\n'$remote
   fi
   ids=$(grep . <<<"$ids" | sort -u || true)
   if [ -z "$ids" ]; then
