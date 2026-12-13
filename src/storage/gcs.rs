@@ -195,6 +195,7 @@ impl Gcs {
     }
 
     /// オブジェクトを作る（同じ名前があれば置き換える）。
+    /// 空の本文でも Content-Length を付ける（hyper は空の本文に付けず、無いと GCS が 411 を返す）。
     pub async fn upload(&self, bucket: &str, name: &str, data: Bytes) -> Result<(), GcsError> {
         let mut url = self.url(&["upload", "storage", "v1", "b", bucket, "o"]);
         url.query_pairs_mut()
@@ -206,6 +207,7 @@ impl Gcs {
                 self.http
                     .post(url.clone())
                     .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                    .header(reqwest::header::CONTENT_LENGTH, data.len())
                     .body(data.clone()),
                 &what,
             )

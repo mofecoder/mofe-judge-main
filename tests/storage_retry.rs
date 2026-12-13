@@ -113,5 +113,33 @@ async fn upload_retries_server_errors() {
         .await
         .unwrap();
     let reqs = server.received_requests().await.unwrap();
-    assert_eq!(reqs.last().unwrap().body, b"abc");
+    let last = reqs.last().unwrap();
+    assert_eq!(last.body, b"abc");
+    assert_eq!(
+        last.headers
+            .get("content-length")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "3"
+    );
+}
+
+/// 空の出力でも Content-Length: 0 を送る（無いと本物の GCS が 411 Length Required を返す）。
+#[tokio::test]
+async fn upload_sends_content_length_for_empty_body() {
+    use wiremock::matchers::header;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/upload/storage/v1/b/out/o"))
+        .and(header("content-length", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    gcs(&server)
+        .await
+        .upload("out", "1/TOKEN/2/user_stderr", bytes::Bytes::new())
+        .await
+        .unwrap();
 }
